@@ -27,3 +27,10 @@ source/catalog/TinfoilPrivateKey.inc
 # Personal tools — not part of the project
 encrypt.py
 index.json
+
+# AI assistant files — local only, never published
+/.claude/
+/CLAUDE.md
+/AGENTS.md
+/contexto.md
+/design.md

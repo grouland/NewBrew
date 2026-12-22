@@ -225,8 +225,14 @@ echo '""' > source/catalog/TinfoilPrivateKey.inc   # sem chave: só catálogos e
 make -j$(nproc) TARGET=NewBrew
 ```
 
-O resultado é o `NewBrew.nro`. A lista de portlibs e as ferramentas de teste
-estão no [`contexto.md`](contexto.md); as regras de design, no [`design.md`](design.md).
+O resultado é o `NewBrew.nro`. Os portlibs se instalam uma vez, no terminal MSYS2 do devkitPro:
+
+```sh
+pacman -S --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-sdl2_gfx \
+  switch-sdl2_mixer switch-mesa switch-glad switch-glm switch-libdrm_nouveau \
+  switch-freetype switch-harfbuzz switch-libwebp switch-libpng switch-libjpeg-turbo \
+  switch-bzip2 switch-opusfile switch-curl switch-mbedtls switch-libzstd switch-zlib
+```
 
 ## Créditos e licença
 
