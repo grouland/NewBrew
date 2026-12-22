@@ -62,7 +62,7 @@ void SettingsTab::Draw(Canvas &c) {
         {"settings.games_catalog", "settings.catalog_help", cfg.games_url.empty() ? tr("settings.not_set") : cfg.games_url},
         {"settings.ports_catalog", "settings.catalog_help", cfg.server_url.empty() ? tr("settings.default_server") : cfg.server_url},
         {"settings.destination", "settings.dest_help", DestinationName(cfg.install_to_nand)},
-        {"settings.about", "settings.about_help", "PortNX " APP_VERSION},
+        {"settings.about", "settings.about_help", "NewBrew \xC2\xB7 PortNX " APP_VERSION},
     };
     for(s32 i = 0; i < Count; ++i) {
         const Box b = RowBox(i);

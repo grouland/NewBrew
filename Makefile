@@ -15,7 +15,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 # App metadata
 #---------------------------------------------------------------------------------
-APP_TITLE   := PortNX
+APP_TITLE   := NewBrew
 APP_AUTHOR  := CostelaBR
 APP_VERSION := 2.2.0
 TARGET      := PortNX

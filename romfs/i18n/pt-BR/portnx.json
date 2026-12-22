@@ -154,7 +154,7 @@
         "save_failed": "Não foi possível salvar os ajustes."
     },
     "exit": {
-        "title": "Sair do PortNX?",
+        "title": "Sair do NewBrew?",
         "text": "O item em andamento será cancelado e a espera será perdida.",
         "yes": "Sair",
         "no": "Continuar"

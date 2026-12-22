@@ -221,10 +221,8 @@ void MainLayout::Draw(Canvas &c) {
 void MainLayout::DrawHeader(Canvas &c) {
     static constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.search"};
     c.Rect(0, 0, kScreenW, 96, kBg);
-    c.DrawIcon(Icon::Logo, kMargin, 28, 40, kText);
-    c.Text(100, 23, "PortNX", kHead, kText);
-
-    s32 x = 272;
+    c.DrawIcon(Icon::Logo, kMargin - 4, 22, 52, {255, 255, 255, 255});  // the only icon with its own colors
+    s32 x = 104 + c.Text(104, 23, "NewBrew", kHead, kText) + 24;
     for(s32 i = 0; i < kTabCount; ++i) {
         Box &b = tab_box_[i];
         if(i < 4) {

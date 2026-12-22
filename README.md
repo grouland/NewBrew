@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="icon.jpg" alt="Ícone do PortNX" width="120">
+  <img src=".github/readme/banner.png" alt="NewBrew, baseado no PortNX" width="100%">
 </p>
-
-<h1 align="center">PortNX-NewBrew</h1>
 
 <p align="center">
   <b>O PortNX com cara de loja.</b><br>
@@ -18,6 +16,11 @@
   <a href="#problemas-comuns">Problemas comuns</a> ·
   <a href="#compilar">Compilar</a>
 </p>
+
+> [!IMPORTANT]
+> **O NewBrew é baseado no [PortNX](https://github.com/CostelaCNX/PortNX), de CostelaCNX.**
+> Catálogo, download e instalação são do app original; este fork refaz a interface. Não é
+> uma versão oficial: não peça ajuda sobre ele ao autor do PortNX.
 
 > [!NOTE]
 > Este projeto não hospeda nem indica jogos. A aba Jogos vem sem catálogo, e você
@@ -57,28 +60,55 @@
 Você precisa de um **Switch com Atmosphère** e do **hbmenu**, do endereço de um
 **catálogo em JSON** e de um jeito de copiar arquivos para o cartão SD.
 
-**1. Consiga o `PortNX-NewBrew.nro`.** Baixe da página de
-[Releases](https://github.com/grouland/PortNX-NewBrew/releases). Se ainda não
+<table>
+<tr>
+<td width="64" align="center" valign="top"><img src=".github/readme/passo-1.svg" alt="1" width="40"></td>
+<td>
+
+**Consiga o `NewBrew.nro`.** Baixe da página de
+[Releases](https://github.com/grouland/NewBrew/releases). Se ainda não
 houver uma versão publicada, [compile](#compilar).
 
-**2. Copie para o cartão SD**, nesta pasta:
+</td>
+</tr>
+<tr>
+<td width="64" align="center" valign="top"><img src=".github/readme/passo-2.svg" alt="2" width="40"></td>
+<td>
+
+**Copie para o cartão SD**, nesta pasta:
 
 ```text
 Cartão SD
 └── switch
-    └── PortNX-NewBrew
-        └── PortNX-NewBrew.nro
+    └── NewBrew
+        └── NewBrew.nro
 ```
 
-**3. Abra pelo hbmenu.** Prefira segurar **R** ao iniciar um jogo: pelo Álbum, o
+</td>
+</tr>
+<tr>
+<td width="64" align="center" valign="top"><img src=".github/readme/passo-3.svg" alt="3" width="40"></td>
+<td>
+
+**Abra pelo hbmenu.** Procure a caneca de cerveja. Prefira segurar **R** ao iniciar um jogo: pelo Álbum, o
 app tem menos memória.
 
-**4. Informe os catálogos.** Vá até **Ajustes** (último ícone do topo), escolha
+</td>
+</tr>
+<tr>
+<td width="64" align="center" valign="top"><img src=".github/readme/passo-4.svg" alt="4" width="40"></td>
+<td>
+
+**Informe os catálogos.** Vá até **Ajustes** (último ícone do topo), escolha
 **Catálogo de Jogos** ou **Catálogo de Portados**, aperte **A** e digite o endereço.
 
 <p align="center">
   <img src=".github/readme/ajustes.jpg" alt="Ajustes: idioma, endereço de cada catálogo e destino da instalação" width="80%">
 </p>
+
+</td>
+</tr>
+</table>
 
 Pronto: escolha um item, aperte **A** para ver os detalhes e **A** de novo para
 instalar. Acompanhe em **Downloads**.
@@ -189,19 +219,19 @@ Requer o [devkitPro](https://devkitpro.org) com `devkitA64`, `libnx` e os portli
 Switch. No terminal do devkitPro:
 
 ```sh
-git clone --recursive https://github.com/grouland/PortNX-NewBrew.git
-cd PortNX-NewBrew
+git clone --recursive https://github.com/grouland/NewBrew.git
+cd NewBrew
 echo '""' > source/catalog/TinfoilPrivateKey.inc   # sem chave: só catálogos em JSON comum
-make -j$(nproc) TARGET=PortNX-NewBrew
+make -j$(nproc) TARGET=NewBrew
 ```
 
-O resultado é o `PortNX-NewBrew.nro`. A lista de portlibs e as ferramentas de teste
+O resultado é o `NewBrew.nro`. A lista de portlibs e as ferramentas de teste
 estão no [`contexto.md`](contexto.md); as regras de design, no [`design.md`](design.md).
 
 ## Créditos e licença
 
-Baseado no [PortNX](https://github.com/CostelaCNX/PortNX), de CostelaCNX, que fez o app
-e toda a parte de catálogo, download e instalação. Este fork refaz a interface, com
+O [PortNX](https://github.com/CostelaCNX/PortNX) é de CostelaCNX, que fez o app e toda a
+parte de catálogo, download e instalação. O NewBrew refaz a interface e tem logo próprio, com
 inspiração visual na loja [Overdrive](https://github.com/MyLuxy/overdrive), sem usar
 código nem imagens dela.
 

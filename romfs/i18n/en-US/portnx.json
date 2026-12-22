@@ -154,7 +154,7 @@
         "save_failed": "Could not save the settings."
     },
     "exit": {
-        "title": "Exit PortNX?",
+        "title": "Exit NewBrew?",
         "text": "The current item will be canceled and the waiting list lost.",
         "yes": "Exit",
         "no": "Stay"
