@@ -15,7 +15,6 @@ public:
     explicit MainApplication(pu::ui::render::Renderer::Ref renderer);
 
     void OnLoad() override;
-    void OnSettingsChanged();
 
     pinx::app::Config               *GetConfig()     { return &config_;     }
     pinx::download::DownloadManager *GetDownloader() { return &downloader_; }

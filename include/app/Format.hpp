@@ -15,7 +15,7 @@ inline std::string HumanSize(std::uint64_t bytes) {
     if(unit == 0)
         std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
     else
-        std::snprintf(buf, sizeof(buf), "%.1f %s", value, units[unit]);
+        std::snprintf(buf, sizeof(buf), value >= 99.95 ? "%.0f %s" : "%.1f %s", value, units[unit]);
     return buf;
 }
 

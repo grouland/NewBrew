@@ -2,75 +2,77 @@
 
 #include <array>
 #include <memory>
+#include <string>
 
 #include <pu/Plutonium>
 
-#include <ui/BrowseTab.hpp>
+#include <ui/Canvas.hpp>
 #include <ui/DetailsTab.hpp>
-#include <ui/QueueTab.hpp>
-#include <ui/SettingsTab.hpp>
+#include <ui/Screen.hpp>
 
 namespace pinx::ui {
 
 class MainApplication;
 
-enum class Tab : u8 { Browse = 0, Queue, Settings, Count };
-
-class MainLayout : public pu::ui::Layout {
+// Frame of the app: header, footer, notice and exit dialog. Owns the screens
+// and the data behind them, moves between tabs, and is the only place that
+// reads buttons and touch.
+class MainLayout : public pu::ui::Layout, private Shell {
 public:
     PU_SMART_CTOR(MainLayout)
     explicit MainLayout(MainApplication *app);
-    void OnSettingsChanged();
 
 private:
-    static constexpr s32 kW = 1920, kH = 1080;
-    static constexpr s32 kTopBarH  = 100;
     static constexpr s32 kTabCount = static_cast<s32>(Tab::Count);
-    // Card layout (home screen)
-    static constexpr s32 kCardW = 360;
-    static constexpr s32 kCardH = 360;
-    static constexpr s32 kCardY = 440;
+    static constexpr Box kDialog{560, 380, 800, 320};
+    static constexpr Box kExitYes{608, 596, 336, 72}, kExitNo{976, 596, 336, 72};
 
     MainApplication *app_;
-    Tab  current_tab_ = Tab::Browse;
-    bool home_mode_   = true;
-    s32  home_sel_    = 0; // 0=Browse, 1=Queue, 2=Settings
+    CatalogStore     catalog_;
+    CoverStore       covers_;
+    TransferQueue    queue_;
+    std::array<std::unique_ptr<Screen>, kTabCount> tabs_;
+    std::unique_ptr<DetailsTab> details_;
+    Canvas::Ref      canvas_;
+    // The first four follow the width of their label, set on every frame.
+    std::array<Box, kTabCount> tab_box_ = {{{}, {}, {}, {}, {1688, 18, 112, 60}, {1808, 18, 64, 60}}};
 
-    // Home screen elements
-    pu::ui::elm::Rectangle::Ref home_bg_;
-    pu::ui::elm::Image::Ref     home_logo_;
-    std::array<pu::ui::elm::Rectangle::Ref, kTabCount> card_bg_;
-    std::array<pu::ui::elm::Image::Ref,     kTabCount> card_icon_img_;
-    std::array<pu::ui::elm::TextBlock::Ref, kTabCount> card_label_;
+    Tab  tab_ = Tab::Discover, previous_ = Tab::Discover;
+    bool in_details_ = false;
+    bool exit_open_ = false, exit_yes_ = false, closing_ = false;
 
-    // Home hint bar (single TextBlock with Switch font button glyphs)
-    pu::ui::elm::TextBlock::Ref home_hint_tb_;
+    std::string toast_;
+    s32         toast_frames_ = 0;
 
-    // Content mode header (shown in tab mode)
-    pu::ui::elm::Rectangle::Ref content_topbar_;
-    pu::ui::elm::TextBlock::Ref content_title_;
-    pu::ui::elm::TextBlock::Ref content_back_hint_;
+    // Touch: one tap when the finger leaves, or whole drag steps on the way.
+    bool touching_ = false, dragged_ = false;
+    s32  touch_x0_ = 0, touch_y0_ = 0, touch_x_ = 0, touch_y_ = 0;
+    s32  step_x_ = 0, step_y_ = 0;
+    u64  repeat_key_ = 0;
+    s32  repeat_frames_ = 0;
 
-    // Content tabs
-    std::unique_ptr<BrowseTab>   browse_;
-    std::unique_ptr<QueueTab>    queue_;
-    std::unique_ptr<SettingsTab> settings_;
-    std::unique_ptr<DetailsTab>  details_;
+    // Shell
+    void GoTo(Tab tab) override;
+    void GoBack() override { GoTo(previous_); }
+    void OpenDetails(const EntryRef &entry) override;
+    void CloseDetails() override { in_details_ = false; }
+    void Toast(const std::string &text) override;
+    void LanguageChanged() override;
 
-    void BuildHome();
-    void BuildContentHeader();
-    void BuildTabs();
-    void ShowHome();
-    void EnterTab(Tab t);
-    void BackToHome();
-    void ShowDetails(const BrowseTab::GridEntry &entry);
-    void HideDetails();
-    void QueueFromDetails();
-    void UpdateCardColors();
-    void RefreshHints();  // rebuild hint bar text + label positions from current i18n
-    void RefreshStrings(); // re-init i18n and push new strings to all UI elements
-    static s32 CardX(s32 idx);
-    void OnInput(u64 kd, u64 ku, u64 kh, pu::ui::TouchPoint tp);
+    Screen &Current() { return in_details_ ? static_cast<Screen &>(*details_) : *tabs_[static_cast<s32>(tab_)]; }
+
+    void OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp);
+    void OnButtons(u64 k);
+    void OnTap(s32 x, s32 y);
+    void OnTouch(const pu::ui::TouchPoint &tp);
+    u64  Repeated(u64 kd, u64 kh);
+    void AskExit();
+    void Exit();
+
+    void Draw(Canvas &c);
+    void DrawHeader(Canvas &c);
+    void DrawFooter(Canvas &c);
+    void DrawExit(Canvas &c);
 };
 
 } // namespace pinx::ui

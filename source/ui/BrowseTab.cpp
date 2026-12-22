@@ -2,838 +2,388 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
-#include <sys/stat.h>
+#include <map>
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
-#include <catalog/IndexParser.hpp>
-#include <catalog/TinfoilDecryptor.hpp>
-#include <net/HttpClient.hpp>
 
 namespace pinx::ui {
-namespace {
 
-constexpr pu::ui::Color kCellClr  = {  18,  22,  30, 255 };
-constexpr pu::ui::Color kSelClr   = {  30,  60, 100, 255 };
-constexpr pu::ui::Color kTextClr  = { 230, 237, 243, 255 };
-constexpr pu::ui::Color kMutedClr = { 139, 148, 158, 255 };
+using namespace theme;
+using pinx::i18n::tr;
+using pinx::i18n::trf;
+using State = CatalogStore::State;
 
-const std::string kFontSmall  = pu::ui::GetDefaultFont(pu::ui::DefaultFontSize::Small);
-const std::string kFontMedium = pu::ui::GetDefaultFont(pu::ui::DefaultFontSize::Medium);
+std::string BrowseTab::TabName() const { return tr(source_ == Source::Games ? "nav.games" : "nav.ports"); }
 
-constexpr const char *kIconCacheDir = "sdmc:/switch/PortNX/icons";
+const char *BrowseTab::SortKey(Sort s) {
+    switch(s) {
+        case Sort::NameAsc:  return "sort.name_asc";
+        case Sort::NameDesc: return "sort.name_desc";
+        case Sort::Newest:   return "sort.newest";
+        case Sort::Oldest:   return "sort.oldest";
+        case Sort::Largest:  return "sort.largest";
+        default:             return "sort.smallest";
+    }
+}
 
-std::unordered_map<std::string, std::vector<uint8_t>> s_icon_cache;
+void BrowseTab::Tick() {
+    const std::uint32_t rev = sv_.catalog->Revision(source_);
+    if(rev == revision_) return;
+    revision_ = rev;
+    const std::string &url = sv_.catalog->Current(source_).url;
+    const bool same = url == listing_url_;
+    listing_url_ = url;
+    if(!same) {
+        // Entering a folder starts at the top; leaving it goes back to where it was.
+        sel_ = top_ = 0;
+        if(!parents_.empty() && parents_.back().url == url) {
+            sel_ = parents_.back().sel;
+            top_ = parents_.back().top;
+            parents_.pop_back();
+        }
+        if(sv_.catalog->Path(source_).empty()) parents_.clear();
+    }
+    Rebuild(same);
+    if(panel_ == Panel::Filters) BuildOptions();
+}
 
-std::uint64_t fnv1a64(const std::string &s) {
-    std::uint64_t h = 14695981039346656037ULL;
-    for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
+void BrowseTab::Rebuild(bool keep_item) {
+    const EntryRef old = keep_item && sel_ < static_cast<s32>(view_.size()) ? view_[sel_] : nullptr;
+    const auto &l = sv_.catalog->Current(source_);
+    view_ = l.folders;
+    files_total_ = static_cast<s32>(l.files.size());
+
+    std::vector<EntryRef> files;
+    for(const auto &e : l.files) {
+        if(!genres_.empty()) {
+            const bool hit = e->genres.empty() ? genres_.count("") > 0
+                : std::any_of(e->genres.begin(), e->genres.end(), [&](const std::string &g) { return genres_.count(g) > 0; });
+            if(!hit) continue;
+        }
+        if(!regions_.empty() && !regions_.count(e->region)) continue;
+        files.push_back(e);
+    }
+    files_shown_ = static_cast<s32>(files.size());
+
+    // Items without the sorted field always go last, in name order.
+    auto by_value = [](auto field, bool desc) {
+        return [field, desc](const EntryRef &a, const EntryRef &b) {
+            const auto x = field(*a), y = field(*b);
+            if((x == 0) != (y == 0)) return y == 0;
+            if(x != y) return desc ? x > y : x < y;
+            return a->key < b->key;
+        };
+    };
+    auto date = [](const Entry &e) { return e.release_date; };
+    auto size = [](const Entry &e) { return e.size; };
+    switch(sort_) {
+        case Sort::NameAsc:  std::stable_sort(files.begin(), files.end(), [](auto &a, auto &b) { return a->key < b->key; }); break;
+        case Sort::NameDesc: std::stable_sort(files.begin(), files.end(), [](auto &a, auto &b) { return a->key > b->key; }); break;
+        case Sort::Newest:   std::stable_sort(files.begin(), files.end(), by_value(date, true)); break;
+        case Sort::Oldest:   std::stable_sort(files.begin(), files.end(), by_value(date, false)); break;
+        case Sort::Largest:  std::stable_sort(files.begin(), files.end(), by_value(size, true)); break;
+        default:             std::stable_sort(files.begin(), files.end(), by_value(size, false)); break;
+    }
+    view_.insert(view_.end(), files.begin(), files.end());
+
+    if(old) {
+        const auto it = std::find_if(view_.begin(), view_.end(), [&](const EntryRef &e) { return e->url == old->url; });
+        sel_ = it == view_.end() ? 0 : static_cast<s32>(it - view_.begin());
+        if(it == view_.end()) top_ = 0;
+    }
+    Select(sel_);
+}
+
+void BrowseTab::Select(s32 i) {
+    const s32 n = static_cast<s32>(view_.size());
+    sel_ = std::clamp(i, 0, std::max(0, n - 1));
+    const s32 row = sel_ / kCols;
+    top_ = std::clamp(top_, std::max(0, row - kRows + 1), row);
+}
+
+bool BrowseTab::ShowsMessage() const {
+    const auto &l = sv_.catalog->Current(source_);
+    return l.state != State::Loading && view_.empty();
+}
+
+void BrowseTab::MessageAction() {
+    const auto &l = sv_.catalog->Current(source_);
+    if(l.state == State::NoSource) sv_.shell->GoTo(Tab::Settings);
+    else if(l.state == State::Ready && files_total_ > 0) ClearFilters();
+    else sv_.catalog->Retry(source_);
+}
+
+void BrowseTab::ClearFilters() {
+    genres_.clear();
+    regions_.clear();
+    Rebuild(true);
+}
+
+void BrowseTab::Activate(s32 i) {
+    if(i < 0 || i >= static_cast<s32>(view_.size())) return;
+    Select(i);
+    const EntryRef e = view_[i];
+    if(e->is_directory) {
+        parents_.push_back({listing_url_, sel_, top_});
+        sv_.catalog->Open(source_, e);
+    } else {
+        sv_.shell->OpenDetails(e);
+    }
+}
+
+void BrowseTab::Back() {
+    if(sv_.catalog->Up(source_)) return;
+    if(sel_ > 0 || top_ > 0) Select(0);
+    else sv_.shell->GoTo(Tab::Discover);
+}
+
+void BrowseTab::OnButton(u64 k) {
+    if(panel_ != Panel::None) {
+        const s32 n = static_cast<s32>(options_.size());
+        if(k & (key::B | (panel_ == Panel::Filters ? key::X : key::Y))) { panel_ = Panel::None; return; }
+        if(k & key::A) { SelectOption(panel_sel_); return; }
+        if(panel_ == Panel::Filters && (k & key::Y)) { ClearFilters(); return; }
+        if(panel_ == Panel::Filters && (k & (key::Left | key::Right))) {
+            const bool regions = (k & key::Right) != 0;
+            if(regions != panel_regions_) { panel_regions_ = regions; panel_sel_ = panel_top_ = 0; BuildOptions(); }
+            return;
+        }
+        if((k & key::Up) && panel_sel_ > 0) --panel_sel_;
+        if((k & key::Down) && panel_sel_ < n - 1) ++panel_sel_;
+        panel_top_ = std::clamp(panel_top_, std::max(0, panel_sel_ - kPanelRows + 1), panel_sel_);
+        return;
+    }
+
+    if(k & key::B) { Back(); return; }
+    if(ShowsMessage()) {
+        if(k & key::A) MessageAction();
+        return;
+    }
+    if(view_.empty()) return;
+    if(k & key::X) { OpenPanel(Panel::Filters); return; }
+    if(k & key::Y) { OpenPanel(Panel::Sort); return; }
+    if(k & key::A) { Activate(sel_); return; }
+
+    const s32 n = static_cast<s32>(view_.size()), last_row = (n - 1) / kCols, row = sel_ / kCols;
+    if((k & key::Left) && sel_ > 0) Select(sel_ - 1);
+    else if((k & key::Right) && sel_ < n - 1) Select(sel_ + 1);
+    else if((k & key::Up) && row > 0) Select(sel_ - kCols);
+    else if((k & key::Down) && row < last_row) Select(std::min(sel_ + kCols, n - 1));
+    else if(k & (key::ZL | key::ZR)) {
+        const s32 d = (k & key::ZR) ? kRows : -kRows;
+        const s32 to = std::clamp(row + d, 0, last_row);
+        top_ = std::clamp(top_ + d, 0, std::max(0, last_row - kRows + 1));
+        Select(std::min(to * kCols + sel_ % kCols, n - 1));
+    }
+}
+
+void BrowseTab::OnTap(s32 x, s32 y) {
+    if(panel_ != Panel::None) {
+        if(x < kPanelX) { panel_ = Panel::None; return; }
+        if(panel_ == Panel::Filters) {
+            if(kGenrePill.Has(x, y) || kRegionPill.Has(x, y)) {
+                panel_regions_ = kRegionPill.Has(x, y);
+                panel_sel_ = panel_top_ = 0;
+                BuildOptions();
+                return;
+            }
+            if(kClearButton.Has(x, y)) { ClearFilters(); return; }
+        }
+        if(kDoneButton.Has(x, y)) { panel_ = Panel::None; return; }
+        if(y >= kRowY && y < kRowY + kPanelRows * kRowH) {
+            const s32 i = panel_top_ + (y - kRowY) / kRowH;
+            if(i < static_cast<s32>(options_.size())) { panel_sel_ = i; SelectOption(i); }
+        }
+        return;
+    }
+    if(ShowsMessage()) {
+        if(kMessageButton.Has(x, y)) MessageAction();
+        return;
+    }
+    if(view_.empty()) return;
+    if(kFilterPill.Has(x, y)) { OpenPanel(Panel::Filters); return; }
+    if(kSortPill.Has(x, y)) { OpenPanel(Panel::Sort); return; }
+    if(x < kMargin || y < kGridY || y >= kFooterY) return;
+    const s32 col = (x - kMargin) / kStepX, row = (y - kGridY) / kStepY;
+    if(col < kCols && (x - kMargin) % kStepX < kCell) Activate((top_ + row) * kCols + col);
+}
+
+void BrowseTab::OnDrag(s32, s32 dy) {
+    if(panel_ != Panel::None) {
+        const s32 n = static_cast<s32>(options_.size());
+        panel_top_ = std::clamp(panel_top_ + dy * 2, 0, std::max(0, n - kPanelRows));
+        panel_sel_ = std::clamp(panel_sel_, panel_top_, std::max(panel_top_, std::min(n, panel_top_ + kPanelRows) - 1));
+        return;
+    }
+    if(view_.empty()) return;
+    const s32 n = static_cast<s32>(view_.size()), last_row = (n - 1) / kCols;
+    top_ = std::clamp(top_ + dy, 0, std::max(0, last_row - kRows + 1));
+    const s32 row = std::clamp(sel_ / kCols, top_, top_ + kRows - 1);
+    Select(row * kCols + sel_ % kCols);
+}
+
+Hints BrowseTab::GetHints() const {
+    Hints h;
+    if(ShowsMessage()) {
+        h = {{glyph::A, tr("hints.select_ok")}};
+    } else if(!view_.empty()) {
+        h = {{glyph::A, tr("hints.open")}, {glyph::X, tr("list.filters")}, {glyph::Y, tr("hints.sort")},
+             {std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.jump")}};
+    }
+    h.push_back({glyph::B, tr("hints.back")});
     return h;
 }
 
-std::string iconCachePath(const std::string &url) {
-    char buf[128];
-    std::snprintf(buf, sizeof(buf), "%s/%016llx.jpg", kIconCacheDir,
-                  static_cast<unsigned long long>(fnv1a64(url)));
-    return buf;
-}
+void BrowseTab::Draw(Canvas &c) {
+    const auto &l = sv_.catalog->Current(source_);
+    s32 x = kMargin + c.TextFit(kMargin, 116, 640, TabName() + sv_.catalog->Path(source_), kTitle, kText) + 20;
 
-std::vector<uint8_t> loadIconFromDisk(const std::string &url) {
-    FILE *f = fopen(iconCachePath(url).c_str(), "rb");
-    if (!f) return {};
-    fseek(f, 0, SEEK_END);
-    const long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz <= 0) { fclose(f); return {}; }
-    std::vector<uint8_t> buf(static_cast<std::size_t>(sz));
-    fread(buf.data(), 1, buf.size(), f);
-    fclose(f);
-    return buf;
-}
-
-void saveIconToDisk(const std::string &url, const std::vector<uint8_t> &data) {
-    mkdir(kIconCacheDir, 0777);
-    FILE *f = fopen(iconCachePath(url).c_str(), "wb");
-    if (!f) return;
-    fwrite(data.data(), 1, data.size(), f);
-    fclose(f);
-}
-
-using pinx::app::HumanSize;
-
-struct IconThreadArgs {
-    std::shared_ptr<BrowseTab::IconState> state;
-    std::uint32_t                         gen;
-    std::vector<std::string>              urls;
-    pinx::net::HttpOptions                opts;
-};
-
-void iconThreadFunc(void *arg) {
-    auto *a = static_cast<IconThreadArgs *>(arg);
-    for (const auto &iurl : a->urls) {
-        if (a->state->gen.load() != a->gen) break;
-
-        pinx::net::HttpOptions icon_opts = a->opts;
-        icon_opts.timeout_ms = 5000;
-        icon_opts.extra_headers.clear();
-
-        const pinx::net::HttpResponse res = pinx::net::Get(iurl, icon_opts);
-        if (res.success && !res.body.empty()) {
-            BrowseTab::IconResult r;
-            r.gen = a->gen;
-            r.url = iurl;
-            r.bytes.assign(res.body.begin(), res.body.end());
-            saveIconToDisk(iurl, r.bytes);
-            std::lock_guard<std::mutex> lk(a->state->mtx);
-            a->state->results.push_back(std::move(r));
-        }
+    if(l.state == State::Loading) {
+        c.Text(x, 122, tr("browse.loading"), kHead, kText2);
+        for(s32 i = 0; i < kCols * 3; ++i)
+            c.RoundRect(kMargin + i % kCols * kStepX, kGridY + i / kCols * kStepY, kCell, kCell, 12, kSurface);
+        return;
     }
-    delete a;
-}
-
-struct FetchThreadArgs {
-    std::shared_ptr<BrowseTab::CatalogFetch> fetch;
-};
-
-void fetchThreadFunc(void *arg) {
-    auto *a = static_cast<FetchThreadArgs *>(arg);
-    auto &f = *a->fetch;
-
-    const pinx::net::HttpResponse res = pinx::net::Get(f.url, f.opts);
-    if (!res.success) {
-        f.error = res.error;
-        f.ready.store(true);
-        delete a;
+    if(ShowsMessage()) {
+        if(l.state == State::NoSource)
+            DrawMessage(c, trf("state.nosource_title", {TabName()}), tr("state.nosource_text"), tr("state.open_settings"));
+        else if(l.state == State::Error) {
+            const std::string text = l.error == CatalogStore::Error::Locked  ? tr("state.locked_text")
+                                   : l.error == CatalogStore::Error::Thread  ? tr("browse.thread_error")
+                                   : l.error == CatalogStore::Error::Invalid ? tr("browse.invalid_index") + l.error_text
+                                                                             : tr("browse.fetch_failed") + l.error_text;
+            DrawMessage(c, tr("state.error_title"), text, tr("state.retry"));
+        } else if(files_total_ > 0)
+            DrawMessage(c, tr("state.nomatch_title"), "", tr("state.clear_filters"));
+        else
+            DrawMessage(c, tr("state.empty_title"), l.message.empty() ? tr("state.empty_text") : l.message, tr("state.retry"));
         return;
     }
 
-    std::string body = res.body;
-    if (body.size() >= 7 && body.compare(0, 7, "TINFOIL") == 0) {
-        const std::optional<std::string> decrypted = pinx::catalog::TryTinfoilDecrypt(body);
-        if (!decrypted) {
-            f.error = "Decryption failed (missing or wrong key?).";
-            f.ready.store(true);
-            delete a;
-            return;
-        }
-        body = *decrypted;
-    }
-
-    f.body    = std::move(body);
-    f.success = true;
-    f.ready.store(true);
-    delete a;
-}
-
-}
-
-BrowseTab::BrowseTab(pinx::app::Config *cfg,
-                     pinx::download::DownloadManager *dl,
-                     pinx::install::InstallManager *inst)
-    : config(cfg), downloader(dl), installer(inst),
-      icon_state_(std::make_shared<IconState>()) {
-    pending_initial_load_ = true;
-}
-
-BrowseTab::~BrowseTab() {
-    ++icon_state_->gen;
-    if (icon_thread_running_) {
-        threadWaitForExit(&icon_thread_);
-        threadClose(&icon_thread_);
-    }
-    if (fetch_thread_running_) {
-        threadWaitForExit(&fetch_thread_);
-        threadClose(&fetch_thread_);
-    }
-}
-
-void BrowseTab::AddElementsTo(pu::ui::Layout *layout) {
-    status_tb_ = pu::ui::elm::TextBlock::New(kGridX + 50, kGridY + 300,
-                                              pinx::i18n::tr("browse.loading"));
-    status_tb_->SetColor(kMutedClr);
-    status_tb_->SetFont(kFontMedium);
-    layout->Add(status_tb_);
-
-    for (s32 i = 0; i < kMaxCells; ++i) {
-        const s32 col = i % kGridCols;
-        const s32 row = i / kGridCols;
-        const s32 cx  = kGridX + col * kCellW;
-        const s32 cy  = kGridY + row * kCellH;
-        const s32 ix  = cx + (kCellW - kIconSz) / 2;
-        const s32 iy  = cy + 12;
-
-        cell_bg_[i] = pu::ui::elm::Rectangle::New(cx, cy, kCellW - 4, kCellH - 4, kCellClr, 10);
-        layout->Add(cell_bg_[i]);
-
-        pu::sdl2::TextureHandle::Ref empty_th = nullptr;
-        cell_img_[i] = pu::ui::elm::Image::New(ix, iy, empty_th);
-        cell_img_[i]->SetWidth(kIconSz);
-        cell_img_[i]->SetHeight(kIconSz);
-        cell_img_[i]->SetVisible(false);
-        layout->Add(cell_img_[i]);
-
-        cell_lbl_[i] = pu::ui::elm::TextBlock::New(cx + 8, iy + kIconSz + 8, "");
-        cell_lbl_[i]->SetColor(kTextClr);
-        cell_lbl_[i]->SetFont(kFontSmall);
-        layout->Add(cell_lbl_[i]);
-
-        cell_meta_[i] = pu::ui::elm::TextBlock::New(cx + 8, iy + kIconSz + 32, "");
-        cell_meta_[i]->SetColor(kMutedClr);
-        cell_meta_[i]->SetFont(kFontSmall);
-        layout->Add(cell_meta_[i]);
-    }
-
-    page_tb_ = pu::ui::elm::TextBlock::New(kGridX + 400, kGridY + kGridRows * kCellH + 20, "");
-    page_tb_->SetColor(kMutedClr);
-    page_tb_->SetFont(kFontSmall);
-    layout->Add(page_tb_);
-
-    browse_hint_tb_ = pu::ui::elm::TextBlock::New(kGridX, kGridY + kGridRows * kCellH + 50, "");
-    browse_hint_tb_->SetColor(kMutedClr);
-    browse_hint_tb_->SetFont(kFontSmall);
-    layout->Add(browse_hint_tb_);
-    RefreshStrings();
-
-    toast_bg_ = pu::ui::elm::Rectangle::New(1230, 28, 660, 64, pu::ui::Color{20, 130, 30, 230}, 12);
-    toast_bg_->SetVisible(false);
-    layout->Add(toast_bg_);
-
-    toast_tb_ = pu::ui::elm::TextBlock::New(1250, 48, "");
-    toast_tb_->SetColor(pu::ui::Color{210, 255, 215, 255});
-    toast_tb_->SetFont(kFontSmall);
-    toast_tb_->SetVisible(false);
-    layout->Add(toast_tb_);
-
-    Hide();
-}
-
-void BrowseTab::RefreshStrings() {
-    if (browse_hint_tb_) {
-        const std::string hint =
-            std::string("\xEE\x82\xA0 ") + pinx::i18n::tr("hints.queue_open") +
-            "   \xEE\x82\xA1 " + pinx::i18n::tr("hints.back") +
-            "   \xEE\x82\xA3 " + pinx::i18n::tr("hints.view") +
-            "   L/R: " + pinx::i18n::tr("hints.page");
-        browse_hint_tb_->SetText(hint);
-    }
-}
-
-void BrowseTab::Show() {
-    visible_ = true;
-    status_tb_->SetVisible(true);
-    for (s32 i = 0; i < kMaxCells; ++i) {
-        cell_bg_[i]->SetVisible(true);
-        cell_lbl_[i]->SetVisible(true);
-        cell_meta_[i]->SetVisible(true);
-    }
-    page_tb_->SetVisible(true);
-    browse_hint_tb_->SetVisible(true);
-    UpdateGridCells();
-}
-
-void BrowseTab::Hide() {
-    visible_ = false;
-    if (status_tb_)      status_tb_->SetVisible(false);
-    if (page_tb_)        page_tb_->SetVisible(false);
-    if (browse_hint_tb_) browse_hint_tb_->SetVisible(false);
-    for (s32 i = 0; i < kMaxCells; ++i) {
-        if (cell_bg_[i])   cell_bg_[i]->SetVisible(false);
-        if (cell_img_[i])  cell_img_[i]->SetVisible(false);
-        if (cell_lbl_[i])  cell_lbl_[i]->SetVisible(false);
-        if (cell_meta_[i]) cell_meta_[i]->SetVisible(false);
-    }
-}
-
-void BrowseTab::Poll() {
-    if (toast_countdown_ > 0) {
-        --toast_countdown_;
-        if (toast_countdown_ == 0) {
-            toast_bg_->SetVisible(false);
-            toast_tb_->SetVisible(false);
-        }
-    }
-
-    if (!visible_) return;
-
-    if (pending_initial_load_) {
-        pending_initial_load_ = false;
-        showMessage("Loading...");
-        reload();
-    }
-
-    tickFetch();
-
-    if (++sync_frame_ >= 60) {
-        sync_frame_ = 0;
-        SyncQueuedUrls();
-    }
-
-    if (icon_pending_schedule_) {
-        icon_pending_schedule_ = false;
-        scheduleIcons();
-    }
-
-    tickIcons();
-}
-
-void BrowseTab::reload() {
-    queued_urls_.clear();
-    entries_.clear();
-    nav_stack.clear();
-    grid_page_ = 0;
-    grid_sel_  = 0;
-    is_loading_ = true;
-    if (status_tb_) status_tb_->SetText(pinx::i18n::tr("browse.loading"));
-    UpdateGridCells();
-
-    const std::string index_url = config->EffectiveServerUrl();
-    if (index_url.empty()) {
-        is_loading_ = false;
-        if (status_tb_) status_tb_->SetText(pinx::i18n::tr("browse.no_server"));
-        UpdateGridCells();
-        return;
-    }
-    startFetch(index_url, true);
-}
-
-void BrowseTab::startFetch(const std::string &url, bool push) {
-    if (fetch_thread_running_) {
-        threadWaitForExit(&fetch_thread_);
-        threadClose(&fetch_thread_);
-        fetch_thread_running_ = false;
-    }
-    pending_fetch_.reset();
-
-    icon_items_.clear();
-    icon_pending_schedule_ = false;
-    ++icon_state_->gen;
-
-    if (push) nav_stack.push_back(url);
-
-    entries_.clear();
-    grid_page_ = 0;
-    grid_sel_  = 0;
-    is_loading_ = true;
-    showMessage(pinx::i18n::tr("browse.loading"));
-
-    pinx::net::HttpOptions opts;
-    opts.verify_tls         = false;
-    opts.timeout_ms         = 20000;
-    opts.connect_timeout_ms = 8000;
-    opts.extra_headers.push_back("Accept: application/json");
-
-    auto fetch   = std::make_shared<CatalogFetch>();
-    fetch->url   = url;
-    fetch->push  = push;
-    fetch->opts  = opts;
-    pending_fetch_ = fetch;
-
-    auto *args = new FetchThreadArgs{fetch};
-    const Result rc = threadCreate(&fetch_thread_, fetchThreadFunc, args,
-                                   fetch_stack_, kFetchStackSize, 0x2C, -2);
-    if (R_SUCCEEDED(rc)) {
-        threadStart(&fetch_thread_);
-        fetch_thread_running_ = true;
-    } else {
-        delete args;
-        is_loading_ = false;
-        showMessage(pinx::i18n::tr("browse.thread_error"));
-    }
-}
-
-void BrowseTab::tickFetch() {
-    if (!pending_fetch_ || !pending_fetch_->ready.load()) return;
-
-    auto fetch = std::move(pending_fetch_);
-    if (fetch_thread_running_) {
-        threadWaitForExit(&fetch_thread_);
-        threadClose(&fetch_thread_);
-        fetch_thread_running_ = false;
-    }
-
-    if (!fetch->success) {
-        is_loading_ = false;
-        showMessage(pinx::i18n::tr("browse.fetch_failed") + fetch->error);
-        return;
-    }
-
-    const pinx::catalog::ParseResult parsed =
-        pinx::catalog::ParseIndex(fetch->body, fetch->url);
-    if (!parsed.ok) {
-        is_loading_ = false;
-        showMessage(pinx::i18n::tr("browse.invalid_index") + parsed.error);
-        return;
-    }
-
-    entries_.clear();
-    grid_page_ = 0;
-    grid_sel_  = 0;
-
-    if (nav_stack.size() > 1) {
-        GridEntry back;
-        back.name      = pinx::i18n::tr("browse.back_name");
-        back.meta_line = pinx::i18n::tr("browse.back_meta");
-        back.is_back   = true;
-        entries_.push_back(back);
-    }
-
-    if (parsed.items.empty()) {
-        const std::string msg = parsed.message.empty() ? pinx::i18n::tr("browse.no_items") : parsed.message;
-        is_loading_ = false;
-        showMessage(msg);
-        UpdateGridCells();
-        return;
-    }
-
-    for (const auto &item : parsed.items) {
-        GridEntry e;
-        e.name      = item.name;
-        e.url       = item.url;
-        e.icon_url  = item.icon_url;
-        e.filename  = item.filename.empty() ? item.name : item.filename;
-        e.format    = item.format;
-        e.version   = item.version;
-        e.sha256    = item.sha256;
-        e.size      = item.size;
-        e.title_id  = item.title_id;
-        e.size_authoritative = item.size_authoritative;
-        e.is_directory = (item.kind == pinx::catalog::EntryKind::Directory);
-        e.description  = item.description;
-        e.notes        = item.notes;
-        e.publisher    = item.publisher;
-        e.region       = item.region;
-        e.genre        = item.genre;
-        e.ported_from  = item.ported_from;
-        e.release_date = item.release_date;
-
-        if (!e.is_directory) {
-            std::string lower = e.filename;
-            std::transform(lower.begin(), lower.end(), lower.begin(),
-                [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
-            e.is_installable = lower.size() >= 4 && (
-                lower.substr(lower.size() - 4) == ".nsp" ||
-                lower.substr(lower.size() - 4) == ".nsz" ||
-                lower.substr(lower.size() - 4) == ".xci" ||
-                lower.substr(lower.size() - 4) == ".xcz");
-        }
-
-        if (e.is_directory) {
-            e.meta_line = pinx::i18n::tr("browse.folder");
-        } else {
-            e.meta_line = e.format;
-            if (e.size > 0)
-                e.meta_line += (e.meta_line.empty() ? "" : " ") + HumanSize(e.size);
-            if (!e.version.empty())
-                e.meta_line += (e.meta_line.empty() ? "" : "  v") + e.version;
-
-        }
-
-        if (!e.icon_url.empty()) {
-            icon_items_[e.icon_url] = entries_.size();
-        }
-
-        entries_.push_back(std::move(e));
-    }
-
-    is_loading_ = false;
-    UpdateGridCells();
-
-    if (!icon_items_.empty()) {
-        icon_pending_opts_     = fetch->opts;
-        icon_pending_schedule_ = true;
-    }
-}
-
-void BrowseTab::showMessage(const std::string &msg) {
-    if (status_tb_) status_tb_->SetText(msg);
-    UpdateGridCells();
-}
-
-void BrowseTab::UpdateGridCells() {
-    if (!status_tb_) return;
-
-    const s32 page_sz = PageSize();
-    const s32 n       = static_cast<s32>(entries_.size());
-    const s32 base    = grid_page_ * page_sz;
-
-    for (s32 i = 0; i < kMaxCells; ++i) {
-        if (!cell_bg_[i]) continue;
-
-        s32 bg_x, bg_y, bg_w, bg_h;
-        s32 img_x, img_y, img_sz;
-        s32 lbl_x, lbl_y;
-        s32 meta_x, meta_y;
-
-        if (view_mode_ == ViewMode::Grid) {
-            const s32 col = i % kGridCols;
-            const s32 row = i / kGridCols;
-            bg_x  = kGridX + col * kCellW;
-            bg_y  = kGridY + row * kCellH;
-            bg_w  = kCellW - 4;  bg_h  = kCellH - 4;
-            img_sz = kIconSz;
-            img_x  = bg_x + (kCellW - kIconSz) / 2;
-            img_y  = bg_y + 12;
-            lbl_x  = bg_x + 8;  lbl_y  = img_y + kIconSz + 8;
-            meta_x = bg_x + 8;  meta_y = img_y + kIconSz + 32;
-        } else {
-            bg_x  = kListX;
-            bg_y  = kListY + i * kListH;
-            bg_w  = kListW;      bg_h  = kListH - 4;
-            img_sz = kListIconSz;
-            img_x  = bg_x + 8;
-            img_y  = bg_y + (kListH - kListIconSz) / 2;
-            lbl_x  = bg_x + kListIconSz + 20;  lbl_y  = bg_y + 16;
-            meta_x = bg_x + kListIconSz + 20;  meta_y = bg_y + 48;
-        }
-
-        cell_bg_[i]->SetX(bg_x);    cell_bg_[i]->SetY(bg_y);
-        cell_bg_[i]->SetWidth(bg_w); cell_bg_[i]->SetHeight(bg_h);
-        cell_img_[i]->SetX(img_x);  cell_img_[i]->SetY(img_y);
-        cell_lbl_[i]->SetX(lbl_x);  cell_lbl_[i]->SetY(lbl_y);
-        cell_meta_[i]->SetX(meta_x); cell_meta_[i]->SetY(meta_y);
-
-        const s32 abs = base + i;
-        const bool has = !is_loading_ && i < page_sz && abs < n;
-
-        cell_bg_[i]->SetVisible(visible_ && has);
-        cell_lbl_[i]->SetVisible(visible_ && has);
-        cell_meta_[i]->SetVisible(visible_ && has);
-
-        if (!has) {
-            cell_img_[i]->SetVisible(false);
-            continue;
-        }
-
-        const auto &e = entries_[abs];
-
-        cell_bg_[i]->SetColor(i == grid_sel_ ? kSelClr : kCellClr);
-
-        if (e.icon_tex) {
-            cell_img_[i]->SetImage(e.icon_tex);
-            cell_img_[i]->SetWidth(img_sz);
-            cell_img_[i]->SetHeight(img_sz);
-            cell_img_[i]->SetVisible(visible_);
-        } else {
-            cell_img_[i]->SetVisible(false);
-        }
-
-        const s32 max_chars = (view_mode_ == ViewMode::Grid) ? 32 : 50;
-        std::string lbl = e.name;
-        if (static_cast<s32>(lbl.size()) > max_chars)
-            lbl = lbl.substr(0, max_chars - 3) + "...";
-        if (cell_lbl_[i]->GetText() != lbl) cell_lbl_[i]->SetText(lbl);
-
-        if (cell_meta_[i]->GetText() != e.meta_line)
-            cell_meta_[i]->SetText(e.meta_line);
-    }
-
-    status_tb_->SetVisible(visible_ && (is_loading_ || (n == 0 && !is_loading_)));
-
-    const s32 hint_y = (view_mode_ == ViewMode::Grid)
-        ? kGridY + kGridRows * kCellH + 20
-        : kListY + kListRows * kListH + 10;
-
-    if (visible_ && !is_loading_ && n > 0) {
-        const s32 total_pages = (n + page_sz - 1) / page_sz;
-        const std::string page_str = pinx::i18n::trf("browse.page_fmt", {
-            std::to_string(grid_page_ + 1),
-            std::to_string(total_pages),
-            std::to_string(n)
-        });
-        page_tb_->SetText(page_str);
-        page_tb_->SetY(hint_y);
-        page_tb_->SetVisible(true);
-        browse_hint_tb_->SetY(hint_y + 30);
-        browse_hint_tb_->SetVisible(true);
-    } else {
-        if (page_tb_)        page_tb_->SetVisible(false);
-        if (browse_hint_tb_) browse_hint_tb_->SetVisible(false);
-    }
-}
-
-bool BrowseTab::HandleInput(u64 kd) {
-    if (!visible_) return false;
-
-    const s32 n    = static_cast<s32>(entries_.size());
-    const s32 base = grid_page_ * PageSize();
-
-    if (kd & HidNpadButton_B) {
-        if (nav_stack.size() > 1) {
-            nav_stack.pop_back();
-            const std::string parent = nav_stack.back();
-            nav_stack.pop_back();
-            startFetch(parent, true);
-            return true;
-        }
-        return false; // not consumed — let MainLayout handle B → home
-    }
-
-    if (kd & HidNpadButton_A) {
-        ActivateSelected();
-        return true;
-    }
-
-    if (kd & HidNpadButton_Y) {
-        view_mode_ = (view_mode_ == ViewMode::Grid) ? ViewMode::List : ViewMode::Grid;
-        grid_page_ = 0;
-        grid_sel_  = 0;
-        UpdateGridCells();
-        return true;
-    }
-
-    const s32 page_sz = PageSize();
-    bool any = false;
-
-    if (view_mode_ == ViewMode::List) {
-        if ((kd & HidNpadButton_Up) || (kd & HidNpadButton_StickLUp) || (kd & HidNpadButton_StickRUp)) {
-            if (grid_sel_ > 0) { --grid_sel_; any = true; }
-            else if (grid_page_ > 0) { --grid_page_; grid_sel_ = page_sz - 1; any = true; }
-        }
-        if ((kd & HidNpadButton_Down) || (kd & HidNpadButton_StickLDown) || (kd & HidNpadButton_StickRDown)) {
-            if (grid_sel_ + 1 < page_sz && base + grid_sel_ + 1 < n) { ++grid_sel_; any = true; }
-            else if (base + page_sz < n) { ++grid_page_; grid_sel_ = 0; any = true; }
-        }
-        if ((kd & HidNpadButton_Left) || (kd & HidNpadButton_StickLLeft) || (kd & HidNpadButton_StickRLeft)) {
-            if (grid_page_ > 0) { --grid_page_; grid_sel_ = 0; any = true; }
-        }
-        if ((kd & HidNpadButton_Right) || (kd & HidNpadButton_StickLRight) || (kd & HidNpadButton_StickRRight)) {
-            if (base + page_sz < n) { ++grid_page_; grid_sel_ = 0; any = true; }
-        }
-    } else {
-        if ((kd & HidNpadButton_Left) || (kd & HidNpadButton_StickLLeft) || (kd & HidNpadButton_StickRLeft)) {
-            if (grid_sel_ % kGridCols > 0) { --grid_sel_; any = true; }
-            else if (grid_page_ > 0)       { --grid_page_; grid_sel_ = kGridPage - 1; any = true; }
-        }
-        if ((kd & HidNpadButton_Right) || (kd & HidNpadButton_StickLRight) || (kd & HidNpadButton_StickRRight)) {
-            if (grid_sel_ % kGridCols < kGridCols - 1 && base + grid_sel_ + 1 < n)
-                { ++grid_sel_; any = true; }
-            else if (base + kGridPage < n)
-                { ++grid_page_; grid_sel_ = 0; any = true; }
-        }
-        if ((kd & HidNpadButton_Up) || (kd & HidNpadButton_StickLUp) || (kd & HidNpadButton_StickRUp)) {
-            if (grid_sel_ >= kGridCols) { grid_sel_ -= kGridCols; any = true; }
-        }
-        if ((kd & HidNpadButton_Down) || (kd & HidNpadButton_StickLDown) || (kd & HidNpadButton_StickRDown)) {
-            if (grid_sel_ + kGridCols < kGridPage && base + grid_sel_ + kGridCols < n)
-                { grid_sel_ += kGridCols; any = true; }
-        }
-    }
-
-    bool lr = false;
-    if (kd & HidNpadButton_L) {
-        lr = true;
-        if (grid_page_ > 0) { --grid_page_; grid_sel_ = 0; any = true; }
-    }
-    if (kd & HidNpadButton_R) {
-        lr = true;
-        if (base + page_sz < n) { ++grid_page_; grid_sel_ = 0; any = true; }
-    }
-
-    if (any) UpdateGridCells();
-    return any || lr;
-}
-
-void BrowseTab::SyncQueuedUrls() {
-    const auto inst = installer->snapshot();
-    const auto dl   = downloader->snapshot();
-
-    std::unordered_set<std::string> active;
-    if (!inst.active_url.empty()) active.insert(inst.active_url);
-    for (const auto &u : inst.queue_urls) active.insert(u);
-    for (const auto &u : inst.installed_urls) active.insert(u);
-
-    const bool dl_active = dl.state == pinx::download::DownloadManager::State::Running ||
-                           dl.state == pinx::download::DownloadManager::State::Verifying;
-    if (dl_active && !dl.active_url.empty()) active.insert(dl.active_url);
-
-    for (auto it = queued_urls_.begin(); it != queued_urls_.end(); ) {
-        it = active.count(*it) ? std::next(it) : queued_urls_.erase(it);
-    }
-}
-
-void BrowseTab::HandleTouch(const pu::ui::TouchPoint &tp) {
-    if (view_mode_ == ViewMode::Grid) {
-        for (s32 ci = 0; ci < kGridPage; ++ci) {
-            const s32 col = ci % kGridCols;
-            const s32 row = ci / kGridCols;
-            if (tp.HitsRegion(kGridX + col * kCellW, kGridY + row * kCellH, kCellW, kCellH)) {
-                TouchCell(ci);
-                return;
+    const std::string count = files_shown_ != files_total_
+        ? trf("list.count_filtered", {std::to_string(files_shown_), std::to_string(files_total_)})
+        : files_total_ == 1 ? tr("list.count_one") : trf("list.count", {std::to_string(files_total_)});
+    c.TextFit(x, 122, kFilterPill.x - x - 16, count, kHead, kText2);
+    const s32 nf = FilterCount();
+    DrawPill(c, kFilterPill, std::string(glyph::X) + "  " + (nf ? trf("list.filters_n", {std::to_string(nf)}) : tr("list.filters")),
+             kSurface, kText, kSmall);
+    DrawPill(c, kSortPill, std::string(glyph::Y) + "  " + trf("list.sort", {tr(SortKey(sort_))}), kSurface, kText, kSmall);
+
+    const s32 n = static_cast<s32>(view_.size());
+    const s32 from = top_ * kCols, to = std::min(n, from + kCols * (kRows + 1));
+    for(s32 i = from; i < to; ++i) {
+        const Entry &e = *view_[i];
+        const s32 cx = kMargin + i % kCols * kStepX, cy = kGridY + (i / kCols - top_) * kStepY;
+        const bool on = i == sel_ && panel_ == Panel::None;
+        if(on) c.Focus(cx, cy, kCell, kCell, 12, kBg);
+        DrawCover(c, *sv_.covers, e, {cx, cy, kCell, kCell}, 12, kBg);
+        if(cy + kCell >= kFooterY) continue;  // only the top edge of the third row shows
+
+        if(!e.is_directory) {
+            const TransferRef t = sv_.queue->Find(e.url);
+            const std::string badge = !t ? "" : t->Pending() ? tr("badge.queued")
+                : t->state == Transfer::State::Done ? tr(t->install ? "badge.installed" : "badge.downloaded") : "";
+            if(!badge.empty()) {
+                c.RoundRect(cx + 8, cy + 8, c.Width(badge, kSmall) + 24, 40, 8, kSurfaceLow);
+                c.Text(cx + 20, cy + 9, badge, kSmall, kText);
             }
         }
-    } else {
-        for (s32 ci = 0; ci < kListRows; ++ci) {
-            if (tp.HitsRegion(kListX, kListY + ci * kListH, kListW, kListH)) {
-                TouchCell(ci);
-                return;
-            }
-        }
+        if(on) c.TextSlide(cx, cy + 282, kCell, e.name, kSmall, kText);
+        else c.TextFit(cx, cy + 282, kCell, e.name, kSmall, kText);
+        std::string first = e.is_directory ? tr("list.folder")
+            : source_ == Source::Games ? (e.genres.empty() ? "" : e.genres.front()) : e.ported_from;
+        const std::string size = e.size ? pinx::app::HumanSize(e.size) : "";
+        if(first.empty() && size.empty())
+            for(const char ch : e.format) first += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        // A long genre is cut, never the size.
+        if(!first.empty() && !size.empty()) first = c.Fit(first, kSmall, kCell - c.Width(" · " + size, kSmall));
+        c.Text(cx, cy + 319, JoinDot({first, size}), kSmall, kText2);
+    }
+    // The next row is asked last, so it is ready when the user scrolls.
+    for(s32 i = to; i < std::min(n, to + kCols); ++i) sv_.covers->Get(view_[i]->icon_url, CoverStore::Size::Thumb);
+
+    const s32 rows = (n + kCols - 1) / kCols;
+    if(rows > kRows) {
+        c.RoundRect(1888, kGridY, 6, 800, 3, kTrack);
+        const s32 h = std::max(48, 800 * kRows / rows);
+        c.RoundRect(1888, kGridY + (800 - h) * top_ / (rows - kRows), 6, h, 3, kText2);
     }
 }
 
-void BrowseTab::TouchCell(s32 slot) {
-    const s32 base = grid_page_ * PageSize();
-    if (base + slot >= static_cast<s32>(entries_.size())) return;
-    if (grid_sel_ == slot) {
-        ActivateSelected();
-    } else {
-        grid_sel_ = slot;
-        UpdateGridCells();
-    }
+// ---- Side panel ---------------------------------------------------------------
+
+void BrowseTab::OpenPanel(Panel p) {
+    panel_ = p;
+    panel_sel_ = p == Panel::Sort ? static_cast<s32>(sort_) : 0;
+    panel_top_ = 0;
+    panel_regions_ = false;
+    BuildOptions();
 }
 
-void BrowseTab::ActivateSelected() {
-    const s32 abs = grid_page_ * PageSize() + grid_sel_;
-    if (abs < 0 || abs >= static_cast<s32>(entries_.size())) return;
-    const auto &e = entries_[abs];
-
-    if (e.is_back) {
-        if (nav_stack.size() > 1) {
-            nav_stack.pop_back();
-            const std::string parent = nav_stack.back();
-            nav_stack.pop_back();
-            startFetch(parent, true);
-        }
+void BrowseTab::BuildOptions() {
+    options_.clear();
+    if(panel_ == Panel::Sort) {
+        for(s32 i = 0; i < static_cast<s32>(Sort::Count); ++i) options_.push_back({"", tr(SortKey(static_cast<Sort>(i))), 0});
         return;
     }
-    if (e.is_directory) {
-        startFetch(e.url, true);
+    std::map<std::string, s32> counts;
+    for(const auto &e : sv_.catalog->Current(source_).files) {
+        if(panel_regions_) ++counts[e->region];
+        else if(e->genres.empty()) ++counts[""];
+        else for(const auto &g : e->genres) ++counts[g];
+    }
+    const s32 unknown = counts.count("") ? counts[""] : 0;
+    counts.erase("");
+    if(counts.empty()) return;  // the catalog has no such data
+    for(const auto &[value, n] : counts) options_.push_back({value, value, n});
+    std::sort(options_.begin(), options_.end(), [](const Option &a, const Option &b) { return Fold(a.label) < Fold(b.label); });
+    if(unknown) options_.push_back({"", tr("list.unknown"), unknown});
+}
+
+void BrowseTab::SelectOption(s32 i) {
+    if(panel_ == Panel::Sort) {
+        sort_  = static_cast<Sort>(std::clamp(i, 0, static_cast<s32>(Sort::Count) - 1));
+        panel_ = Panel::None;
+        sel_ = top_ = 0;
+        Rebuild(false);
         return;
     }
-    if (on_show_details_) {
-        on_show_details_(e);
-        return;
-    }
-    Enqueue(e);
+    if(i < 0 || i >= static_cast<s32>(options_.size())) return;
+    auto &set = panel_regions_ ? regions_ : genres_;
+    const std::string &v = options_[i].value;
+    if(!set.erase(v)) set.insert(v);
+    Rebuild(true);
 }
 
-void BrowseTab::Enqueue(const GridEntry &e) {
-    if (queued_urls_.count(e.url)) return;
-
-    if (e.is_installable) {
-        pinx::install::InstallManager::StreamRequest req;
-        req.url                            = e.url;
-        req.display_name                   = e.name;
-        req.http_opts.verify_tls           = false;
-        req.http_opts.connect_timeout_ms   = 8000;
-        req.install_config.dest_storage_id = config->install_to_nand
-            ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
-        req.install_config.ignore_req_fw   = true;
-        req.install_config.reinstall_ncas  = false;
-        installer->enqueueStream(req);
-    } else {
-        mkdir("sdmc:/switch/PortNX/downloads", 0777);
-        pinx::download::DownloadManager::Request req;
-        req.url           = e.url;
-        req.name          = e.name;
-        req.dest_path     = "sdmc:/switch/PortNX/downloads/" + e.filename;
-        req.expected_size = e.size_authoritative ? e.size : 0;
-        req.expected_sha256 = e.sha256;
-        req.verify_tls    = false;
-        downloader->start(req);
-    }
-    queued_urls_.insert(e.url);
-    ShowToast(e.name);
-}
-
-void BrowseTab::ShowToast(const std::string &name) {
-    std::string n = name.size() > 26 ? name.substr(0, 23) + "..." : name;
-    toast_tb_->SetText(std::string("\xEE\x82\xA0 ") + pinx::i18n::tr("browse.toast_queued") + n);
-    toast_bg_->SetVisible(true);
-    toast_tb_->SetVisible(true);
-    toast_countdown_ = 180;
-}
-
-void BrowseTab::scheduleIcons() {
-    if (icon_thread_running_) {
-        threadWaitForExit(&icon_thread_);
-        threadClose(&icon_thread_);
-        icon_thread_running_ = false;
+void BrowseTab::DrawOverlay(Canvas &c) {
+    c.Rect(0, 0, kScreenW, kScreenH, kDim);
+    c.Rect(kPanelX, 0, kScreenW - kPanelX, kScreenH, kSurface);
+    const bool filters = panel_ == Panel::Filters;
+    c.Text(1280, 48, tr(filters ? "list.filters" : "list.sort_title"), kTitle, kText);
+    if(filters) {
+        DrawPill(c, kGenrePill, tr("list.genre"), panel_regions_ ? kSurface : kRaised, panel_regions_ ? kText2 : kText, kSmall);
+        DrawPill(c, kRegionPill, tr("list.region"), panel_regions_ ? kRaised : kSurface, panel_regions_ ? kText : kText2, kSmall);
     }
 
-    for (auto it = icon_items_.begin(); it != icon_items_.end(); ) {
-        auto mem_it = s_icon_cache.find(it->first);
-        if (mem_it == s_icon_cache.end()) {
-            auto disk_data = loadIconFromDisk(it->first);
-            if (!disk_data.empty()) {
-                s_icon_cache[it->first] = std::move(disk_data);
-                mem_it = s_icon_cache.find(it->first);
-            }
-        }
-        if (mem_it != s_icon_cache.end()) {
-            const auto &bytes = mem_it->second;
-            if (!bytes.empty()) {
-                auto raw = pu::ui::render::LoadImageFromBuffer(bytes.data(), bytes.size());
-                if (raw != nullptr) {
-                    auto th = pu::sdl2::TextureHandle::New(raw);
-                    const std::size_t idx = it->second;
-                    if (idx < entries_.size()) {
-                        entries_[idx].icon_tex = th;
-                    }
-                }
-            }
-            it = icon_items_.erase(it);
-        } else {
-            ++it;
-        }
+    const s32 n = static_cast<s32>(options_.size());
+    if(n == 0) c.TextWrap(1280, kRowY + 11, 592, 3, tr("list.no_genres"), kBody, kText2);
+    for(s32 r = 0; r < kPanelRows && panel_top_ + r < n; ++r) {
+        const s32 i = panel_top_ + r, y = kRowY + r * kRowH;
+        const Option &o = options_[i];
+        if(i == panel_sel_) c.Focus(1280, y, 592, 64, 12, kSurface);
+        const bool marked = filters ? (panel_regions_ ? regions_ : genres_).count(o.value) > 0 : i == static_cast<s32>(sort_);
+        if(marked) c.DrawIcon(Icon::Check, 1296, y + 16, 32, kText);
+        c.TextFit(1344, y + 11, 400, o.label, kBody, kText);
+        if(filters) c.TextRight(1856, y + 13, std::to_string(o.count), kSmall, kText2);
     }
+    if(filters) DrawButton(c, kClearButton, tr("list.clear"), ButtonStyle::Secondary, false, kSurface);
+    DrawButton(c, kDoneButton, tr("list.done"), ButtonStyle::Primary, false, kSurface);
 
-    if (!icon_items_.empty()) {
-        UpdateGridCells();
-    }
-
-    if (icon_items_.empty()) return;
-
-    auto *args = new IconThreadArgs();
-    args->state = icon_state_;
-    args->gen   = icon_state_->gen.load();
-    args->opts  = icon_pending_opts_;
-    args->urls.reserve(icon_items_.size());
-    for (const auto &[iurl, _] : icon_items_) args->urls.push_back(iurl);
-
-    const Result rc = threadCreate(&icon_thread_, iconThreadFunc, args,
-                                   icon_stack_, kIconStackSize, 0x2C, -2);
-    if (R_SUCCEEDED(rc)) {
-        threadStart(&icon_thread_);
-        icon_thread_running_ = true;
-    } else {
-        delete args;
-    }
-}
-
-void BrowseTab::tickIcons() {
-    if (icon_items_.empty()) return;
-
-    std::vector<IconResult> done;
-    {
-        std::lock_guard<std::mutex> lk(icon_state_->mtx);
-        if (icon_state_->results.empty()) return;
-        done = std::move(icon_state_->results);
-    }
-
-    const std::uint32_t cur_gen = icon_state_->gen.load();
-    bool any = false;
-    for (auto &r : done) {
-        if (r.gen != cur_gen) continue;
-        s_icon_cache[r.url] = r.bytes;
-        auto it = icon_items_.find(r.url);
-        if (it != icon_items_.end()) {
-            if (!r.bytes.empty()) {
-                auto raw = pu::ui::render::LoadImageFromBuffer(r.bytes.data(), r.bytes.size());
-                if (raw != nullptr) {
-                    auto th = pu::sdl2::TextureHandle::New(raw);
-                    const std::size_t idx = it->second;
-                    if (idx < entries_.size()) {
-                        entries_[idx].icon_tex = th;
-                        any = true;
-                    }
-                }
-            }
-            icon_items_.erase(it);
-        }
-    }
-    if (any) UpdateGridCells();
+    std::string hints = std::string(glyph::A) + " " + tr("hints.select");
+    if(filters) hints += std::string("    ") + glyph::Y + " " + tr("list.clear");
+    hints += std::string("    ") + glyph::B + " " + tr("list.done");
+    c.TextFit(1280, 1030, 592, hints, kSmall, kText2);
 }
 
 }

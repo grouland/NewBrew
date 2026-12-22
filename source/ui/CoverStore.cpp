@@ -1,0 +1,228 @@
+#include <ui/CoverStore.hpp>
+
+#include <algorithm>
+#include <cstdio>
+#include <sys/stat.h>
+
+#include <SDL2/SDL_image.h>
+#include <pu/Plutonium>
+
+#include <net/HttpClient.hpp>
+
+namespace pinx::ui {
+namespace {
+
+constexpr const char *kDir = "sdmc:/switch/PortNX/icons";
+constexpr std::size_t kMaxTextures = 72;           // about 24 MB of thumbnails
+constexpr long        kMaxFile     = 16 * 1024 * 1024;
+constexpr std::uint32_t kRetryFrames = 60 * 30;
+
+std::string CachePath(const std::string &url) {
+    std::uint64_t h = 14695981039346656037ULL;
+    for(unsigned char c : url) { h ^= c; h *= 1099511628211ULL; }
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s/%016llx.jpg", kDir, static_cast<unsigned long long>(h));
+    return buf;
+}
+
+std::string ReadFile(const std::string &path) {
+    std::string out;
+    FILE *f = std::fopen(path.c_str(), "rb");
+    if(!f) return out;
+    std::fseek(f, 0, SEEK_END);
+    const long n = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if(n > 0 && n <= kMaxFile) {
+        out.resize(static_cast<std::size_t>(n));
+        if(std::fread(out.data(), 1, out.size(), f) != out.size()) out.clear();
+    }
+    std::fclose(f);
+    return out;
+}
+
+// Center square of the picture, averaged down to at most |side| pixels.
+bool Decode(const std::string &bytes, s32 side, s32 &w, s32 &h, std::vector<std::uint8_t> &rgba) {
+    if(bytes.empty()) return false;
+    SDL_Surface *raw = IMG_Load_RW(SDL_RWFromConstMem(bytes.data(), static_cast<int>(bytes.size())), 1);
+    if(!raw) return false;
+    SDL_Surface *s = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_FreeSurface(raw);
+    if(!s) return false;
+
+    const s32 crop = std::min(s->w, s->h);
+    const s32 ox = (s->w - crop) / 2, oy = (s->h - crop) / 2;
+    const s32 out = std::min(crop, side);
+    if(out <= 0) { SDL_FreeSurface(s); return false; }
+    rgba.resize(static_cast<std::size_t>(out) * out * 4);
+    for(s32 y = 0; y < out; ++y) {
+        const s32 y0 = oy + static_cast<s32>(static_cast<s64>(y) * crop / out);
+        const s32 y1 = std::max(y0 + 1, oy + static_cast<s32>(static_cast<s64>(y + 1) * crop / out));
+        for(s32 x = 0; x < out; ++x) {
+            const s32 x0 = ox + static_cast<s32>(static_cast<s64>(x) * crop / out);
+            const s32 x1 = std::max(x0 + 1, ox + static_cast<s32>(static_cast<s64>(x + 1) * crop / out));
+            u32 sum[4] = {};
+            for(s32 sy = y0; sy < y1; ++sy) {
+                const auto *p = static_cast<const Uint8 *>(s->pixels) + sy * s->pitch + x0 * 4;
+                for(s32 sx = x0; sx < x1; ++sx, p += 4)
+                    for(int c = 0; c < 4; ++c) sum[c] += p[c];
+            }
+            const u32 n = static_cast<u32>((x1 - x0) * (y1 - y0));
+            auto *d = &rgba[(static_cast<std::size_t>(y) * out + x) * 4];
+            for(int c = 0; c < 4; ++c) d[c] = static_cast<std::uint8_t>(sum[c] / n);
+        }
+    }
+    SDL_FreeSurface(s);
+    w = h = out;
+    return true;
+}
+
+}
+
+CoverStore::CoverStore() {
+    IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG | IMG_INIT_WEBP);  // once, before the threads need it
+    mkdir("sdmc:/switch/PortNX", 0777);
+    mkdir(kDir, 0777);
+    for(std::size_t i = 0; i < threads_.size(); ++i) {
+        Result rc = threadCreate(&threads_[i], Worker, this, nullptr, 1024 * 1024, 0x2E, static_cast<int>(1 + i));
+        if(R_FAILED(rc)) rc = threadCreate(&threads_[i], Worker, this, nullptr, 1024 * 1024, 0x2E, -2);
+        if(R_FAILED(rc)) continue;
+        started_[i] = R_SUCCEEDED(threadStart(&threads_[i]));
+        if(!started_[i]) threadClose(&threads_[i]);
+    }
+}
+
+void CoverStore::Stop() {
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        stop_.store(true);
+    }
+    cv_.notify_all();
+    for(std::size_t i = 0; i < threads_.size(); ++i) {
+        if(!started_[i]) continue;
+        threadWaitForExit(&threads_[i]);
+        threadClose(&threads_[i]);
+        started_[i] = false;
+    }
+}
+
+void CoverStore::Release() {
+    for(auto &[k, item] : items_) if(item.tex) SDL_DestroyTexture(item.tex);
+    items_.clear();
+}
+
+SDL_Texture *CoverStore::Get(const std::string &url, Size size) {
+    if(url.empty()) return nullptr;
+    const std::string key = (size == Size::Large ? "L" : "T") + url;
+    Item &item = items_[key];
+    item.used = frame_;
+    if(!item.tex && frame_ >= item.retry) wanted_.push_back({key, url, size == Size::Large ? 480 : 288});
+    return item.tex;
+}
+
+void CoverStore::EndFrame() {
+    std::vector<Decoded> ready;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        const std::size_t n = std::min<std::size_t>(2, done_.size());
+        ready.assign(std::make_move_iterator(done_.begin()), std::make_move_iterator(done_.begin() + n));
+        done_.erase(done_.begin(), done_.begin() + n);
+    }
+    for(auto &d : ready) {
+        Item &item = items_[d.key];
+        if(item.tex) continue;
+        if(d.w > 0) {
+            item.tex = SDL_CreateTexture(pu::ui::render::GetMainRenderer(), SDL_PIXELFORMAT_RGBA32,
+                                         SDL_TEXTUREACCESS_STATIC, d.w, d.h);
+            if(item.tex) {
+                SDL_UpdateTexture(item.tex, nullptr, d.rgba.data(), d.w * 4);
+                SDL_SetTextureBlendMode(item.tex, SDL_BLENDMODE_BLEND);
+                SDL_SetTextureScaleMode(item.tex, SDL_ScaleModeLinear);
+            }
+        }
+        if(!item.tex) item.retry = frame_ + kRetryFrames;
+        if(item.used == 0) item.used = frame_;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        queue_.clear();
+        for(auto &w : wanted_) {
+            const bool finished = std::any_of(done_.begin(), done_.end(), [&](const Decoded &d) { return d.key == w.key; });
+            const bool repeated = std::any_of(queue_.begin(), queue_.end(), [&](const Request &r) { return r.key == w.key; });
+            const bool failed   = items_[w.key].retry > frame_ || items_[w.key].tex;
+            if(!finished && !repeated && !failed && !busy_.count(w.key)) queue_.push_back(std::move(w));
+        }
+        wanted_.clear();
+        if(!queue_.empty()) cv_.notify_all();  // every frame, so a change of SetLight is noticed
+    }
+
+    // Forget covers that went by without loading; failed ones stay until their retry.
+    std::erase_if(items_, [this](const auto &p) {
+        return !p.second.tex && p.second.used < frame_ && p.second.retry <= frame_;
+    });
+    // Drop the oldest textures, never one shown in this frame.
+    std::size_t live = 0;
+    for(const auto &[k, item] : items_) live += item.tex != nullptr;
+    while(live > kMaxTextures) {
+        auto oldest = items_.end();
+        for(auto it = items_.begin(); it != items_.end(); ++it) {
+            if(it->second.tex && it->second.used < frame_ && (oldest == items_.end() || it->second.used < oldest->second.used))
+                oldest = it;
+        }
+        if(oldest == items_.end()) break;
+        SDL_DestroyTexture(oldest->second.tex);
+        items_.erase(oldest);
+        --live;
+    }
+    ++frame_;
+}
+
+void CoverStore::Worker(void *arg) {
+    static_cast<CoverStore *>(arg)->Run();
+}
+
+void CoverStore::Run() {
+    const bool extra = next_worker_.fetch_add(1) > 0;
+    while(true) {
+        Request req;
+        {
+            std::unique_lock<std::mutex> lk(mtx_);
+            cv_.wait(lk, [this, extra] { return stop_.load() || (!queue_.empty() && !(extra && light_.load())); });
+            if(stop_.load()) return;
+            req = std::move(queue_.front());
+            queue_.erase(queue_.begin());
+            busy_.insert(req.key);
+        }
+        Decoded out;
+        out.key = req.key;
+        if(!Load(req, out)) { out.w = out.h = 0; out.rgba.clear(); }
+        std::lock_guard<std::mutex> lk(mtx_);
+        busy_.erase(req.key);
+        done_.push_back(std::move(out));
+    }
+}
+
+bool CoverStore::Load(const Request &r, Decoded &out) {
+    const std::string path = CachePath(r.url);
+    if(Decode(ReadFile(path), r.side, out.w, out.h, out.rgba)) return true;
+
+    pinx::net::HttpOptions opts;
+    opts.verify_tls         = false;
+    opts.timeout_ms         = 10000;
+    opts.connect_timeout_ms = 5000;
+    opts.cancel             = [this] { return stop_.load(); };
+    const pinx::net::HttpResponse res = pinx::net::Get(r.url, opts);
+    if(!res.success || !Decode(res.body, r.side, out.w, out.h, out.rgba)) return false;
+
+    // Written aside and renamed, so closing the app never leaves half a file.
+    const std::string tmp = path + "." + r.key.substr(0, 1);
+    if(FILE *f = std::fopen(tmp.c_str(), "wb")) {
+        const bool ok = std::fwrite(res.body.data(), 1, res.body.size(), f) == res.body.size();
+        std::fclose(f);
+        std::remove(path.c_str());
+        if(!ok || std::rename(tmp.c_str(), path.c_str()) != 0) std::remove(tmp.c_str());
+    }
+    return true;
+}
+
+}

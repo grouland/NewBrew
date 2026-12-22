@@ -6,7 +6,8 @@ namespace pinx::app {
 
 // Persisted app configuration in sdmc:/switch/PortNX/config.json.
 struct Config {
-    std::string server_url;
+    std::string server_url;         // "Ports" catalog; "" = default server
+    std::string games_url;          // "Games" catalog; "" = not configured
     std::string language;           // "" = system, "en-US", "pt-BR"
 
     // Install options

@@ -51,6 +51,9 @@ Config Config::Load() {
                 c.server_url = arr[0]["url"].get<std::string>();
         }
 
+        if(j.contains("games_url") && j["games_url"].is_string())
+            c.games_url = j["games_url"].get<std::string>();
+
         if(j.contains("install_to_nand") && j["install_to_nand"].is_boolean())
             c.install_to_nand = j["install_to_nand"].get<bool>();
         if(j.contains("language") && j["language"].is_string())
@@ -71,6 +74,7 @@ bool Config::Save() const {
 
     json j;
     j["server_url"]      = server_url;
+    j["games_url"]       = games_url;
     j["install_to_nand"] = install_to_nand;
     j["language"]        = language;
 

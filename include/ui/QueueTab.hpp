@@ -1,59 +1,55 @@
 #pragma once
 
-#include <string>
-#include <vector>
-
-#include <pu/Plutonium>
-
-#include <download/DownloadManager.hpp>
-#include <install/InstallManager.hpp>
+#include <ui/Screen.hpp>
 
 namespace pinx::ui {
 
-class QueueTab {
+// The Downloads tab: what is running, what waits, what failed and what is done.
+class QueueTab : public Screen {
     public:
-        QueueTab(pinx::download::DownloadManager *dl,
-                 pinx::install::InstallManager   *inst);
+        explicit QueueTab(const Services &sv) : Screen(sv) {}
 
-        void AddElementsTo(pu::ui::Layout *layout);
-        void Show();
-        void Hide();
-        void Poll();
-        void RefreshStrings();
-        void CancelCurrent();
-        bool IsActive() const;
-
-        static constexpr s32 kCancelAbsX = 90;
-        static constexpr s32 kCancelAbsY = 660;
-        static constexpr s32 kCancelH    = 60;
+        void OnEnter() override;
+        void Tick() override;
+        void Draw(Canvas &c) override;
+        void OnButton(u64 k) override;
+        void OnTap(s32 x, s32 y) override;
+        void OnDrag(s32 dx, s32 dy) override;
+        Hints GetHints() const override;
 
     private:
-        pinx::download::DownloadManager *downloader_;
-        pinx::install::InstallManager   *installer_;
-        bool                             visible_ = false;
+        static constexpr s32 kCardH = 240, kCardStep = 256, kCardW = 1352;
+        static constexpr s32 kRowStep = 96, kRowH = 88;
 
-        enum class Phase { Idle, Downloading, Installing, Done, Failed };
-        Phase phase_ = Phase::Idle;
+        enum class Area { Card, Pills, Rows };
 
-        std::string              display_name_;
-        float                    progress_     = 0.0f;
-        bool                     has_warning_  = false;
-        std::string              status_text_;
-        std::vector<std::string> queue_names_;
-        std::vector<std::string> completed_names_;
+        std::vector<TransferRef> active_, rows_;
+        std::size_t              counts_[3] = {};
+        s32  pill_ = 0;                   // waiting, failed, completed
+        Area area_ = Area::Card;
+        s32  card_ = 0, row_ = 0, top_ = 0;
+        SpaceInfo sd_, nand_;
+        s32  space_wait_ = 0;
+        s32  hold_ = 0;                   // frames ignoring X and Y after the list moved by itself
 
-        static constexpr s32 kPadX = 40;
-        static constexpr s32 kPadY = 32;
+        s32 Cards() const { return active_.size() > 1 ? 2 : 1; }
+        s32 PillsY() const { return 200 + kCardStep * Cards(); }
+        s32 RowsY() const { return PillsY() + 76; }
+        s32 VisibleRows() const { return Cards() > 1 ? 2 : 5; }
+        Box CardBox(s32 i) const { return {48, 200 + kCardStep * i, kCardW, kCardH}; }
+        Box CancelBox(s32 i) const { return {1136, 224 + kCardStep * i, 240, 64}; }
+        Box PillBox(s32 i) const { return {48 + 316 * i, PillsY(), 300, 60}; }
+        Box RowBox(s32 i) const { return {48, RowsY() + kRowStep * i, kCardW, kRowH}; }
 
-        pu::ui::elm::TextBlock::Ref   completed_text_;
-        pu::ui::elm::TextBlock::Ref   display_name_text_;
-        pu::ui::elm::ProgressBar::Ref progress_bar_;
-        pu::ui::elm::TextBlock::Ref   status_text_elm_;
-        pu::ui::elm::TextBlock::Ref   queue_text_;
-        pu::ui::elm::TextBlock::Ref   cancel_hint_;
-
-        void UpdateElements();
-        void SetText(pu::ui::elm::TextBlock::Ref &tb, const std::string &text);
+        void Refresh();
+        void SetPill(s32 p);
+        s32  Target() const { return area_ == Area::Card ? card_ : 0; }
+        TransferRef FocusedRow() const { return row_ < static_cast<s32>(rows_.size()) ? rows_[row_] : nullptr; }
+        void CancelActive(s32 i);
+        void DrawCard(Canvas &c, s32 i);
+        void DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index);
+        void DrawSide(Canvas &c);
+        void DrawSpace(Canvas &c, s32 y, bool nand);
 };
 
 }

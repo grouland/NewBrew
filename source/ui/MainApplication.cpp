@@ -2,20 +2,36 @@
 #include <ui/MainLayout.hpp>
 #include <app/I18n.hpp>
 
+#include <cstring>
+
 namespace pinx::ui {
+namespace {
+
+// First run: follow the console, falling back to English.
+std::string SystemLanguage() {
+    std::string lang = "en-US";
+    if(R_FAILED(setInitialize())) return lang;
+    u64 code = 0;
+    if(R_SUCCEEDED(setGetSystemLanguage(&code))) {
+        char text[9] = {};
+        std::memcpy(text, &code, 8);
+        if(std::strncmp(text, "pt", 2) == 0) lang = "pt-BR";
+    }
+    setExit();
+    return lang;
+}
+
+}
 
 MainApplication::MainApplication(pu::ui::render::Renderer::Ref renderer)
     : pu::ui::Application(renderer) {}
 
 void MainApplication::OnLoad() {
     config_ = pinx::app::Config::Load();
+    if(config_.language.empty()) config_.language = SystemLanguage();
     pinx::i18n::Init(config_.language);
     layout_ = MainLayout::New(this);
     this->LoadLayout(layout_);
-}
-
-void MainApplication::OnSettingsChanged() {
-    layout_->OnSettingsChanged();
 }
 
 }

@@ -1,47 +1,26 @@
 #pragma once
 
-#include <functional>
-
-#include <pu/Plutonium>
-
-#include <app/Config.hpp>
+#include <ui/Screen.hpp>
 
 namespace pinx::ui {
 
-class SettingsTab {
+class SettingsTab : public Screen {
     public:
-        SettingsTab(pinx::app::Config *config,
-                    std::function<void()> on_url_changed,
-                    std::function<void()> on_lang_changed);
+        explicit SettingsTab(const Services &sv) : Screen(sv) {}
 
-        void AddElementsTo(pu::ui::Layout *layout);
-        void Show();
-        void Hide();
-        void Poll();
-        void RefreshStrings();
+        void Draw(Canvas &c) override;
+        void OnButton(u64 k) override;
+        void OnTap(s32 x, s32 y) override;
+        Hints GetHints() const override;
 
     private:
-        pinx::app::Config    *config_;
-        std::function<void()> on_url_changed_;
-        std::function<void()> on_lang_changed_;
-        bool                  pending_rebuild_      = false;
-        bool                  pending_lang_refresh_ = false;
-        bool                  visible_              = false;
-        int                   input_guard_          = 0;
+        enum Row : s32 { Language, GamesUrl, PortsUrl, Destination, About, Count };
+        static constexpr Box RowBox(s32 i) { return {48, 200 + 124 * i, 1824, 112}; }
 
-        pu::ui::elm::Menu::Ref menu_;
+        s32 sel_ = 0;
 
-        pu::ui::elm::MenuItem::Ref lang_item_;
-        pu::ui::elm::MenuItem::Ref url_item_;
-        pu::ui::elm::MenuItem::Ref storage_item_;
-
-        void UpdateItemLabels();
-
-        static constexpr pu::ui::Color kItemClr   = {  28,  34,  44, 255 };
-        static constexpr pu::ui::Color kFocusClr  = {  40,  56,  80, 255 };
-        static constexpr pu::ui::Color kTextClr   = { 230, 237, 243, 255 };
-        static constexpr s32           kItemH      = 88;
-        static constexpr u32           kItemN      = 10;
+        void Change(s32 row);
+        void EditUrl(Source s);
 };
 
-} // namespace pinx::ui
+}
