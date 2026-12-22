@@ -16,8 +16,8 @@ include $(DEVKITPRO)/libnx/switch_rules
 # App metadata
 #---------------------------------------------------------------------------------
 APP_TITLE   := NewBrew
-APP_AUTHOR  := CostelaBR
-APP_VERSION := 2.2.0
+APP_AUTHOR  := grouland
+APP_VERSION := 1.0.0
 TARGET      := PortNX
 APP_ICON    := $(CURDIR)/icon.jpg
 
