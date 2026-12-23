@@ -4,7 +4,8 @@
 
 namespace pinx::ui {
 
-// The Downloads tab: what is running, what waits, what failed and what is done.
+// The Downloads tab: what is running, what waits, what failed, what is done and
+// the files left on the card.
 class QueueTab : public Screen {
     public:
         explicit QueueTab(const Services &sv) : Screen(sv) {}
@@ -16,6 +17,9 @@ class QueueTab : public Screen {
         void OnTap(s32 x, s32 y) override;
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
+        bool HasOverlay() const override { return dialog_.Open(); }
+        void DrawOverlay(Canvas &c) override { dialog_.Draw(c); }
+        EntryRef Ambient() const override { return active_.empty() ? nullptr : active_[Target()]->entry; }
 
     private:
         static constexpr s32 kCardH = 240, kCardStep = 256, kCardW = 1352;
@@ -24,8 +28,11 @@ class QueueTab : public Screen {
         enum class Area { Card, Pills, Rows };
 
         std::vector<TransferRef> active_, rows_;
-        std::size_t              counts_[3] = {};
-        s32  pill_ = 0;                   // waiting, failed, completed
+        static constexpr s32 kFiles = 3, kPillCount = 4;
+        std::vector<SavedFile>   files_;
+        std::size_t              counts_[kPillCount] = {};
+        Dialog                   dialog_;
+        s32  pill_ = 0;                   // waiting, failed, completed, files
         Area area_ = Area::Card;
         s32  card_ = 0, row_ = 0, top_ = 0;
         SpaceInfo sd_, nand_;
@@ -41,13 +48,18 @@ class QueueTab : public Screen {
         Box PillBox(s32 i) const { return {48 + 316 * i, PillsY(), 300, 60}; }
         Box RowBox(s32 i) const { return {48, RowsY() + kRowStep * i, kCardW, kRowH}; }
 
+        s32  Rows() const { return static_cast<s32>(pill_ == kFiles ? files_.size() : rows_.size()); }
         void Refresh();
+        void LoadFiles() { files_ = sv_.queue->SavedFiles(); }
+        const SavedFile *FileOfRow() const;  // of the focused row, when it is on the card
+        void AskDelete();
         void SetPill(s32 p);
         s32  Target() const { return area_ == Area::Card ? card_ : 0; }
         TransferRef FocusedRow() const { return row_ < static_cast<s32>(rows_.size()) ? rows_[row_] : nullptr; }
         void CancelActive(s32 i);
         void DrawCard(Canvas &c, s32 i);
         void DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index);
+        void DrawFile(Canvas &c, const SavedFile &f, const Box &b, s32 index);
         void DrawSide(Canvas &c);
         void DrawSpace(Canvas &c, s32 y, bool nand);
 };

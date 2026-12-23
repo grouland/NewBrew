@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <memory>
 #include <sys/stat.h>
 
 #include <SDL2/SDL_image.h>
 #include <pu/Plutonium>
 
 #include <net/HttpClient.hpp>
+#include <ui/Motion.hpp>
 
 namespace pinx::ui {
 namespace {
@@ -76,6 +79,35 @@ bool Decode(const std::string &bytes, s32 side, s32 &w, s32 &h, std::vector<std:
     return true;
 }
 
+constexpr s32 kBlurSide = 64;
+
+// Three box passes, near a gaussian, and a bit more color: it is used as light.
+void Soften(std::vector<std::uint8_t> &rgba, s32 side) {
+    constexpr s32 kRadius = 7;
+    std::vector<std::uint8_t> other(rgba.size());
+    for(int pass = 0; pass < 6; ++pass) {
+        const bool across = pass % 2 == 0;
+        for(s32 a = 0; a < side; ++a) for(s32 b = 0; b < side; ++b) for(int c = 0; c < 4; ++c) {
+            u32 sum = 0;
+            for(s32 d = -kRadius; d <= kRadius; ++d) {
+                const s32 k = std::clamp(b + d, 0, side - 1);
+                sum += rgba[static_cast<std::size_t>(across ? a * side + k : k * side + a) * 4 + c];
+            }
+            other[static_cast<std::size_t>(across ? a * side + b : b * side + a) * 4 + c] = static_cast<std::uint8_t>(sum / (2 * kRadius + 1));
+        }
+        rgba.swap(other);
+    }
+    for(std::size_t i = 0; i < rgba.size(); i += 4) {
+        const s32 grey = (rgba[i] * 3 + rgba[i + 1] * 6 + rgba[i + 2]) / 10;
+        for(int c = 0; c < 3; ++c) rgba[i + c] = static_cast<std::uint8_t>(std::clamp(grey + (rgba[i + c] - grey) * 14 / 10, 0, 255));
+        rgba[i + 3] = 255;
+    }
+}
+
+std::string KeyOf(const std::string &url, CoverStore::Size size) {
+    return (size == CoverStore::Size::Large ? "L" : size == CoverStore::Size::Blur ? "B" : "T") + url;
+}
+
 }
 
 CoverStore::CoverStore() {
@@ -112,11 +144,16 @@ void CoverStore::Release() {
 
 SDL_Texture *CoverStore::Get(const std::string &url, Size size) {
     if(url.empty()) return nullptr;
-    const std::string key = (size == Size::Large ? "L" : "T") + url;
+    const std::string key = KeyOf(url, size);
     Item &item = items_[key];
     item.used = frame_;
-    if(!item.tex && frame_ >= item.retry) wanted_.push_back({key, url, size == Size::Large ? 480 : 288});
+    if(!item.tex && frame_ >= item.retry) wanted_.push_back({key, url, size == Size::Large ? 480 : size == Size::Blur ? kBlurSide : 288});
     return item.tex;
+}
+
+float CoverStore::Fade(const std::string &url, Size size) const {
+    const auto it = items_.find(KeyOf(url, size));
+    return it == items_.end() || !it->second.tex ? 0 : motion::EaseInOut(motion::Progress(it->second.born, 0.35));
 }
 
 void CoverStore::EndFrame() {
@@ -134,6 +171,7 @@ void CoverStore::EndFrame() {
             item.tex = SDL_CreateTexture(pu::ui::render::GetMainRenderer(), SDL_PIXELFORMAT_RGBA32,
                                          SDL_TEXTUREACCESS_STATIC, d.w, d.h);
             if(item.tex) {
+                item.born = motion::Now();
                 SDL_UpdateTexture(item.tex, nullptr, d.rgba.data(), d.w * 4);
                 SDL_SetTextureBlendMode(item.tex, SDL_BLENDMODE_BLEND);
                 SDL_SetTextureScaleMode(item.tex, SDL_ScaleModeLinear);
@@ -195,7 +233,9 @@ void CoverStore::Run() {
         }
         Decoded out;
         out.key = req.key;
-        if(!Load(req, out)) { out.w = out.h = 0; out.rgba.clear(); }
+        const bool ok = Load(req, out);
+        if(ok && req.side == kBlurSide) Soften(out.rgba, out.w);
+        if(!ok) { out.w = out.h = 0; out.rgba.clear(); }
         std::lock_guard<std::mutex> lk(mtx_);
         busy_.erase(req.key);
         done_.push_back(std::move(out));
@@ -203,6 +243,16 @@ void CoverStore::Run() {
 }
 
 bool CoverStore::Load(const Request &r, Decoded &out) {
+    if(r.url.rfind("title:", 0) == 0) {
+        // Icon of an installed game: the console already keeps it.
+        const auto data = std::make_unique<NsApplicationControlData>();
+        u64 size = 0;
+        const Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, std::strtoull(r.url.c_str() + 6, nullptr, 16), data.get(), sizeof(*data), &size);
+        if(R_FAILED(rc) || size <= sizeof(data->nacp)) return false;
+        const std::size_t n = std::min<std::size_t>(size - sizeof(data->nacp), sizeof(data->icon));
+        return Decode(std::string(reinterpret_cast<const char *>(data->icon), n), r.side, out.w, out.h, out.rgba);
+    }
+
     const std::string path = CachePath(r.url);
     if(Decode(ReadFile(path), r.side, out.w, out.h, out.rgba)) return true;
 

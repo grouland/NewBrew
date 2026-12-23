@@ -9,6 +9,7 @@
 
 #include <app/Config.hpp>
 #include <download/DownloadManager.hpp>
+#include <install/ArchiveInstaller.hpp>
 #include <install/InstallManager.hpp>
 #include <ui/CatalogStore.hpp>
 
@@ -16,13 +17,17 @@ namespace pinx::ui {
 
 struct Transfer {
     enum class State { Waiting, Active, Done, Failed, Canceled };
+    // Steps while active. A package streamed into the console has only the first.
+    enum class Stage { Transferring, Verifying, WaitingInstall, Unpacking, Installing };
 
     EntryRef      entry;
     State         state   = State::Waiting;
+    Stage         stage   = Stage::Transferring;
     bool          install = true;    // false: plain download, always to the SD card
     bool          to_nand = false;   // target chosen when the item was queued
-    bool          verifying = false;
-    bool          cancel_requested = false;
+    bool          processed = false; // downloaded, and what it had is in place
+    std::string   where;             // folder of the homebrew that was unpacked
+    bool          cancel_requested = false, delete_on_cancel = false;
     std::uint64_t done = 0, total = 0;
     std::string   error, warning;    // detail from the managers, in English
 
@@ -31,16 +36,28 @@ struct Transfer {
     double seconds_left = -1;
     bool   stalled = false;          // no bytes for 10 s
 
+    bool   Installed() const { return install || processed; }
+    bool   Moving() const { return stage != Stage::Verifying && stage != Stage::WaitingInstall; }
     bool   Pending() const { return state == State::Waiting || state == State::Active; }
     double Ratio() const { return total ? static_cast<double>(done) / static_cast<double>(total) : 0; }
     int    Percent() const { return static_cast<int>(Ratio() * 100); }
 };
 using TransferRef = std::shared_ptr<Transfer>;
 
+// A file in the downloads folder, from this or another session.
+struct SavedFile {
+    std::string   name;
+    bool          partial = false;
+    std::uint64_t size = 0;
+};
+
 // The waiting line lives here, not in the managers: they receive one item at a
 // time. InstallManager clears the error of a failed job as soon as it starts
 // the next one, and DownloadManager refuses a second download; handing over a
 // single item avoids both and lets the user remove a waiting one.
+//
+// Archives and homebrew are unpacked and installed after the download, never
+// together with a package: both write to the same places of the console.
 class TransferQueue {
     public:
         TransferQueue(const pinx::app::Config *config, pinx::install::InstallManager *installer,
@@ -50,11 +67,24 @@ class TransferQueue {
         void Tick();                       // every frame, on any screen
 
         void Add(const EntryRef &entry);   // ignored while the same URL is pending
-        void Cancel(const TransferRef &t); // stops an active item or removes a waiting one;
-                                           // no effect while verifying, which cannot stop
+        // Stops an active item or removes a waiting one. The downloaded part is
+        // kept to continue later, unless |delete_file|.
+        void Cancel(const TransferRef &t, bool delete_file = false);
         void CancelAll();
+        void Stop() { archives_.shutdown(); }  // before the services are closed
+
+        // Files on the card, except the ones in use.
+        std::vector<SavedFile> SavedFiles() const;
+        bool DeleteFile(const std::string &name);  // complete and partial
+
+        // No installation starts while held: a title is being removed.
+        void SetHold(bool on) { hold_ = on; }
+        bool Installing(std::uint64_t title_id) const;  // it, or something unknown
+        void Forget(std::uint64_t title_id);            // it is no longer installed
 
         TransferRef Find(const std::string &url) const;  // latest state of that item
+        // Of any of its options: the one pending, else the best outcome.
+        TransferRef Find(const Entry &item) const;
         std::vector<TransferRef> With(std::initializer_list<Transfer::State> states) const;
         std::vector<TransferRef> Active() const;  // the installation always comes first
         std::vector<TransferRef> Waiting() const { return With({Transfer::State::Waiting}); }
@@ -72,10 +102,15 @@ class TransferQueue {
         const pinx::app::Config         *config_;
         pinx::install::InstallManager   *installer_;
         pinx::download::DownloadManager *downloader_;
+        pinx::install::ArchiveInstaller  archives_;
         std::vector<TransferRef>         items_;    // oldest first
+        bool                             hold_ = false;
         std::array<Lane, 2>              lanes_;    // 0 = install, 1 = download
 
-        void Poll(Lane &lane, bool install);
+        void PollInstall(Lane &lane);
+        void PollDownload(Lane &lane);
+        void PollArchive(Lane &lane);
+        void SetStage(Lane &lane, Transfer::Stage stage);
         void StartNext(Lane &lane, bool install);
         void Measure(Lane &lane);
         void Finish(Lane &lane, Transfer::State state);

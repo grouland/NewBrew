@@ -16,6 +16,9 @@ namespace pinx::ui {
 
 enum class Source : u8 { Games = 0, Ports, Count };
 
+struct Entry;
+using EntryRef = std::shared_ptr<const Entry>;
+
 struct Entry {
     std::string name, url, icon_url, filename, format, version, sha256;
     std::string description, notes, publisher, region, genre, ported_from;
@@ -28,27 +31,57 @@ struct Entry {
     std::vector<std::string> genres;  // |genre| split at commas
     std::string key;                  // folded name: sorting and search
     std::string hay;                  // folded publisher, genre and origin
+
+    std::string   catalog;            // address of the catalog it came from; "" = default server
+    std::uint64_t match_id = 0;       // title ID, also when only the file name has it
+    std::string   match_name;         // folded name without the extension
+
+    // The same item as each catalog has it, when there is more than one. The
+    // fields above are then those of the first, completed by the others.
+    std::vector<EntryRef> options;
 };
-using EntryRef = std::shared_ptr<const Entry>;
+
+// The two entries share an address: the same item before and after a merge.
+bool SameItem(const Entry &a, const Entry &b);
+// |item| pointing to the file of |option|, one of its options.
+EntryRef WithOption(const Entry &item, const Entry &option);
+
+// "%20" and the like, as they come in addresses, back to text.
+std::string Unescape(const std::string &raw);
 
 // Lower case without Latin accents, so "Ação" matches "acao".
 std::string Fold(const std::string &s);
 
-// Loads and keeps the catalog of each tab: one index per source, plus the
-// folders the user has opened. Network and parsing run on worker threads;
+// Loads and keeps the catalogs of each tab: the index of every configured
+// address, plus the folders the user has opened, joined so that a repeated item
+// shows once. Network and parsing run on worker threads;
 // everything else is called from the UI thread only.
 class CatalogStore {
     public:
         enum class State { NoSource, Loading, Ready, Error };
         enum class Error { None, Network, Invalid, Locked, Thread };
 
-        struct Listing {
-            std::string url, name;
+        // One index, as a catalog sent it.
+        struct Part {
+            std::string catalog, url;
             State       state = State::Loading;
             Error       error = Error::None;
             std::string error_text;  // detail from the network or the parser, in English
             std::string message;     // text sent by the server
             std::vector<EntryRef> folders, files;
+        };
+        using PartRef = std::shared_ptr<Part>;
+
+        // What a tab shows: the root or a folder, joining the parts of each
+        // catalog. Ready as soon as one part has items; |error| is the first one.
+        struct Listing {
+            std::string url, name;
+            State       state = State::Loading;
+            Error       error = Error::None;
+            std::string error_text, message;
+            std::vector<EntryRef> folders, files;
+            std::vector<PartRef>  parts;
+            std::size_t loading = 0, failed = 0;  // how many parts
         };
 
         explicit CatalogStore(const pinx::app::Config *config);
@@ -57,8 +90,9 @@ class CatalogStore {
         void Tick();
         void Stop();  // cancels and joins; call before the sockets close
 
-        void Reload(Source s);  // forgets everything and loads the root index
-        void Retry(Source s);   // loads the current folder again
+        void Reload(Source s);  // forgets everything and loads the root indexes
+        void Retry(Source s);   // loads the current folder again, or only what failed in it
+        void RetryFailed(Source s);  // the root indexes that failed
         void Open(Source s, const EntryRef &folder);
         bool Up(Source s);      // false when already at the root
 
@@ -67,17 +101,24 @@ class CatalogStore {
         // Bumped whenever something a screen shows for |s| changes.
         std::uint32_t Revision(Source s) const { return At(s).revision; }
 
-        // Files of every folder loaded so far, without repeated URLs.
+        // Root index of one catalog; nullptr when it is not in use.
+        const Part *Root(Source s, const std::string &catalog) const;
+        // Name chosen by the user or the host of the address; repeated ones are numbered.
+        std::string CatalogName(Source s, const std::string &catalog) const;
+        // The item as it is now, with the options found since |e| was taken.
+        EntryRef Latest(const EntryRef &e) const;
+
+        // Files of every folder loaded so far, without repeated items.
         const std::vector<EntryRef> &AllFiles(Source s) const { return At(s).all; }
         bool HasUnopenedFolders() const;
 
     private:
         struct Job;
         struct SourceData {
-            std::vector<std::shared_ptr<Listing>>           stack;    // root first
-            std::map<std::string, std::shared_ptr<Listing>> loaded;   // by URL
-            std::vector<EntryRef>                           all;
-            std::uint32_t                                   revision = 1;
+            std::vector<std::shared_ptr<Listing>> stack;    // root first
+            std::map<std::string, PartRef>        loaded;   // folders, by URL
+            std::vector<EntryRef>                 all;
+            std::uint32_t                         revision = 1;
         };
 
         const pinx::app::Config *config_;
@@ -86,7 +127,10 @@ class CatalogStore {
 
         SourceData       &At(Source s)       { return data_[static_cast<std::size_t>(s)]; }
         const SourceData &At(Source s) const { return data_[static_cast<std::size_t>(s)]; }
-        void Fetch(Source s, const std::shared_ptr<Listing> &target);
+        void Fetch(Source s, const PartRef &target, bool first = false);  // waits for its turn
+        void StartJobs();
+        void Update(Source s, const PartRef &changed);
+        static void Combine(Listing &l);
         void RebuildAll(Source s);
         static void Worker(void *arg);
 };

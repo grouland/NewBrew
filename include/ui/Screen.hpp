@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -14,7 +15,9 @@
 
 namespace pinx::ui {
 
-enum class Tab : s32 { Discover = 0, Games, Ports, Search, Downloads, Settings, Count };
+enum class Tab : s32 { Discover = 0, Games, Ports, Search, Library, Downloads, Settings, Count };
+
+class LibraryStore;
 
 // What a screen may ask from MainLayout. Screens do not know each other.
 class Shell {
@@ -33,6 +36,7 @@ struct Services {
     CatalogStore      *catalog;
     CoverStore        *covers;
     TransferQueue     *queue;
+    LibraryStore      *library;
     Shell             *shell;
 };
 
@@ -76,6 +80,10 @@ class Screen {
         virtual void OnDrag(s32 /*dx*/, s32 /*dy*/) {}  // whole steps; +1 = next items
         virtual Hints GetHints() const = 0;
 
+        // The item whose cover lights the background; nullptr keeps the last one.
+        virtual EntryRef Ambient() const { return nullptr; }
+        virtual float    AmbientLevel() const { return 0.5f; }
+
     protected:
         Services sv_;
 };
@@ -83,12 +91,44 @@ class Screen {
 // ---- Pieces shared by the screens -------------------------------------------
 
 enum class ButtonStyle { Primary, Secondary, Disabled };
-void DrawButton(Canvas &c, const Box &b, const std::string &label, ButtonStyle style, bool focused, pu::ui::Color gap);
-void DrawPill(Canvas &c, const Box &b, const std::string &label, pu::ui::Color fill, pu::ui::Color text, s32 size);
+void DrawButton(Canvas &c, const Box &b, const std::string &label, ButtonStyle style, bool focused);
+// Glass pill: an action, or one of a group (On is the chosen one).
+enum class PillStyle { Action, Off, On };
+void DrawPill(Canvas &c, const Box &b, const std::string &label, PillStyle style = PillStyle::Action, bool focused = false);
+// Glass row or block that lights up with the focus.
+void DrawTile(Canvas &c, const Box &b, s32 radius, bool focused);
 
-// Cover with its placeholder. |around| is the color behind the rounded corners.
-void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, pu::ui::Color around,
+// Cover with its placeholder; it appears gradually once loaded.
+void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius,
                CoverStore::Size size = CoverStore::Size::Thumb);
+// Cover of a grid or row: with the focus it rises and light crosses it.
+void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, bool focused);
+// The blurred cover, asked only when the cover itself is already here.
+SDL_Texture *BlurOf(CoverStore &covers, const std::string &url);
+// Lifts and reveals the |i|-th block of something that opened at |start|.
+Canvas::Layer Rise(Canvas &c, double start, int i, float dy = 26);
+
+// Question over the screen: a list of buttons, the last one being the way out
+// that changes nothing. It starts focused; B or a touch outside mean the same.
+class Dialog {
+    public:
+        bool Open() const { return !options_.empty(); }
+        // |answer| gets the index of the button; it is not called for the last one.
+        void Ask(std::string title, std::string text, std::vector<std::string> options, std::function<void(s32)> answer);
+        void Close() { options_.clear(); }
+        void OnButton(u64 k);
+        void OnTap(s32 x, s32 y);
+        void Draw(Canvas &c);
+
+    private:
+        std::string title_, text_;
+        std::vector<std::string> options_;
+        std::function<void(s32)> answer_;
+        s32 sel_ = 0;
+        Box area_;  // as last drawn: it follows the text
+        Box Button(s32 i) const;
+        void Pick(s32 i);
+};
 
 // Centered message for empty, error and not-configured states. The button, if
 // any, sits at kMessageButton and has the focus.
@@ -101,6 +141,7 @@ struct Rail {
     std::string           title;
     std::vector<EntryRef> items;
     s32 sel = 0, first = 0;
+    mutable motion::Glide scroll;
     s32 total = 0;  // matches in the catalog, when |items| holds only the first ones
 
     void Draw(Canvas &c, CoverStore &covers, s32 y0, bool focused, const std::string &empty_text = "") const;
@@ -111,6 +152,7 @@ struct Rail {
 
 std::string JoinDot(std::initializer_list<std::string> parts);  // skips empty ones
 std::string KindName(Source s);
+std::string ErrorText(CatalogStore::Error error, const std::string &detail);
 std::string FormatDate(std::uint64_t yyyymmdd);                 // "" when invalid
 std::string FormatSpeed(double bytes_per_second);
 std::string FormatTime(double seconds);

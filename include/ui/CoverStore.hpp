@@ -20,10 +20,11 @@ namespace pinx::ui {
 // past a cover drops it. Download, decoding and shrinking run on threads; the
 // UI thread only uploads a couple of finished textures per frame.
 //
+// "title:" and an ID in hexadecimal is the icon of an installed game.
 // The original files stay in sdmc:/switch/PortNX/icons, named after the URL.
 class CoverStore {
     public:
-        enum class Size : u8 { Thumb, Large };  // up to 288 and 480 px
+        enum class Size : u8 { Thumb, Large, Blur };  // up to 288 and 480 px; 64 px out of focus
 
         CoverStore();
         ~CoverStore() { Stop(); }
@@ -31,6 +32,8 @@ class CoverStore {
         // Ask for the visible covers first and the next ones after them: the
         // call order is the loading priority.
         SDL_Texture *Get(const std::string &url, Size size);
+        // 0..1 in the first moments of a cover on screen.
+        float Fade(const std::string &url, Size size) const;
         void EndFrame();
 
         // One worker instead of two while something is being transferred: the
@@ -44,6 +47,7 @@ class CoverStore {
         struct Item {
             SDL_Texture  *tex   = nullptr;
             std::uint32_t used  = 0;
+            double        born  = 0;
             std::uint32_t retry = 0;  // frame after which a failed cover is asked again
         };
         struct Request { std::string key, url; s32 side; };

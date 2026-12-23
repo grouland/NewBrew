@@ -8,6 +8,7 @@
 
 #include <ui/Canvas.hpp>
 #include <ui/DetailsTab.hpp>
+#include <ui/LibraryStore.hpp>
 #include <ui/Screen.hpp>
 
 namespace pinx::ui {
@@ -31,18 +32,29 @@ private:
     CatalogStore     catalog_;
     CoverStore       covers_;
     TransferQueue    queue_;
+    LibraryStore     library_;
     std::array<std::unique_ptr<Screen>, kTabCount> tabs_;
     std::unique_ptr<DetailsTab> details_;
     Canvas::Ref      canvas_;
-    // The first four follow the width of their label, set on every frame.
-    std::array<Box, kTabCount> tab_box_ = {{{}, {}, {}, {}, {1688, 18, 112, 60}, {1808, 18, 64, 60}}};
+    // The labeled ones, first, follow the width of their text on every frame.
+    static constexpr s32 kLabeled = 5;
+    std::array<Box, kTabCount> tab_box_ = {{{}, {}, {}, {}, {}, {1688, 18, 112, 60}, {1808, 18, 64, 60}}};
 
     Tab  tab_ = Tab::Discover, previous_ = Tab::Discover;
     bool in_details_ = false;
     bool exit_open_ = false, exit_yes_ = false, closing_ = false;
 
     std::string toast_;
-    s32         toast_frames_ = 0;
+    double      toast_start_ = -100;
+
+    // Movement
+    double      page_start_ = 0, overlay_start_ = 0, exit_start_ = 0;
+    float       page_dx_ = 0, page_dy_ = 0;
+    bool        overlay_shown_ = false;
+    std::string light_, old_light_, next_light_;  // covers behind everything
+    double      light_start_ = -100, next_light_start_ = 0;
+    float       light_level_ = 0.5f;
+    motion::Glide pill_x_, pill_w_;
 
     // Touch: one tap when the finger leaves, or whole drag steps on the way.
     bool touching_ = false, dragged_ = false;
@@ -55,7 +67,7 @@ private:
     void GoTo(Tab tab) override;
     void GoBack() override { GoTo(previous_); }
     void OpenDetails(const EntryRef &entry) override;
-    void CloseDetails() override { in_details_ = false; }
+    void CloseDetails() override;
     void Toast(const std::string &text) override;
     void LanguageChanged() override;
 
@@ -70,6 +82,9 @@ private:
     void Exit();
 
     void Draw(Canvas &c);
+    void Enter(float dx, float dy);
+    void DrawAmbient(Canvas &c);
+    void DrawToast(Canvas &c);
     void DrawHeader(Canvas &c);
     void DrawFooter(Canvas &c);
     void DrawExit(Canvas &c);

@@ -1,20 +1,28 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace pinx::app {
 
+struct CatalogSource {
+    std::string name;  // "" = shown by the host of the address
+    std::string url;
+};
+
 // Persisted app configuration in sdmc:/switch/PortNX/config.json.
 struct Config {
-    std::string server_url;         // "Ports" catalog; "" = default server
-    std::string games_url;          // "Games" catalog; "" = not configured
+    std::vector<CatalogSource> games;   // "Games" catalogs
+    std::vector<CatalogSource> ports;   // "Ports" catalogs, besides the default server
+    bool default_ports = true;          // the default server is one of the "Ports" catalogs
     std::string language;           // "" = system, "en-US", "pt-BR"
 
     // Install options
     bool install_to_nand  = false;  // false = SD card (default)
+    bool delete_after_install = true;  // the downloaded file, once installed
 
     static Config Load();
-    std::string EffectiveServerUrl() const;
+    static std::string DefaultPortsUrl();
     bool Save() const;
 
     static std::string Dir();

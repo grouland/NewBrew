@@ -19,20 +19,17 @@
 
 > [!IMPORTANT]
 > **O NewBrew é baseado no [PortNX](https://github.com/CostelaCNX/PortNX), de CostelaCNX.**
-> Catálogo, download e instalação são do app original; este fork refaz a interface. Não é
-> uma versão oficial: não peça ajuda sobre ele ao autor do PortNX.
+> A base de catálogo, download e instalação é do app original; este fork refaz a interface e
+> acrescenta recursos. Não é uma versão oficial: não peça ajuda sobre ele ao autor do PortNX.
 
 > [!NOTE]
 > Este projeto não hospeda nem indica jogos. A aba Jogos vem sem catálogo, e você
 > informa o endereço do seu. Use só conteúdo que você tem direito de usar.
 
-> [!WARNING]
-> A nova interface foi testada em emulador e **ainda não em um console**.
-
 ## Telas
 
 <p align="center">
-  <img src=".github/readme/descobrir.jpg" alt="Descobrir: item em destaque com descrição, outros quatro ao lado e a fileira de lançamentos mais recentes" width="100%">
+  <img src=".github/readme/descobrir.jpg" alt="Descobrir: item em destaque com a capa ao fundo e descrição, outros quatro ao lado e a fileira de lançamentos mais recentes" width="100%">
 </p>
 <p align="center">
   <img src=".github/readme/jogos.jpg" alt="Jogos: grade de capas com gênero e tamanho, filtros e ordenação" width="49.5%">
@@ -42,17 +39,27 @@
   <img src=".github/readme/detalhes.jpg" alt="Detalhes: capa, botão Instalar, dados do item e descrição" width="49.5%">
   <img src=".github/readme/buscar.jpg" alt="Buscar: resultados separados em Jogos e Portados" width="49.5%">
 </p>
+<p align="center">
+  <img src=".github/readme/meus-jogos.jpg" alt="Meus jogos: os jogos instalados no console, com o espaço que cada um ocupa" width="49.5%">
+  <img src=".github/readme/desinstalar.jpg" alt="Pergunta antes de desinstalar um jogo, com o espaço ocupado em cada memória" width="49.5%">
+</p>
 
-<sub>Capturas feitas no emulador, com um catálogo de teste. Os títulos e as capas são fictícios.</sub>
+<sub>Capturas feitas com um catálogo de teste. Os títulos e as capas são fictícios.</sub>
 
 ## Recursos
 
-- **Descobrir:** destaques e fileiras montadas com os dados do seu catálogo
-- **Jogos e Portados** em abas separadas, cada uma com o seu endereço
+- **Visual de vidro fosco**, com o fundo iluminado pela capa do item escolhido e transições suaves
+- **Descobrir:** destaques que se alternam sozinhos e fileiras montadas com os dados do seu catálogo
+- **Jogos e Portados** em abas separadas, cada uma com um ou mais catálogos
+- **Sem repetidos:** um item que está em vários catálogos aparece uma vez, e você escolhe de qual baixar
 - **Busca** por nome, editora, gênero ou origem, sem se importar com acentos
 - **Filtros e ordenação** por nome, data e tamanho
 - **Downloads** com progresso, velocidade, tempo restante, fila, motivo das falhas e espaço livre
 - **Instala direto** NSP, NSZ, XCI e XCZ no cartão SD ou na memória do console, sem arquivo intermediário
+- **Descompacta e instala sozinho:** um `.zip` é conferido, aberto e instalado, e um `.nro` vai para a pasta certa
+- **Sem lixo no cartão:** o arquivo baixado é excluído depois de instalado; dá para desligar em Ajustes
+- **Cancele quando quiser**, mantendo o que já baixou ou excluindo o arquivo
+- **Meus jogos:** veja o que está instalado no console, quanto ocupa, e desinstale
 - **Controle e toque**, em português (Brasil) e inglês
 
 ## Instalação em quatro passos
@@ -100,10 +107,13 @@ app tem menos memória.
 <td>
 
 **Informe os catálogos.** Vá até **Ajustes** (último ícone do topo), escolha
-**Catálogo de Jogos** ou **Catálogo de Portados**, aperte **A** e digite o endereço.
+**Catálogos de Jogos** ou **Catálogos de Portados** e adicione um ou mais endereços.
+Um jogo que está em vários catálogos aparece uma vez só, e você escolhe de qual
+baixar, comparando versão e tamanho.
 
 <p align="center">
-  <img src=".github/readme/ajustes.jpg" alt="Ajustes: idioma, endereço de cada catálogo e destino da instalação" width="80%">
+  <img src=".github/readme/ajustes.jpg" alt="Ajustes: idioma, catálogos de cada aba e destino da instalação" width="49%">
+  <img src=".github/readme/catalogos.jpg" alt="Escolha de onde baixar: versão, tamanho e formato do item em cada catálogo" width="49%">
 </p>
 
 </td>
@@ -122,10 +132,10 @@ instalar. Acompanhe em **Downloads**.
 |---|---|
 | **L** / **R** | Troca de aba |
 | Direcional ou analógicos | Move a seleção |
-| **A** | Abre ou confirma |
+| **A** | Abre ou confirma; em Meus jogos, desinstala |
 | **B** | Volta |
 | **X** | Filtros; em Downloads, cancela |
-| **Y** | Ordena; em Detalhes, lê a descrição inteira; em Downloads, tira da espera |
+| **Y** | Ordena; em Detalhes, lê a descrição inteira; em Downloads, tira da espera ou exclui o arquivo |
 | **ZL** / **ZR** | Avança mais rápido na grade |
 | **−** | Abre Downloads |
 | **+** | Sai, pedindo confirmação se houver item em andamento |
@@ -170,9 +180,20 @@ hexadecimais) como nome e descreva-o em `titledb`:
 }
 ```
 
-Arquivos de outros formatos, como `.zip`, são só baixados para
-`switch/PortNX/downloads/`. Para criptografar um catálogo, veja
-[`tools/`](tools/README.md).
+O que acontece com cada formato:
+
+| Arquivo | O que o app faz |
+|---|---|
+| `.nsp`, `.nsz`, `.xci`, `.xcz` | Instala direto do servidor, sem deixar arquivo no cartão |
+| `.zip` com um desses dentro | Baixa, descompacta, instala e exclui o download |
+| `.zip` de homebrew | Baixa e descompacta em `switch/`, na pasta que o arquivo já traz ou em uma com o nome dele |
+| `.nro` | Baixa e coloca em uma pasta própria dentro de `switch/` |
+| Outros, como `.7z` e `.rar` | Só baixa, para `switch/PortNX/downloads/` |
+
+Um `.zip` nunca escreve nas pastas do sistema e do Atmosphère. Se trouxer algo para elas, o
+resto é instalado, o app avisa e o arquivo fica no cartão.
+
+Para criptografar um catálogo, veja [`tools/`](tools/README.md).
 
 ## Problemas comuns
 
@@ -213,6 +234,16 @@ O nome do arquivo precisa ser o title ID, e ele precisa estar em `titledb`. Veja
 
 </details>
 
+<details>
+<summary><b>Falta espaço no cartão SD</b></summary>
+<br>
+
+Em **Downloads → No cartão** estão os arquivos baixados, inclusive os que ficaram pela metade:
+escolha um para excluir. Em **Meus jogos**, ordene por tamanho com **Y** e desinstale o que não
+usa. Os dados salvos continuam no console.
+
+</details>
+
 ## Compilar
 
 Requer o [devkitPro](https://devkitpro.org) com `devkitA64`, `libnx` e os portlibs do
@@ -236,8 +267,8 @@ pacman -S --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-sdl2_gfx
 
 ## Créditos e licença
 
-O [PortNX](https://github.com/CostelaCNX/PortNX) é de CostelaCNX, que fez o app e toda a
-parte de catálogo, download e instalação. O NewBrew refaz a interface e tem logo próprio, com
+O [PortNX](https://github.com/CostelaCNX/PortNX) é de CostelaCNX, que fez o app e a base
+de catálogo, download e instalação. O NewBrew refaz a interface e tem logo próprio, com
 inspiração visual na loja [Overdrive](https://github.com/MyLuxy/overdrive), sem usar
 código nem imagens dela.
 

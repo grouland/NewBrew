@@ -154,8 +154,7 @@ Hints SearchTab::GetHints() const {
 }
 
 void SearchTab::Draw(Canvas &c) {
-    if(focus_ < 0 && !Nothing()) c.Focus(kField.x, kField.y, kField.w, kField.h, 40, kBg);
-    c.RoundRect(kField.x, kField.y, kField.w, kField.h, 40, kSurface);
+    DrawTile(c, kField, 40, focus_ < 0 && !Nothing());
     c.DrawIcon(Icon::Search, 80, 144, 32, kText2);
     const std::string text = mode_ == Mode::Start ? tr("search.placeholder")
                            : mode_ == Mode::Genre ? trf("search.genre", {query_}) : query_;
@@ -168,8 +167,7 @@ void SearchTab::Draw(Canvas &c) {
         c.Text(48, 232, tr("search.by_genre"), kHead, kText);
         for(s32 i = 0; i < static_cast<s32>(genres_.size()); ++i) {
             const Box b = GenreBox(i);
-            if(i == focus_) c.Focus(b.x, b.y, b.w, b.h, 12, kBg);
-            c.RoundRect(b.x, b.y, b.w, b.h, 12, kSurface);
+            DrawTile(c, b, 16, i == focus_);
             c.TextFit(b.x + 24, b.y + 27, 290, genres_[i].name, kBody, kText);
             c.TextRight(b.x + b.w - 24, b.y + 29, std::to_string(genres_[i].count), kSmall, kText2);
         }

@@ -7,7 +7,7 @@
 
 namespace pinx::download {
 
-std::string Sha256File(const std::string &path) {
+std::string Sha256File(const std::string &path, const std::function<bool()> &on_cancel) {
     std::FILE *fp = std::fopen(path.c_str(), "rb");
     if(fp == nullptr) {
         return "";
@@ -20,6 +20,11 @@ std::string Sha256File(const std::string &path) {
     std::vector<unsigned char> buf(65536);
     size_t n;
     while((n = std::fread(buf.data(), 1, buf.size(), fp)) > 0) {
+        if(on_cancel && on_cancel()) {
+            std::fclose(fp);
+            mbedtls_sha256_free(&ctx);
+            return "";
+        }
         mbedtls_sha256_update_ret(&ctx, buf.data(), n);
     }
     std::fclose(fp);

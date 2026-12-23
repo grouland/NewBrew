@@ -15,35 +15,133 @@ using namespace theme;
 using pinx::i18n::tr;
 using pinx::i18n::trf;
 
-void DrawButton(Canvas &c, const Box &b, const std::string &label, ButtonStyle style, bool focused, pu::ui::Color gap) {
-    if(focused) c.Focus(b.x, b.y, b.w, b.h, 12, gap);
-    const auto fill = style == ButtonStyle::Primary ? kText : style == ButtonStyle::Secondary ? kRaised : kSurface;
-    const auto text = style == ButtonStyle::Primary ? kOnLight : style == ButtonStyle::Secondary ? kText : kText3;
-    c.RoundRect(b.x, b.y, b.w, b.h, 12, fill);
-    c.TextCenter(b.x + 12, b.y, b.w - 24, b.h, label, kBody, text);
+void DrawButton(Canvas &c, const Box &b, const std::string &label, ButtonStyle style, bool focused) {
+    const float x = static_cast<float>(b.x) + static_cast<float>(b.w) / 2, y = static_cast<float>(b.y) + static_cast<float>(b.h) / 2;
+    const Canvas::Layer press(c, 1, 0, 0, focused ? c.PressScale() : 1, x, y);
+    if(style == ButtonStyle::Primary) {
+        if(focused) c.Halo(b.x, b.y, b.w, b.h, 14);
+        c.RoundRect(b.x, b.y, b.w, b.h, 14, kText);
+    } else {
+        const Canvas::Layer off(c, style == ButtonStyle::Disabled ? 0.55f : 1);
+        c.Glass(b.x, b.y, b.w, b.h, 14, focused ? 1 : 0.35f);
+        if(focused) c.Focus(b.x, b.y, b.w, b.h, 14);
+    }
+    c.TextCenter(b.x + 12, b.y, b.w - 24, b.h, label, kBody, style == ButtonStyle::Primary ? kOnLight : style == ButtonStyle::Secondary ? kText : kText2);
 }
 
-void DrawPill(Canvas &c, const Box &b, const std::string &label, pu::ui::Color fill, pu::ui::Color text, s32 size) {
-    c.RoundRect(b.x, b.y, b.w, b.h, b.h / 2, fill);
-    c.TextCenter(b.x + 20, b.y, b.w - 40, b.h, label, size, text);
+void DrawPill(Canvas &c, const Box &b, const std::string &label, PillStyle style, bool focused) {
+    const bool on = style == PillStyle::On || focused;
+    c.Glass(b.x, b.y, b.w, b.h, b.h / 2, on ? 1 : style == PillStyle::Action ? 0.35f : 0);
+    if(focused) c.Focus(b.x, b.y, b.w, b.h, b.h / 2);
+    c.TextCenter(b.x + 20, b.y, b.w - 40, b.h, label, kSmall, on || style == PillStyle::Action ? kText : kText2);
 }
 
-void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, pu::ui::Color around,
-               CoverStore::Size size) {
+void DrawTile(Canvas &c, const Box &b, s32 radius, bool focused) {
+    const std::uint64_t id = 0x7100000000000000ULL ^ (static_cast<std::uint64_t>(b.x) << 32) ^ static_cast<std::uint64_t>(b.y);
+    c.Glass(b.x, b.y, b.w, b.h, radius, c.Hot(id, focused));
+    if(!focused) return;
+    c.Glare(b.x, b.y, b.w, b.h, radius, c.HotAge(id));
+    c.Focus(b.x, b.y, b.w, b.h, radius);
+}
+
+SDL_Texture *BlurOf(CoverStore &covers, const std::string &url) {
+    if(url.empty() || !covers.Get(url, CoverStore::Size::Thumb)) return nullptr;
+    return covers.Get(url, CoverStore::Size::Blur);
+}
+
+Canvas::Layer Rise(Canvas &c, double start, int i, float dy) {
+    const float t = motion::EaseOut(motion::Progress(start, 0.5, 0.05 * i));
+    return Canvas::Layer(c, t, 0, (1 - t) * dy);
+}
+
+void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, CoverStore::Size size) {
     SDL_Texture *tex = covers.Get(e.icon_url, size);
-    // While the large one loads, show the thumbnail if there is one.
-    if(!tex && size == CoverStore::Size::Large) tex = covers.Get(e.icon_url, CoverStore::Size::Thumb);
-    c.RoundRect(b.x, b.y, b.w, b.h, radius, kRaised);
+    float fade = covers.Fade(e.icon_url, size);
+    if(!tex || fade < 1) {
+        // Under the large one while it loads: the thumbnail, or the placeholder.
+        SDL_Texture *thumb = size == CoverStore::Size::Large ? covers.Get(e.icon_url, CoverStore::Size::Thumb) : nullptr;
+        if(thumb) c.Image(thumb, b.x, b.y, b.w, b.h, radius);
+        else c.RoundRect(b.x, b.y, b.w, b.h, radius, kRaised);
+    }
     if(tex) {
-        c.Image(tex, b.x, b.y, b.w, b.h, radius, around);
+        c.Image(tex, b.x, b.y, b.w, b.h, radius, fade);
     } else if(e.is_directory) {
         const s32 s = std::min(96, b.w * 2 / 3);
         c.DrawIcon(Icon::Folder, b.x + (b.w - s) / 2, b.y + (b.h - s) / 2, s, kText3);
     } else if(b.w >= 100) {
         std::string f = e.format;
         for(char &ch : f) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        c.TextCenter(b.x, b.y, b.w, b.h, f, kBody, kText3);
+        if(size != CoverStore::Size::Large || !covers.Get(e.icon_url, CoverStore::Size::Thumb))
+            c.TextCenter(b.x, b.y, b.w, b.h, f, kBody, kText3);
     }
+}
+
+void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, bool focused) {
+    const auto id = reinterpret_cast<std::uintptr_t>(&e) ^ (static_cast<std::uint64_t>(b.y) << 48);
+    const float hot = c.Hot(id, focused);
+    const Canvas::Layer lift(c, 1, 0, -4 * hot, 1 + 0.025f * hot, static_cast<float>(b.x) + static_cast<float>(b.w) / 2, static_cast<float>(b.y) + static_cast<float>(b.h) / 2);
+    c.Shadow(b.x, b.y, b.w, b.h, radius, 26, 0.75f * hot);
+    if(e.is_directory) {
+        c.Glass(b.x, b.y, b.w, b.h, radius, 0.2f + 0.6f * hot);
+        c.DrawIcon(Icon::Folder, b.x + (b.w - 96) / 2, b.y + (b.h - 96) / 2, 96, kText2);
+    } else {
+        DrawCover(c, covers, e, b, radius);
+    }
+    if(!focused) return;
+    c.Glare(b.x, b.y, b.w, b.h, radius, c.HotAge(id));
+    c.Focus(b.x, b.y, b.w, b.h, radius);
+}
+
+void Dialog::Ask(std::string title, std::string text, std::vector<std::string> options, std::function<void(s32)> answer) {
+    title_   = std::move(title);
+    text_    = std::move(text);
+    options_ = std::move(options);
+    answer_  = std::move(answer);
+    sel_     = static_cast<s32>(options_.size()) - 1;
+    area_    = {};
+}
+
+Box Dialog::Button(s32 i) const {
+    const s32 n = static_cast<s32>(options_.size());
+    return {area_.x + 48, area_.y + area_.h - 36 - 84 * (n - i), area_.w - 96, 72};
+}
+
+void Dialog::Pick(s32 i) {
+    const bool out = i == static_cast<s32>(options_.size()) - 1;
+    const auto answer = answer_;  // it may ask something else
+    Close();
+    if(!out) answer(i);
+}
+
+void Dialog::OnButton(u64 k) {
+    const s32 n = static_cast<s32>(options_.size());
+    if(k & key::B) Close();
+    else if(k & key::A) Pick(sel_);
+    else if((k & key::Up) && sel_ > 0) --sel_;
+    else if((k & key::Down) && sel_ < n - 1) ++sel_;
+}
+
+void Dialog::OnTap(s32 x, s32 y) {
+    if(area_.w == 0) return;  // not on screen yet
+    for(s32 i = 0; i < static_cast<s32>(options_.size()); ++i) if(Button(i).Has(x, y)) { Pick(i); return; }
+    if(!area_.Has(x, y)) Close();
+}
+
+void Dialog::Draw(Canvas &c) {
+    const s32 n = static_cast<s32>(options_.size());
+    const auto lines = c.Wrap(text_, kBody, 768, 5).lines;
+    const s32 h = 108 + 41 * static_cast<s32>(lines.size()) + 28 + 84 * n + 36;
+    area_ = {528, (kScreenH - h) / 2, 864, h};
+
+    const float t = c.Enter();
+    const Canvas::Layer pop(c, t, 0, 0, 0.94f + 0.06f * t, 960, 540);
+    c.Shadow(area_.x, area_.y, area_.w, area_.h, 22, 48, 0.6f);
+    c.Glass(area_.x, area_.y, area_.w, area_.h, 22, 0.25f);
+    c.TextFit(area_.x + 48, area_.y + 32, 768, title_, kTitle, kText);
+    for(std::size_t i = 0; i < lines.size(); ++i)
+        c.Text(area_.x + 48, area_.y + 104 + 41 * static_cast<s32>(i), lines[i], kBody, kText2);
+    for(s32 i = 0; i < n; ++i)
+        DrawButton(c, Button(i), options_[i], i == n - 1 ? ButtonStyle::Primary : ButtonStyle::Secondary, i == sel_);
 }
 
 void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button) {
@@ -51,25 +149,29 @@ void DrawMessage(Canvas &c, const std::string &title, const std::string &text, c
     const auto lines = c.Wrap(text, kBody, 1100, 2).lines;
     for(std::size_t i = 0; i < lines.size(); ++i)
         c.TextCenter(410, 476 + 41 * static_cast<s32>(i), 1100, 41, lines[i], kBody, kText2);
-    if(!button.empty()) DrawButton(c, kMessageButton, button, ButtonStyle::Primary, true, kBg);
+    if(!button.empty()) DrawButton(c, kMessageButton, button, ButtonStyle::Primary, true);
 }
 
 void Rail::Draw(Canvas &c, CoverStore &covers, s32 y0, bool focused, const std::string &empty_text) const {
-    const s32 w = c.TextFit(kMargin, y0, 1400, title, kHead, kText);
-    c.Text(kMargin + w + 20, y0 + 9, std::to_string(std::max<std::size_t>(items.size(), total)), kSmall, kText3);
+    const s32 w = c.TextFit(kMargin, y0 - 6, 1400, title, kHead, kText);
+    c.Text(kMargin + w + 20, y0 + 3, std::to_string(std::max<std::size_t>(items.size(), total)), kSmall, kText3);
     if(items.empty()) {
         c.Text(kMargin, y0 + kCoverDy, empty_text, kBody, kText2);
         return;
     }
     const s32 n = static_cast<s32>(items.size());
-    for(s32 i = first; i < std::min(n, first + kVisible + 1); ++i) {
-        const Entry &e = *items[i];
-        const s32 x = kMargin + (i - first) * kStep, y = y0 + kCoverDy;
+    const s32 off = static_cast<s32>(scroll.To(static_cast<float>(first * kStep), 20));
+    const Canvas::Layer move(c, 1, static_cast<float>(-off));
+    const s32 from = std::max(0, (off - kMargin) / kStep), to = std::min(n, (off + kScreenW) / kStep + 1);
+    // The focused one last: it covers its neighbors.
+    for(const bool top : {false, true}) for(s32 i = from; i < to; ++i) {
         const bool on = focused && i == sel;
-        if(on) c.Focus(x, y, kSize, kSize, 12, kBg);
-        DrawCover(c, covers, e, {x, y, kSize, kSize}, 12, kBg);
+        if(on != top) continue;
+        const Entry &e = *items[i];
+        const s32 x = kMargin + i * kStep, y = y0 + kCoverDy;
+        DrawCard(c, covers, e, {x, y, kSize, kSize}, 14, on);
         if(on) c.TextSlide(x, y0 + kNameDy, kSize, e.name, kSmall, kText);
-        else c.TextFit(x, y0 + kNameDy, kSize, e.name, kSmall, kText);
+        else c.TextFit(x, y0 + kNameDy, kSize, e.name, kSmall, kText2);
     }
 }
 
@@ -106,6 +208,15 @@ std::string JoinDot(std::initializer_list<std::string> parts) {
 }
 
 std::string KindName(Source s) { return tr(s == Source::Games ? "kind.game" : "kind.port"); }
+
+std::string ErrorText(CatalogStore::Error error, const std::string &detail) {
+    switch(error) {
+        case CatalogStore::Error::Locked:  return tr("state.locked_text");
+        case CatalogStore::Error::Thread:  return tr("browse.thread_error");
+        case CatalogStore::Error::Invalid: return tr("browse.invalid_index") + detail;
+        default:                           return tr("browse.fetch_failed") + detail;
+    }
+}
 
 std::string FormatDate(std::uint64_t d) {
     const unsigned y = static_cast<unsigned>(d / 10000), m = static_cast<unsigned>(d / 100 % 100), day = static_cast<unsigned>(d % 100);

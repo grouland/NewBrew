@@ -128,11 +128,15 @@ void DownloadManager::run(Request req) {
             [this]() { return cancel_flag.load(); });
     }
 
-    if(cancel_flag.load()) {
+    // The part stays, to continue later.
+    auto finish_canceled = [&] {
         std::lock_guard<std::mutex> lock(str_mtx);
         active_url_.clear();
         state.store(State::Canceled);
         busy.store(false);
+    };
+    if(cancel_flag.load()) {
+        finish_canceled();
         return;
     }
     if(!dr.success) {
@@ -142,7 +146,11 @@ void DownloadManager::run(Request req) {
 
     state.store(State::Verifying);
     if(!req.expected_sha256.empty()) {
-        const std::string got = Sha256File(part);
+        const std::string got = Sha256File(part, [this] { return cancel_flag.load(); });
+        if(cancel_flag.load()) {
+            finish_canceled();
+            return;
+        }
         if(got.empty() || got != req.expected_sha256) {
             finish_fail("integrity check failed (sha256 mismatch)", true);
             return;

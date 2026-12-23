@@ -18,6 +18,9 @@ class SearchTab : public Screen {
         void OnTap(s32 x, s32 y) override;
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
+        EntryRef Ambient() const override {
+            return mode_ != Mode::Start && focus_ >= 0 && focus_ < 2 && !rails_[focus_].items.empty() ? rails_[focus_].items[rails_[focus_].sel] : nullptr;
+        }
 
     private:
         static constexpr Box kField{48, 120, 1824, 80};

@@ -18,6 +18,9 @@ class DiscoverTab : public Screen {
         void OnTap(s32 x, s32 y) override;
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
+        void OnEnter() override { slide_ = 0; last_tick_ = -1; }
+        EntryRef Ambient() const override;
+        float AmbientLevel() const override { return stay_top_ ? 0.65f : 0.5f; }
 
     private:
         static constexpr std::size_t kHighlights = 5, kMaxRails = 6, kMinItems = 4, kRailItems = 24;
@@ -26,6 +29,8 @@ class DiscoverTab : public Screen {
         static constexpr s32 kTopRailY = 672;
         static constexpr Box ListBox(s32 i) { return {1456, 120 + 106 * i, 416, 96}; }
         static constexpr s32 RailY(s32 i) { return 120 + 372 * i; }
+
+        static constexpr double kSlideTime = 7;  // seconds of each highlight
 
         enum class Area { Button, List, Rails };
 
@@ -37,7 +42,14 @@ class DiscoverTab : public Screen {
         s32  rail_  = 0;              // focused row
         bool stay_top_ = true;        // highlight visible; false: rows only
 
+        // The highlight changes by itself while the button has the focus.
+        double   slide_ = 0, last_tick_ = -1;
+        EntryRef art_, old_art_;
+        double   art_start_ = -100;
+        motion::Glide scroll_;        // y of the first row
+
         void Rebuild();
+        void DrawArt(Canvas &c, const Entry &e, float alpha);
         void DrawTop(Canvas &c);
         bool Loading() const;
         void ToTop() { stay_top_ = true; area_ = Area::Button; rail_ = 0; }

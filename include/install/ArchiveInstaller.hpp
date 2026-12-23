@@ -1,0 +1,64 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include <install/InstallTypes.hpp>
+
+namespace pinx::install {
+
+// What happens to a file after it is downloaded, on a worker thread:
+//   .zip with packages (NSP, NSZ, XCI, XCZ): each one is unpacked and installed;
+//   .zip with homebrew: its files go to sdmc:/switch, or where the archive says;
+//   .nro: goes to its own folder in sdmc:/switch.
+// Every file is checked (CRC-32 in archives, SHA-256 in packages). An archive
+// with none of that is left alone: Done, with |installed| false.
+class ArchiveInstaller {
+    public:
+        enum class State { Idle, Unpacking, Installing, Done, Failed, Canceled };
+
+        struct Request {
+            std::string   path;
+            InstallConfig install_config;
+            bool          remove_after = true;  // the downloaded file, once all of it is in place
+        };
+
+        struct Snapshot {
+            State         state = State::Idle;
+            std::uint64_t done = 0, total = 0;
+            bool          installed = false;
+            std::string   where;           // folder of the homebrew; empty for packages
+            std::string   error, warning;  // in English, like the other managers
+            bool          no_space = false;  // failed only for lack of room: the file is good
+        };
+
+        ArchiveInstaller() = default;
+        ~ArchiveInstaller() { shutdown(); }
+
+        static bool Handles(const std::string &filename);
+
+        bool start(const Request &req);  // false while the previous one is running
+        void cancel() { cancel_flag.store(true); }
+        void shutdown();                 // cancel + join (call before app exit)
+        Snapshot snapshot() const;
+
+    private:
+        void run(Request req);
+        State Homebrew(const Request &req);
+        State Archive(const Request &req);
+        State Fail(const std::string &msg, bool no_space = false);
+
+        std::thread                worker;
+        std::atomic<bool>          cancel_flag{false}, busy{false};
+        std::atomic<State>         state{State::Idle};
+        std::atomic<std::uint64_t> done{0}, total{0};
+
+        mutable std::mutex str_mtx;
+        bool               installed = false, no_space = false;
+        std::string        where, error, warning;
+};
+
+}

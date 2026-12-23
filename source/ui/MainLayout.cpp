@@ -6,6 +6,7 @@
 #include <app/I18n.hpp>
 #include <ui/BrowseTab.hpp>
 #include <ui/DiscoverTab.hpp>
+#include <ui/LibraryTab.hpp>
 #include <ui/MainApplication.hpp>
 #include <ui/QueueTab.hpp>
 #include <ui/SearchTab.hpp>
@@ -16,10 +17,12 @@ namespace pinx::ui {
 
 using namespace theme;
 using pinx::i18n::tr;
+using pinx::i18n::trf;
 
 namespace {
 
-constexpr s32 kDragStep = 200, kTapSlack = 24, kToastFrames = 180;
+constexpr s32 kDragStep = 200, kTapSlack = 24;
+constexpr double kToastTime = 3;
 constexpr s32 kRepeatDelay = 24, kRepeatEvery = 6;
 constexpr u64 kArrows = key::Up | key::Down | key::Left | key::Right;
 
@@ -40,13 +43,14 @@ MainLayout::MainLayout(MainApplication *app)
 {
     this->SetBackgroundColor(kBg);
 
-    const Services sv{app_->GetConfig(), &catalog_, &covers_, &queue_, this};
+    const Services sv{app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, this};
     tabs_[0] = std::make_unique<DiscoverTab>(sv);
     tabs_[1] = std::make_unique<BrowseTab>(sv, Source::Games);
     tabs_[2] = std::make_unique<BrowseTab>(sv, Source::Ports);
     tabs_[3] = std::make_unique<SearchTab>(sv);
-    tabs_[4] = std::make_unique<QueueTab>(sv);
-    tabs_[5] = std::make_unique<SettingsTab>(sv);
+    tabs_[4] = std::make_unique<LibraryTab>(sv);
+    tabs_[5] = std::make_unique<QueueTab>(sv);
+    tabs_[6] = std::make_unique<SettingsTab>(sv);
     details_ = std::make_unique<DetailsTab>(sv);
 
     canvas_ = Canvas::New([this](Canvas &c) { Draw(c); });
@@ -63,8 +67,14 @@ MainLayout::MainLayout(MainApplication *app)
 // ---- Shell --------------------------------------------------------------------
 
 void MainLayout::GoTo(Tab tab) {
+    const bool details = in_details_;
     in_details_ = false;
-    if(tab == tab_) return;
+    if(tab == tab_) {
+        if(details) Enter(0, -22);
+        return;
+    }
+    // From the side of the new tab.
+    Enter(tab > tab_ ? 56 : -56, 0);
     previous_ = tab_;
     tab_ = tab;
     tabs_[static_cast<s32>(tab)]->OnEnter();
@@ -73,18 +83,31 @@ void MainLayout::GoTo(Tab tab) {
 void MainLayout::OpenDetails(const EntryRef &entry) {
     details_->Open(entry);
     in_details_ = true;
+    Enter(0, 0);
+}
+
+void MainLayout::CloseDetails() {
+    in_details_ = false;
+    Enter(0, -22);
+}
+
+void MainLayout::Enter(float dx, float dy) {
+    page_start_ = motion::Now();
+    page_dx_ = dx;
+    page_dy_ = dy;
 }
 
 void MainLayout::Toast(const std::string &text) {
     toast_        = text;
-    toast_frames_ = kToastFrames;
+    toast_start_  = motion::Now();
 }
 
 void MainLayout::LanguageChanged() {
     pinx::i18n::Init(app_->GetConfig()->language);
     // Discover and Search keep translated row titles.
-    tabs_[0] = std::make_unique<DiscoverTab>(Services{app_->GetConfig(), &catalog_, &covers_, &queue_, this});
-    tabs_[3] = std::make_unique<SearchTab>(Services{app_->GetConfig(), &catalog_, &covers_, &queue_, this});
+    const Services sv{app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, this};
+    tabs_[0] = std::make_unique<DiscoverTab>(sv);
+    tabs_[3] = std::make_unique<SearchTab>(sv);
 }
 
 // ---- Input --------------------------------------------------------------------
@@ -118,11 +141,19 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
 
     catalog_.Tick();
     queue_.Tick();
+    library_.Tick();
+    // On any screen: the user may leave before it ends.
+    if(LibraryStore::Outcome end; library_.TakeOutcome(end)) {
+        if(R_SUCCEEDED(end.rc)) queue_.Forget(end.title->title_id);
+        Toast(R_SUCCEEDED(end.rc) ? trf("library.removed", {end.title->name})
+                                  : trf("library.remove_failed", {std::to_string(2000 + R_MODULE(end.rc)) + "-" + std::to_string(R_DESCRIPTION(end.rc))}));
+    }
+    queue_.SetHold(library_.Removing() != nullptr);
     Current().Tick();
-    if(toast_frames_ > 0) --toast_frames_;
 }
 
 void MainLayout::OnButtons(u64 k) {
+    if(k & key::A) canvas_->Press();
     if(exit_open_) {
         if(k & (key::Left | key::Right)) exit_yes_ = (k & key::Left) != 0;
         else if(k & (key::B | HidNpadButton_Plus)) exit_open_ = false;
@@ -184,6 +215,7 @@ void MainLayout::AskExit() {
     if(queue_.PendingCount() == 0) { Exit(); return; }
     exit_open_ = true;
     exit_yes_  = false;
+    exit_start_ = motion::Now();
 }
 
 void MainLayout::Exit() {
@@ -192,6 +224,8 @@ void MainLayout::Exit() {
     // The threads use the network, which main() closes right after the window.
     catalog_.Stop();
     covers_.Stop();
+    library_.Stop();
+    queue_.Stop();
     app_->FadeOut();
     canvas_->Release();
     covers_.Release();
@@ -201,16 +235,29 @@ void MainLayout::Exit() {
 // ---- Drawing ------------------------------------------------------------------
 
 void MainLayout::Draw(Canvas &c) {
+    using namespace motion;
     Screen &screen = Current();
-    screen.Draw(c);
+    DrawAmbient(c);
+    c.Capture();
+    {
+        const float t = EaseOut(Progress(page_start_, 0.42));
+        const Canvas::Layer page(c, t, (1 - t) * page_dx_, (1 - t) * page_dy_);
+        c.Clip(0, 96, kScreenW, kFooterY - 96);
+        screen.Draw(c);
+        c.Unclip();
+    }
     DrawFooter(c);
     DrawHeader(c);
-    if(screen.HasOverlay()) screen.DrawOverlay(c);
-    if(exit_open_) DrawExit(c);
-    if(toast_frames_ > 0) {
-        c.RoundRect(1212, 104, 660, 64, 12, kRaised);
-        c.TextFit(1236, 118, 612, toast_, kSmall, kText);
+
+    if(screen.HasOverlay()) {
+        if(!overlay_shown_) overlay_start_ = Now();
+        c.SetEnter(EaseOut(Progress(overlay_start_, 0.32)));
+        c.Veil(c.Enter());
+        screen.DrawOverlay(c);
     }
+    overlay_shown_ = screen.HasOverlay();
+    if(exit_open_) DrawExit(c);
+    DrawToast(c);
     covers_.SetLight(queue_.PendingCount() > 0);
     covers_.EndFrame();
 #ifdef PNX_TEST_INPUT
@@ -218,22 +265,58 @@ void MainLayout::Draw(Canvas &c) {
 #endif
 }
 
+void MainLayout::DrawAmbient(Canvas &c) {
+    using namespace motion;
+    const Screen &screen = Current();
+    if(const EntryRef e = screen.Ambient(); e && !e->icon_url.empty()) {
+        if(e->icon_url != next_light_) { next_light_ = e->icon_url; next_light_start_ = Now(); }
+        // Only after the focus rests, and once it can be shown.
+        if(next_light_ != light_ && Now() - next_light_start_ > 0.18 && Now() - light_start_ > 0.5 && BlurOf(covers_, next_light_)) {
+            old_light_   = light_;
+            light_       = next_light_;
+            light_start_ = Now();
+        }
+    }
+    const float t = EaseInOut(Progress(light_start_, 0.7));
+    light_level_ += (screen.AmbientLevel() - light_level_) * 0.08f;
+    if(t < 1 && !old_light_.empty()) c.Ambient(covers_.Get(old_light_, CoverStore::Size::Blur), light_level_);
+    if(!light_.empty()) c.Ambient(covers_.Get(light_, CoverStore::Size::Blur), light_level_ * t);
+}
+
+void MainLayout::DrawToast(Canvas &c) {
+    using namespace motion;
+    const double age = Now() - toast_start_;
+    if(age > kToastTime) return;
+    const float in = EaseOut(Progress(toast_start_, 0.45)), out = Progress(toast_start_, 0.25, kToastTime - 0.25);
+    c.Capture();
+    const Canvas::Layer slide(c, in * (1 - out), (1 - in) * 60 + out * out * 36);
+    c.Shadow(1212, 108, 660, 72, 16, 24, 0.5f);
+    c.Glass(1212, 108, 660, 72, 16, 0.6f);
+    c.TextFit(1240, 124, 604, toast_, kSmall, kText);
+    c.RoundRect(1228, 174, static_cast<s32>(628 * (1 - age / kToastTime)), 2, 1, kText2);
+}
+
 void MainLayout::DrawHeader(Canvas &c) {
-    static constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.search"};
-    c.Rect(0, 0, kScreenW, 96, kBg);
+    static constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.search", "nav.library"};
+    static constexpr Icon kIcons[] = {Icon::Discover, Icon::Games, Icon::Ports, Icon::Search, Icon::Library, Icon::Downloads, Icon::Settings};
     c.DrawIcon(Icon::Logo, kMargin - 4, 22, 52, {255, 255, 255, 255});  // the only icon with its own colors
     s32 x = 104 + c.Text(104, 23, "NewBrew", kHead, kText) + 24;
+    for(s32 i = 0; i < kLabeled; ++i) {
+        tab_box_[i] = {x, 18, 68 + c.Width(tr(kLabels[i]), kBody) + 28, 60};
+        x += tab_box_[i].w + 8;
+    }
+    // One pill that slides to the current tab.
+    Box now = tab_box_[static_cast<s32>(tab_)];
+    if(tab_ == Tab::Downloads && queue_.PendingCount() == 0) now.w = 64;  // no counter
+    c.Glass(static_cast<s32>(pill_x_.To(static_cast<float>(now.x), 16)), now.y, static_cast<s32>(pill_w_.To(static_cast<float>(now.w), 16)), now.h, now.h / 2, 0.7f);
     for(s32 i = 0; i < kTabCount; ++i) {
-        Box &b = tab_box_[i];
-        if(i < 4) {
-            b = {x, 18, 68 + c.Width(tr(kLabels[i]), kBody) + 28, 60};
-            x += b.w + 8;
-        }
-        const bool on = i == static_cast<s32>(tab_);
-        const auto color = on ? kText : kText2;
-        if(on) c.RoundRect(b.x, b.y, b.w, b.h, b.h / 2, kRaised);
-        c.DrawIcon(static_cast<Icon>(i), b.x + (i < 4 ? 24 : 16), 32, 32, color);
-        if(i < 4) c.Text(b.x + 68, 27, tr(kLabels[i]), kBody, color);
+        const Box &b = tab_box_[i];
+        const float hot = c.Hot(0x7AB0 + static_cast<std::uint64_t>(i), i == static_cast<s32>(tab_));
+        auto color = kText2;
+        color.r = color.g = static_cast<u8>(motion::Lerp(kText2.r, kText.r, hot));
+        color.b = static_cast<u8>(motion::Lerp(kText2.b, kText.b, hot));
+        c.DrawIcon(kIcons[i], b.x + (i < kLabeled ? 24 : 16), 32, 32, color);
+        if(i < kLabeled) c.Text(b.x + 68, 27, tr(kLabels[i]), kBody, color);
     }
 
     const std::size_t n = queue_.PendingCount();
@@ -245,7 +328,6 @@ void MainLayout::DrawHeader(Canvas &c) {
 }
 
 void MainLayout::DrawFooter(Canvas &c) {
-    c.Rect(0, kFooterY, kScreenW, kScreenH - kFooterY, kBg);
     Hints hints = Current().GetHints();
     hints.push_back({std::string(glyph::L) + " " + glyph::R, tr("hints.tabs")});
     hints.push_back({glyph::Plus, tr("hints.exit")});
@@ -255,12 +337,15 @@ void MainLayout::DrawFooter(Canvas &c) {
 }
 
 void MainLayout::DrawExit(Canvas &c) {
-    c.Rect(0, 0, kScreenW, kScreenH, kDim);
-    c.RoundRect(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 16, kSurface);
+    const float t = motion::EaseOut(motion::Progress(exit_start_, 0.32));
+    c.Veil(t);
+    const Canvas::Layer pop(c, t, 0, 0, 0.94f + 0.06f * t, 960, 540);
+    c.Shadow(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 22, 48, 0.6f);
+    c.Glass(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 22, 0.25f);
     c.TextFit(608, 412, 704, tr("exit.title"), kTitle, kText);
     c.TextWrap(608, 484, 704, 2, tr("exit.text"), kBody, kText);
-    DrawButton(c, kExitYes, tr("exit.yes"), ButtonStyle::Secondary, exit_yes_, kSurface);
-    DrawButton(c, kExitNo, tr("exit.no"), ButtonStyle::Primary, !exit_yes_, kSurface);
+    DrawButton(c, kExitYes, tr("exit.yes"), ButtonStyle::Secondary, exit_yes_);
+    DrawButton(c, kExitNo, tr("exit.no"), ButtonStyle::Primary, !exit_yes_);
 }
 
 }

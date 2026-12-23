@@ -35,6 +35,7 @@ void BrowseTab::Tick() {
     const bool same = url == listing_url_;
     listing_url_ = url;
     if(!same) {
+        scroll_.last = -1;
         // Entering a folder starts at the top; leaving it goes back to where it was.
         sel_ = top_ = 0;
         if(!parents_.empty() && parents_.back().url == url) {
@@ -44,11 +45,13 @@ void BrowseTab::Tick() {
         }
         if(sv_.catalog->Path(source_).empty()) parents_.clear();
     }
-    Rebuild(same);
+    // Untouched, the grid stays at the top while the other catalogs arrive.
+    Rebuild(same && (sel_ > 0 || top_ > 0));
     if(panel_ == Panel::Filters) BuildOptions();
 }
 
 void BrowseTab::Rebuild(bool keep_item) {
+    if(view_.empty()) shown_at_ = motion::Now();
     const EntryRef old = keep_item && sel_ < static_cast<s32>(view_.size()) ? view_[sel_] : nullptr;
     const auto &l = sv_.catalog->Current(source_);
     view_ = l.folders;
@@ -88,7 +91,7 @@ void BrowseTab::Rebuild(bool keep_item) {
     view_.insert(view_.end(), files.begin(), files.end());
 
     if(old) {
-        const auto it = std::find_if(view_.begin(), view_.end(), [&](const EntryRef &e) { return e->url == old->url; });
+        const auto it = std::find_if(view_.begin(), view_.end(), [&](const EntryRef &e) { return SameItem(*e, *old); });
         sel_ = it == view_.end() ? 0 : static_cast<s32>(it - view_.begin());
         if(it == view_.end()) top_ = 0;
     }
@@ -242,50 +245,53 @@ void BrowseTab::Draw(Canvas &c) {
     if(l.state == State::Loading) {
         c.Text(x, 122, tr("browse.loading"), kHead, kText2);
         for(s32 i = 0; i < kCols * 3; ++i)
-            c.RoundRect(kMargin + i % kCols * kStepX, kGridY + i / kCols * kStepY, kCell, kCell, 12, kSurface);
+            c.Skeleton(kMargin + i % kCols * kStepX, kGridY + i / kCols * kStepY, kCell, kCell, 14);
         return;
     }
     if(ShowsMessage()) {
         if(l.state == State::NoSource)
             DrawMessage(c, trf("state.nosource_title", {TabName()}), tr("state.nosource_text"), tr("state.open_settings"));
-        else if(l.state == State::Error) {
-            const std::string text = l.error == CatalogStore::Error::Locked  ? tr("state.locked_text")
-                                   : l.error == CatalogStore::Error::Thread  ? tr("browse.thread_error")
-                                   : l.error == CatalogStore::Error::Invalid ? tr("browse.invalid_index") + l.error_text
-                                                                             : tr("browse.fetch_failed") + l.error_text;
-            DrawMessage(c, tr("state.error_title"), text, tr("state.retry"));
-        } else if(files_total_ > 0)
+        else if(l.state == State::Error)
+            DrawMessage(c, tr("state.error_title"), ErrorText(l.error, l.error_text), tr("state.retry"));
+        else if(files_total_ > 0)
             DrawMessage(c, tr("state.nomatch_title"), "", tr("state.clear_filters"));
         else
             DrawMessage(c, tr("state.empty_title"), l.message.empty() ? tr("state.empty_text") : l.message, tr("state.retry"));
         return;
     }
 
-    const std::string count = files_shown_ != files_total_
+    std::string count = files_shown_ != files_total_
         ? trf("list.count_filtered", {std::to_string(files_shown_), std::to_string(files_total_)})
         : files_total_ == 1 ? tr("list.count_one") : trf("list.count", {std::to_string(files_total_)});
+    if(l.loading > 0) count = JoinDot({count, tr("browse.loading")});
+    else if(l.failed > 0)
+        count = JoinDot({count, l.failed == 1 ? tr("list.failed_one") : trf("list.failed", {std::to_string(l.failed)})});
     c.TextFit(x, 122, kFilterPill.x - x - 16, count, kHead, kText2);
     const s32 nf = FilterCount();
-    DrawPill(c, kFilterPill, std::string(glyph::X) + "  " + (nf ? trf("list.filters_n", {std::to_string(nf)}) : tr("list.filters")),
-             kSurface, kText, kSmall);
-    DrawPill(c, kSortPill, std::string(glyph::Y) + "  " + trf("list.sort", {tr(SortKey(sort_))}), kSurface, kText, kSmall);
+    DrawPill(c, kFilterPill, std::string(glyph::X) + "  " + (nf ? trf("list.filters_n", {std::to_string(nf)}) : tr("list.filters")));
+    DrawPill(c, kSortPill, std::string(glyph::Y) + "  " + trf("list.sort", {tr(SortKey(sort_))}));
 
     const s32 n = static_cast<s32>(view_.size());
-    const s32 from = top_ * kCols, to = std::min(n, from + kCols * (kRows + 1));
-    for(s32 i = from; i < to; ++i) {
+    const s32 off = static_cast<s32>(scroll_.To(static_cast<float>(top_ * kStepY), 24));
+    const s32 from = std::max(0, off - 140) / kStepY * kCols, to = std::min(n, ((off + kFooterY - kGridY) / kStepY + 1) * kCols);
+    c.Clip(0, 188, kScreenW, kFooterY - 188);
+    // The focused one last: it covers its neighbors.
+    for(const bool front : {false, true}) for(s32 i = from; i < to; ++i) {
         const Entry &e = *view_[i];
-        const s32 cx = kMargin + i % kCols * kStepX, cy = kGridY + (i / kCols - top_) * kStepY;
+        const s32 cx = kMargin + i % kCols * kStepX, cy = kGridY + i / kCols * kStepY;
         const bool on = i == sel_ && panel_ == Panel::None;
-        if(on) c.Focus(cx, cy, kCell, kCell, 12, kBg);
-        DrawCover(c, *sv_.covers, e, {cx, cy, kCell, kCell}, 12, kBg);
-        if(cy + kCell >= kFooterY) continue;  // only the top edge of the third row shows
+        if(on != front) continue;
+        // On arrival the cards come one after the other.
+        const Canvas::Layer rise = Rise(c, shown_at_, std::min((i - from) % kCols + (i - from) / kCols * 2, 9));
+        const Canvas::Layer scroll(c, 1, 0, static_cast<float>(-off));
+        DrawCard(c, *sv_.covers, e, {cx, cy, kCell, kCell}, 14, on);
 
         if(!e.is_directory) {
-            const TransferRef t = sv_.queue->Find(e.url);
+            const TransferRef t = sv_.queue->Find(e);
             const std::string badge = !t ? "" : t->Pending() ? tr("badge.queued")
-                : t->state == Transfer::State::Done ? tr(t->install ? "badge.installed" : "badge.downloaded") : "";
+                : t->state == Transfer::State::Done ? tr(t->Installed() ? "badge.installed" : "badge.downloaded") : "";
             if(!badge.empty()) {
-                c.RoundRect(cx + 8, cy + 8, c.Width(badge, kSmall) + 24, 40, 8, kSurfaceLow);
+                c.RoundRect(cx + 8, cy + 8, c.Width(badge, kSmall) + 24, 40, 20, {13, 13, 15, 205});
                 c.Text(cx + 20, cy + 9, badge, kSmall, kText);
             }
         }
@@ -300,14 +306,16 @@ void BrowseTab::Draw(Canvas &c) {
         if(!first.empty() && !size.empty()) first = c.Fit(first, kSmall, kCell - c.Width(" · " + size, kSmall));
         c.Text(cx, cy + 319, JoinDot({first, size}), kSmall, kText2);
     }
+    c.FadeDown(0, kFooterY - 90, kScreenW, 90, kBg);
+    c.Unclip();
     // The next row is asked last, so it is ready when the user scrolls.
     for(s32 i = to; i < std::min(n, to + kCols); ++i) sv_.covers->Get(view_[i]->icon_url, CoverStore::Size::Thumb);
 
     const s32 rows = (n + kCols - 1) / kCols;
     if(rows > kRows) {
-        c.RoundRect(1888, kGridY, 6, 800, 3, kTrack);
+        c.RoundRect(1888, kGridY, 6, 800, 3, {255, 255, 255, 28});
         const s32 h = std::max(48, 800 * kRows / rows);
-        c.RoundRect(1888, kGridY + (800 - h) * top_ / (rows - kRows), 6, h, 3, kText2);
+        c.RoundRect(1888, kGridY + (800 - h) * std::min(off, (rows - kRows) * kStepY) / ((rows - kRows) * kStepY), 6, h, 3, kText2);
     }
 }
 
@@ -357,13 +365,14 @@ void BrowseTab::SelectOption(s32 i) {
 }
 
 void BrowseTab::DrawOverlay(Canvas &c) {
-    c.Rect(0, 0, kScreenW, kScreenH, kDim);
-    c.Rect(kPanelX, 0, kScreenW - kPanelX, kScreenH, kSurface);
+    const Canvas::Layer slide(c, c.Enter(), (1 - c.Enter()) * 90);
+    c.Shadow(kPanelX, 0, kScreenW - kPanelX + 90, kScreenH, 28, 60, 0.6f);
+    c.Glass(kPanelX, -40, kScreenW - kPanelX + 40, kScreenH + 80, 28);
     const bool filters = panel_ == Panel::Filters;
     c.Text(1280, 48, tr(filters ? "list.filters" : "list.sort_title"), kTitle, kText);
     if(filters) {
-        DrawPill(c, kGenrePill, tr("list.genre"), panel_regions_ ? kSurface : kRaised, panel_regions_ ? kText2 : kText, kSmall);
-        DrawPill(c, kRegionPill, tr("list.region"), panel_regions_ ? kRaised : kSurface, panel_regions_ ? kText : kText2, kSmall);
+        DrawPill(c, kGenrePill, tr("list.genre"), panel_regions_ ? PillStyle::Off : PillStyle::On);
+        DrawPill(c, kRegionPill, tr("list.region"), panel_regions_ ? PillStyle::On : PillStyle::Off);
     }
 
     const s32 n = static_cast<s32>(options_.size());
@@ -371,14 +380,14 @@ void BrowseTab::DrawOverlay(Canvas &c) {
     for(s32 r = 0; r < kPanelRows && panel_top_ + r < n; ++r) {
         const s32 i = panel_top_ + r, y = kRowY + r * kRowH;
         const Option &o = options_[i];
-        if(i == panel_sel_) c.Focus(1280, y, 592, 64, 12, kSurface);
+        if(i == panel_sel_) { c.RoundRect(1280, y, 592, 64, 14, {255, 255, 255, 26}); c.Focus(1280, y, 592, 64, 14); }
         const bool marked = filters ? (panel_regions_ ? regions_ : genres_).count(o.value) > 0 : i == static_cast<s32>(sort_);
         if(marked) c.DrawIcon(Icon::Check, 1296, y + 16, 32, kText);
         c.TextFit(1344, y + 11, 400, o.label, kBody, kText);
         if(filters) c.TextRight(1856, y + 13, std::to_string(o.count), kSmall, kText2);
     }
-    if(filters) DrawButton(c, kClearButton, tr("list.clear"), ButtonStyle::Secondary, false, kSurface);
-    DrawButton(c, kDoneButton, tr("list.done"), ButtonStyle::Primary, false, kSurface);
+    if(filters) DrawButton(c, kClearButton, tr("list.clear"), ButtonStyle::Secondary, false);
+    DrawButton(c, kDoneButton, tr("list.done"), ButtonStyle::Primary, false);
 
     std::string hints = std::string(glyph::A) + " " + tr("hints.select");
     if(filters) hints += std::string("    ") + glyph::Y + " " + tr("list.clear");

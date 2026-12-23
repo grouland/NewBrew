@@ -5,7 +5,8 @@
         "ports": "Portados",
         "search": "Buscar",
         "downloads": "Downloads",
-        "settings": "Ajustes"
+        "settings": "Ajustes",
+        "library": "Meus jogos"
     },
     "kind": {
         "game": "Jogo",
@@ -41,7 +42,11 @@
         "no_genres": "O catálogo não informa este dado.",
         "clear": "Limpar",
         "done": "Concluir",
-        "folder": "Pasta"
+        "folder": "Pasta",
+        "failed_one": "1 catálogo falhou",
+        "failed": "{0} catálogos falharam",
+        "folder_one": "1 pasta",
+        "folders": "{0} pastas"
     },
     "sort": {
         "name_asc": "Nome (A–Z)",
@@ -66,7 +71,7 @@
         "retry": "Tentar de novo",
         "nosource_title": "Nenhum catálogo de {0} configurado",
         "nosource_any": "Nenhum catálogo configurado",
-        "nosource_text": "Informe o endereço do catálogo em Ajustes.",
+        "nosource_text": "Adicione um catálogo em Ajustes.",
         "open_settings": "Abrir Ajustes"
     },
     "search": {
@@ -97,7 +102,9 @@
         "installing": "Instalando {0}%",
         "downloading": "Baixando {0}%",
         "installed": "Instalado nesta sessão",
-        "downloaded": "Baixado nesta sessão"
+        "downloaded": "Baixado nesta sessão",
+        "catalogs": "Catálogos",
+        "other_catalog": "Baixar de outro catálogo"
     },
     "dl": {
         "active_one": "1 ativo",
@@ -133,16 +140,33 @@
         "space": "{0} livres de {1}",
         "unavailable": "Indisponível",
         "is_dest": "{0} · destino",
-        "toast": "Adicionado aos downloads: {0}"
+        "toast": "Adicionado aos downloads: {0}",
+        "waiting_install": "Baixado, esperando a instalação em andamento",
+        "unpacking": "Descompactando e conferindo...",
+        "cancel_title": "Cancelar o download?",
+        "cancel_text": "\"{0}\". O que já foi baixado pode ficar no cartão, para continuar depois, ou ser excluído agora.",
+        "cancel_keep": "Cancelar e manter o arquivo",
+        "cancel_delete": "Cancelar e excluir o arquivo",
+        "cancel_no": "Continuar",
+        "delete": "Excluir arquivo",
+        "delete_title": "Excluir o arquivo?",
+        "delete_partial": "{0}, baixado em parte ({1}). Para ter o item, será preciso baixar tudo de novo.",
+        "delete_complete": "{0} ({1}). O que já foi instalado continua no console.",
+        "deleted": "Arquivo excluído do cartão SD.",
+        "delete_failed": "Não foi possível excluir o arquivo.",
+        "on_card": "No cartão",
+        "none_on_card": "Nenhum arquivo baixado no cartão SD.",
+        "file_partial": "Parcial: o download continua daqui",
+        "file_complete": "Completo"
     },
     "settings": {
         "language": "Idioma",
         "language_help": "Muda os textos do app",
         "lang_en": "English",
         "lang_ptbr": "Português (BR)",
-        "games_catalog": "Catálogo de Jogos",
-        "ports_catalog": "Catálogo de Portados",
-        "catalog_help": "Endereço do índice em JSON",
+        "games_catalog": "Catálogos de Jogos",
+        "ports_catalog": "Catálogos de Portados",
+        "catalog_help": "Um ou mais endereços de índice em JSON",
         "default_server": "Servidor padrão",
         "not_set": "Não configurado",
         "destination": "Instalar em",
@@ -151,7 +175,19 @@
         "nand": "Memória do console",
         "about": "Sobre",
         "about_help": "Baseado no PortNX, de CostelaCNX (GPL-3.0)",
-        "save_failed": "Não foi possível salvar os ajustes."
+        "save_failed": "Não foi possível salvar os ajustes.",
+        "catalogs_n": "{0} catálogos",
+        "add_catalog": "Adicionar catálogo",
+        "edit_catalog": "Alterar endereço",
+        "catalog_name": "Nome do catálogo",
+        "repeated": "Esse endereço já está na lista.",
+        "default_help": "Catálogo do autor do PortNX",
+        "on": "Ligado",
+        "off": "Desligado",
+        "remove_title": "Remover o catálogo?",
+        "remove_text": "Os itens de \"{0}\" deixam de aparecer no app.",
+        "delete_after": "Excluir o download após instalar",
+        "delete_after_help": "Apaga o arquivo do cartão quando a instalação dá certo"
     },
     "exit": {
         "title": "Sair do NewBrew?",
@@ -176,6 +212,33 @@
         "select_ok": "Selecionar",
         "change": "Alterar",
         "page": "Página",
-        "close": "Fechar"
+        "close": "Fechar",
+        "rename": "Renomear",
+        "add": "Adicionar",
+        "toggle": "Ligar ou desligar"
+    },
+    "pick": {
+        "title": "Escolha de onde baixar",
+        "version": "Versão: {0}",
+        "choose": "Escolher"
+    },
+    "library": {
+        "count": "{0} jogos",
+        "count_one": "1 jogo",
+        "remove": "Desinstalar",
+        "remove_title": "Desinstalar {0}?",
+        "remove_text": "O jogo, as atualizações e as DLCs serão apagados. Os dados salvos continuam no console.",
+        "in": "{0} em: {1}",
+        "removing": "Desinstalando...",
+        "removed": "Desinstalado: {0}",
+        "remove_failed": "Não foi desinstalado: erro {0}",
+        "wait": "Espere a desinstalação em andamento.",
+        "running": "O NewBrew está aberto no lugar deste jogo. Abra-o por outro.",
+        "installing": "Espere a instalação em andamento.",
+        "empty_title": "Nenhum jogo instalado",
+        "empty_text": "Os jogos instalados no console aparecem aqui.",
+        "refresh": "Procurar de novo",
+        "error_title": "Não foi possível ler os jogos",
+        "error_text": "O console respondeu com o erro {0}."
     }
 }

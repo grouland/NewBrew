@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <thread>
@@ -41,6 +42,30 @@ bool HasFreeSpaceFor(NcmStorageId storage_id, std::uint64_t bytes, std::string &
                 std::to_string((bytes + kFreeSpaceMargin) / (1024 * 1024)) + " MB, have " +
                 std::to_string(freeb / (1024 * 1024)) + " MB)";
     return false;
+}
+
+// Same contract as HttpStreamRange, also for a package that is on the SD card.
+net::StreamResult StreamRange(const std::string &url, std::uint64_t offset, std::uint64_t size,
+                              const std::function<bool(const void *, std::size_t)> &write_fn,
+                              const net::HttpOptions &opts) {
+    if(url.rfind("sdmc:/", 0) != 0) return net::HttpStreamRange(url, offset, size, write_fn, opts);
+
+    net::StreamResult r;
+    std::FILE *f = std::fopen(url.c_str(), "rb");
+    if(!f) { r.error = "cannot open the file"; return r; }
+    if(std::fseek(f, static_cast<long>(offset), SEEK_SET) != 0) r.error = "cannot read the file";
+    std::vector<std::uint8_t> buf(static_cast<std::size_t>(std::min<std::uint64_t>(size, 256 * 1024)));
+    while(r.error.empty() && r.bytes < size) {
+        if(opts.cancel && opts.cancel()) { r.error = "canceled"; break; }
+        const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(size - r.bytes, buf.size()));
+        const std::size_t n    = std::fread(buf.data(), 1, want, f);
+        if(n > 0 && !write_fn(buf.data(), n)) { r.error = "write callback aborted"; break; }
+        r.bytes += n;
+        if(n < want) { if(std::ferror(f)) r.error = "cannot read the file"; break; }
+    }
+    std::fclose(f);
+    r.success = r.error.empty();
+    return r;
 }
 
 struct RemoteEntry {
@@ -71,7 +96,7 @@ NczRangeReader MakeHttpRangeReader(const StreamInstallRequest &req,
         net::HttpOptions opts = req.http_opts;
         opts.cancel = stop_cb;
         const auto r = WithRetry([&] {
-            return net::HttpStreamRange(req.url, offset, size, write_fn, opts);
+            return StreamRange(req.url, offset, size, write_fn, opts);
         }, stop_cb);
         return r.success;
     };
@@ -82,7 +107,7 @@ bool RangeRead(const StreamInstallRequest &req, std::uint64_t offset, std::uint6
     const auto r = WithRetry([&]() -> net::StreamResult {
         out.assign(static_cast<std::size_t>(size), 0);
         std::size_t received = 0;
-        net::StreamResult sr = net::HttpStreamRange(
+        net::StreamResult sr = StreamRange(
             req.url, offset, size,
             [&](const void *d, std::size_t n) -> bool {
                 n = std::min(n, static_cast<std::size_t>(size) - received);
@@ -125,7 +150,7 @@ bool ResolvePfs0Entries(const StreamInstallRequest &req,
                          std::string &out_error) {
     std::vector<std::uint8_t> buf(kPrefetchSize, 0);
     std::size_t recv = 0;
-    const net::StreamResult initial = net::HttpStreamRange(req.url, 0, kPrefetchSize,
+    const net::StreamResult initial = StreamRange(req.url, 0, kPrefetchSize,
         [&](const void *d, std::size_t n) -> bool {
             n = std::min(n, kPrefetchSize - recv);
             std::memcpy(buf.data() + recv, d, n);
@@ -152,7 +177,7 @@ bool ResolvePfs0Entries(const StreamInstallRequest &req,
     if(header_total > recv) {
         buf.resize(header_total);
         std::size_t extra = recv;
-        const net::StreamResult r = net::HttpStreamRange(
+        const net::StreamResult r = StreamRange(
             req.url, recv, header_total - recv,
             [&](const void *d, std::size_t n) -> bool {
                 n = std::min(n, header_total - extra);
@@ -296,7 +321,7 @@ bool StreamPlainNcaToStorage(const StreamInstallRequest &req,
         const std::uint64_t fetch = std::min<std::uint64_t>(kNcaHeaderSize, nca_file_size);
         std::size_t recv = 0;
         net::HttpOptions opts = req.http_opts; opts.cancel = stop_cb;
-        const net::StreamResult r = net::HttpStreamRange(req.url, nca_offset, fetch,
+        const net::StreamResult r = StreamRange(req.url, nca_offset, fetch,
             [&](const void *d, std::size_t n) -> bool {
                 n = std::min(n, static_cast<std::size_t>(fetch) - recv);
                 std::memcpy(hdr_buf.data() + recv, d, n); recv += n; return true;
@@ -378,7 +403,7 @@ bool StreamPlainNcaToStorage(const StreamInstallRequest &req,
             // the retry re-requests the range starting at the last committed offset.
             wbuf.clear();
 
-            const net::StreamResult r = net::HttpStreamRange(
+            const net::StreamResult r = StreamRange(
                 req.url, body_offset + body_written, body_size - body_written,
                 [&](const void *d, std::size_t n) -> bool {
                     if(stop_cb && stop_cb()) return false;

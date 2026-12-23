@@ -22,6 +22,7 @@ class BrowseTab : public Screen {
         void OnTap(s32 x, s32 y) override;
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
+        EntryRef Ambient() const override { return sel_ < static_cast<s32>(view_.size()) ? view_[sel_] : nullptr; }
 
     private:
         static constexpr s32 kCols = 6, kRows = 2, kCell = 274;
@@ -44,6 +45,8 @@ class BrowseTab : public Screen {
         std::vector<EntryRef> view_;   // folders first, then the filtered files
         s32  files_total_ = 0, files_shown_ = 0;
         s32  sel_ = 0, top_ = 0;       // selected item, first visible row
+        motion::Glide scroll_;
+        double shown_at_ = 0;           // when the current list appeared
         struct Position { std::string url; s32 sel, top; };
         std::vector<Position> parents_;  // where to land when leaving a folder
 

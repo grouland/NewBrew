@@ -1,6 +1,9 @@
 #include <ui/TransferQueue.hpp>
 
 #include <algorithm>
+#include <cstdio>
+#include <dirent.h>
+#include <fstream>
 #include <sys/stat.h>
 
 namespace pinx::ui {
@@ -8,9 +11,45 @@ namespace {
 
 using IState = pinx::install::InstallManager::State;
 using DState = pinx::download::DownloadManager::State;
+using AState = pinx::install::ArchiveInstaller::State;
+using Stage  = Transfer::Stage;
+
+const std::string kFolder = "sdmc:/switch/PortNX/downloads/";
 
 double Now() {
     return static_cast<double>(armTicksToNs(armGetSystemTick())) / 1e9;
+}
+
+// DownloadManager resumes whatever ".part" has the file name. Two catalogs may
+// use the same name for different files, so the address is kept beside it and a
+// part from another address is thrown away. It stays with a complete archive
+// until it is installed, so trying again does not download it again.
+std::string OriginPath(const std::string &filename) { return kFolder + filename + ".part.url"; }
+
+std::string OriginOf(const Entry &e) {
+    std::string from;
+    std::ifstream in(OriginPath(e.filename));
+    std::getline(in, from);
+    return from;
+}
+
+void KeepPartOf(const Entry &e) {
+    const std::string from = OriginOf(e);
+    if(from == e.url) return;
+    if(!from.empty()) std::remove((kFolder + e.filename + ".part").c_str());
+    std::ofstream(OriginPath(e.filename), std::ios::trunc) << e.url;
+}
+
+// Updates and DLC share the upper part of the ID with their game.
+std::uint64_t BaseTitle(std::uint64_t id) { return id & ~0x1FFFULL; }
+
+// Bytes of the complete file of |e|, when it is there and only needs installing.
+std::uint64_t ReadyArchive(const Entry &e) {
+    struct stat st{};
+    if(!pinx::install::ArchiveInstaller::Handles(e.filename) || OriginOf(e) != e.url) return 0;
+    if(stat((kFolder + e.filename).c_str(), &st) != 0 || st.st_size <= 0) return 0;
+    const auto size = static_cast<std::uint64_t>(st.st_size);
+    return e.size_authoritative && e.size > 0 && e.size != size ? 0 : size;
 }
 
 }
@@ -23,17 +62,19 @@ void TransferQueue::Add(const EntryRef &entry) {
     auto t = std::make_shared<Transfer>();
     t->entry   = entry;
     t->install = entry->is_installable;
-    t->to_nand = t->install && config_->install_to_nand;
+    t->to_nand = config_->install_to_nand;  // for what an archive may bring, too
     items_.push_back(std::move(t));
 }
 
-void TransferQueue::Cancel(const TransferRef &t) {
+void TransferQueue::Cancel(const TransferRef &t, bool delete_file) {
     if(t->state == Transfer::State::Waiting) {
         items_.erase(std::find(items_.begin(), items_.end(), t));
-    } else if(t->state == Transfer::State::Active && !t->verifying) {
+    } else if(t->state == Transfer::State::Active) {
         t->cancel_requested = true;
+        t->delete_on_cancel = delete_file;
         if(t->install) installer_->cancel();
-        else downloader_->cancel();
+        else if(t->stage <= Stage::Verifying) downloader_->cancel();
+        else archives_.cancel();
     }
 }
 
@@ -46,6 +87,15 @@ TransferRef TransferQueue::Find(const std::string &url) const {
     for(auto it = items_.rbegin(); it != items_.rend(); ++it)
         if((*it)->entry->url == url) return *it;
     return nullptr;
+}
+
+TransferRef TransferQueue::Find(const Entry &item) const {
+    if(item.options.empty()) return Find(item.url);
+    auto rank = [](const Transfer &t) { return t.Pending() ? 3 : t.state == Transfer::State::Done ? 2 : t.state == Transfer::State::Failed ? 1 : 0; };
+    TransferRef best;
+    for(const auto &o : item.options)
+        if(const TransferRef t = Find(o->url); t && (!best || rank(*t) > rank(*best))) best = t;
+    return best;
 }
 
 std::vector<TransferRef> TransferQueue::With(std::initializer_list<Transfer::State> states) const {
@@ -68,18 +118,21 @@ std::size_t TransferQueue::PendingCount() const {
 void TransferQueue::Tick() {
     for(std::size_t i = 0; i < lanes_.size(); ++i) {
         const bool install = i == 0;
-        if(lanes_[i].item) Poll(lanes_[i], install);
+        if(lanes_[i].item) install ? PollInstall(lanes_[i]) : PollDownload(lanes_[i]);
         if(!lanes_[i].item) StartNext(lanes_[i], install);
     }
 }
 
 void TransferQueue::StartNext(Lane &lane, bool install) {
+    // An archive that is ready goes before the next package.
+    if(install && (hold_ || (lanes_[1].item && lanes_[1].item->stage >= Stage::WaitingInstall))) return;
     const auto it = std::find_if(items_.begin(), items_.end(), [&](const TransferRef &t) {
         return t->state == Transfer::State::Waiting && t->install == install;
     });
     if(it == items_.end()) return;
     const TransferRef t = *it;
     const Entry &e = *t->entry;
+    std::uint64_t ready = 0;
 
     if(install) {
         pinx::install::InstallManager::StreamRequest req;
@@ -91,15 +144,16 @@ void TransferQueue::StartNext(Lane &lane, bool install) {
         req.install_config.ignore_req_fw   = true;
         req.install_config.reinstall_ncas  = false;
         installer_->enqueueStream(req);
-    } else {
-        mkdir("sdmc:/switch/PortNX/downloads", 0777);
+    } else if((ready = ReadyArchive(e)) == 0) {
+        mkdir(kFolder.c_str(), 0777);
         pinx::download::DownloadManager::Request req;
         req.url             = e.url;
         req.name            = e.name;
-        req.dest_path       = "sdmc:/switch/PortNX/downloads/" + e.filename;
+        req.dest_path       = kFolder + e.filename;
         req.expected_size   = e.size_authoritative ? e.size : 0;
         req.expected_sha256 = e.sha256;
         req.verify_tls      = false;
+        KeepPartOf(e);
         // The previous worker may still be closing: tried again next frame.
         if(!downloader_->start(req)) return;
     }
@@ -108,47 +162,170 @@ void TransferQueue::StartNext(Lane &lane, bool install) {
     lane = Lane{};
     lane.item = t;
     lane.started = lane.last_byte = Now();
+    if(ready > 0) {
+        t->done = t->total = ready;
+        SetStage(lane, Stage::WaitingInstall);
+    }
 }
 
-void TransferQueue::Poll(Lane &lane, bool install) {
+void TransferQueue::SetStage(Lane &lane, Stage stage) {
     Transfer &t = *lane.item;
-    if(install) {
-        const auto s = installer_->snapshot();
-        t.done  = s.bytes_done;
-        t.total = s.bytes_total;
-        // Done/Failed is published before the worker lets go of the job;
-        // |active_url| empties last.
-        const bool over = (s.state == IState::Done || s.state == IState::Failed) && s.active_url.empty();
-        if(over) {
-            t.warning = s.warning;
-            t.error   = s.state == IState::Failed ? s.error : std::string();
-            Finish(lane, s.state == IState::Done ? Transfer::State::Done
-                         : t.cancel_requested    ? Transfer::State::Canceled
-                                                 : Transfer::State::Failed);
-            return;
-        }
-    } else {
-        const auto s = downloader_->snapshot();
-        t.done      = s.done;
-        t.total     = s.total;
-        t.verifying = s.state == DState::Verifying;
-        if(s.state == DState::Done || s.state == DState::Failed || s.state == DState::Canceled) {
-            t.error = s.error;
-            Finish(lane, s.state == DState::Done       ? Transfer::State::Done
-                         : s.state == DState::Canceled ? Transfer::State::Canceled
-                                                       : Transfer::State::Failed);
-            return;
-        }
+    if(t.stage == stage) return;
+    t.stage = stage;
+    // What was measured belongs to the previous step.
+    lane.samples.clear();
+    lane.last_byte = Now();
+    t.speed = t.peak = t.average = 0;
+    t.seconds_left = -1;
+    t.stalled = false;
+}
+
+void TransferQueue::PollInstall(Lane &lane) {
+    Transfer &t = *lane.item;
+    const auto s = installer_->snapshot();
+    t.done  = s.bytes_done;
+    t.total = s.bytes_total;
+    // Done/Failed is published before the worker lets go of the job;
+    // |active_url| empties last.
+    if((s.state == IState::Done || s.state == IState::Failed) && s.active_url.empty()) {
+        t.warning = s.warning;
+        t.error   = s.state == IState::Failed ? s.error : std::string();
+        Finish(lane, s.state == IState::Done ? Transfer::State::Done
+                     : t.cancel_requested    ? Transfer::State::Canceled
+                                             : Transfer::State::Failed);
+        return;
     }
     Measure(lane);
 }
 
+void TransferQueue::PollDownload(Lane &lane) {
+    Transfer &t = *lane.item;
+    if(t.stage >= Stage::WaitingInstall) { PollArchive(lane); return; }
+
+    const auto s = downloader_->snapshot();
+    t.done  = s.done;
+    t.total = s.total;
+    if(s.state == DState::Done) {
+        // Canceled in the very last moment: the user's word stands.
+        if(t.cancel_requested) Finish(lane, Transfer::State::Canceled);
+        else if(pinx::install::ArchiveInstaller::Handles(t.entry->filename)) SetStage(lane, Stage::WaitingInstall);
+        else {
+            std::remove(OriginPath(t.entry->filename).c_str());
+            Finish(lane, Transfer::State::Done);
+        }
+        return;
+    }
+    if(s.state == DState::Failed || s.state == DState::Canceled) {
+        t.error = s.error;
+        Finish(lane, s.state == DState::Canceled ? Transfer::State::Canceled : Transfer::State::Failed);
+        return;
+    }
+    if(s.state == DState::Verifying) SetStage(lane, Stage::Verifying);
+    if(t.Moving()) Measure(lane);
+}
+
+void TransferQueue::PollArchive(Lane &lane) {
+    Transfer &t = *lane.item;
+    if(t.stage == Stage::WaitingInstall) {
+        if(t.cancel_requested) { Finish(lane, Transfer::State::Canceled); return; }
+        if(lanes_[0].item || hold_) return;
+        pinx::install::ArchiveInstaller::Request req;
+        req.path                           = kFolder + t.entry->filename;
+        req.install_config.dest_storage_id = t.to_nand ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
+        req.install_config.ignore_req_fw   = true;
+        req.install_config.reinstall_ncas  = false;
+        req.remove_after                   = config_->delete_after_install;
+        if(archives_.start(req)) SetStage(lane, Stage::Unpacking);
+        return;
+    }
+
+    const auto s = archives_.snapshot();
+    t.done  = s.done;
+    t.total = s.total;
+    switch(s.state) {
+        case AState::Done:
+            t.processed = s.installed;
+            t.where     = s.where;
+            t.warning   = s.warning;
+            std::remove(OriginPath(t.entry->filename).c_str());
+            Finish(lane, Transfer::State::Done);
+            return;
+        case AState::Failed:
+            t.error = s.error;
+            // A bad file has to be downloaded again; one that did not fit, not.
+            if(!s.no_space) std::remove(OriginPath(t.entry->filename).c_str());
+            Finish(lane, Transfer::State::Failed);
+            return;
+        case AState::Canceled:
+            Finish(lane, Transfer::State::Canceled);
+            return;
+        case AState::Installing: SetStage(lane, Stage::Installing); break;
+        default:                 SetStage(lane, Stage::Unpacking); break;
+    }
+    Measure(lane);
+}
+
+// ---- Files on the card ----------------------------------------------------------
+
+std::vector<SavedFile> TransferQueue::SavedFiles() const {
+    std::vector<SavedFile> out;
+    DIR *dir = opendir(kFolder.c_str());
+    if(!dir) return out;
+    while(const dirent *d = readdir(dir)) {
+        SavedFile f{d->d_name, false, 0};
+        struct stat st{};
+        if(f.name.ends_with(".url") || stat((kFolder + f.name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        f.size = static_cast<std::uint64_t>(st.st_size);
+        if(f.name.ends_with(".part")) { f.partial = true; f.name.resize(f.name.size() - 5); }
+        if(!lanes_[1].item || lanes_[1].item->entry->filename != f.name) out.push_back(std::move(f));
+    }
+    closedir(dir);
+    std::sort(out.begin(), out.end(), [](const SavedFile &a, const SavedFile &b) { return a.name < b.name; });
+    return out;
+}
+
+bool TransferQueue::DeleteFile(const std::string &name) {
+    if(name.empty() || (lanes_[1].item && lanes_[1].item->entry->filename == name)) return false;
+    bool ok = true;
+    for(const std::string &path : {kFolder + name, kFolder + name + ".part"}) {
+        struct stat st{};
+        if(stat(path.c_str(), &st) == 0 && std::remove(path.c_str()) != 0) ok = false;
+    }
+    if(!ok) return false;
+    std::remove(OriginPath(name).c_str());
+    // It may be downloaded again.
+    std::erase_if(items_, [&](const TransferRef &t) {
+        return t->state == Transfer::State::Done && !t->Installed() && t->entry->filename == name;
+    });
+    return true;
+}
+
+// ---- Titles of the console ------------------------------------------------------
+
+bool TransferQueue::Installing(std::uint64_t title_id) const {
+    return std::any_of(lanes_.begin(), lanes_.end(), [&](const Lane &lane) {
+        if(!lane.item || (!lane.item->install && lane.item->stage < Stage::Unpacking)) return false;
+        const std::uint64_t id = lane.item->entry->match_id;
+        return id == 0 || BaseTitle(id) == BaseTitle(title_id);
+    });
+}
+
+void TransferQueue::Forget(std::uint64_t title_id) {
+    std::erase_if(items_, [&](const TransferRef &t) {
+        const std::uint64_t id = t->entry->match_id;
+        return t->state == Transfer::State::Done && t->Installed() && t->where.empty() &&
+               (id == 0 || BaseTitle(id) == BaseTitle(title_id));
+    });
+}
+
 void TransferQueue::Finish(Lane &lane, Transfer::State state) {
-    lane.item->state = state;
+    const TransferRef t = lane.item;
+    t->state = state;
     // Most recent last, so the lists follow the order things ended.
-    const auto it = std::find(items_.begin(), items_.end(), lane.item);
+    const auto it = std::find(items_.begin(), items_.end(), t);
     if(it != items_.end()) std::rotate(it, it + 1, items_.end());
     lane = Lane{};
+    if(state == Transfer::State::Canceled && t->delete_on_cancel) DeleteFile(t->entry->filename);
 }
 
 void TransferQueue::Measure(Lane &lane) {
@@ -157,11 +334,20 @@ void TransferQueue::Measure(Lane &lane) {
     lane.next_sample = now + 0.5;
 
     Transfer &t = *lane.item;
+    // Still connecting. Counting from here would take what a resumed download
+    // already had on the card for speed.
+    if(t.done == 0) {
+        lane.samples.clear();
+        t.speed        = 0;
+        t.seconds_left = -1;
+        t.stalled      = now - lane.last_byte > 10.0;
+        return;
+    }
     if(lane.samples.empty() || t.done < lane.samples.back().bytes) {
-        // First sample, or the counter restarted (a resumed download jumps).
+        // First sample, or the counter restarted.
         lane.samples.clear();
         lane.first_bytes = t.done;
-        lane.started     = now;
+        lane.started     = lane.last_byte = now;
     } else if(t.done > lane.samples.back().bytes) {
         lane.last_byte = now;
     }
