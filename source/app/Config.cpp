@@ -1,35 +1,23 @@
 #include <app/Config.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
 #include <nlohmann/json.hpp>
+
+#include <catalog/IndexParser.hpp>
 
 namespace pinx::app {
 namespace {
 
 using json = nlohmann::json;
 
-std::string DefaultServerUrl() {
-    constexpr unsigned char kKey = 0x5A;
-    constexpr unsigned char kEncoded[] = {
-        0x32, 0x2E, 0x2E, 0x2A, 0x29, 0x60, 0x75, 0x75,
-        0x2A, 0x35, 0x28, 0x2E, 0x34, 0x22, 0x74, 0x39,
-        0x35, 0x29, 0x2E, 0x3F, 0x36, 0x3B, 0x38, 0x28,
-        0x74, 0x39, 0x35, 0x37, 0x74, 0x38, 0x28, 0x75,
-        0x33, 0x34, 0x3E, 0x3F, 0x22, 0x74, 0x2E, 0x3C,
-        0x36
-    };
-
-    std::string url;
-    url.reserve(sizeof(kEncoded));
-    for(const unsigned char b : kEncoded) {
-        url.push_back(static_cast<char>(b ^ kKey));
-    }
-    return url;
-}
+// The open index of PortNX's author; "index.tfl", beside it, is encrypted.
+constexpr char kDefaultServer[] = "https://portnx.costelabr.com.br/index.json";
 
 void AddSource(std::vector<CatalogSource> &list, CatalogSource s) {
+    TakeLogin(s);
     if(s.url.empty()) return;
     for(const auto &o : list) if(o.url == s.url) return;
     list.push_back(std::move(s));
@@ -42,16 +30,35 @@ std::string TextField(const json &j, const char *key) {
 // False when the key is not there: a file from before the lists existed.
 bool ReadSources(const json &j, const char *key, std::vector<CatalogSource> &list) {
     if(!j.contains(key) || !j[key].is_array()) return false;
-    for(const auto &s : j[key]) AddSource(list, {TextField(s, "name"), TextField(s, "url")});
+    for(const auto &s : j[key])
+        AddSource(list, {TextField(s, "name"), TextField(s, "url"), TextField(s, "username"), TextField(s, "password")});
     return true;
 }
 
 json ToJson(const std::vector<CatalogSource> &list) {
     json out = json::array();
-    for(const auto &s : list) out.push_back({{"name", s.name}, {"url", s.url}});
+    for(const auto &s : list) {
+        json o = {{"name", s.name}, {"url", s.url}};
+        if(!s.username.empty()) o["username"] = s.username;
+        if(!s.password.empty()) o["password"] = s.password;
+        out.push_back(std::move(o));
+    }
     return out;
 }
 
+}
+
+void TakeLogin(CatalogSource &s) {
+    const auto scheme = s.url.find("://");
+    if(scheme == std::string::npos) return;
+    const std::size_t from = scheme + 3, end = std::min(s.url.find_first_of("/?#", from), s.url.size());
+    const auto at = s.url.rfind('@', end);
+    if(at == std::string::npos || at < from || at >= end) return;
+    const std::string login = s.url.substr(from, at - from);
+    const auto colon = login.find(':');
+    s.username = catalog::Unescape(login.substr(0, colon));
+    s.password = colon == std::string::npos ? std::string() : catalog::Unescape(login.substr(colon + 1));
+    s.url.erase(from, at + 1 - from);
 }
 
 std::string Config::Dir()  { return "sdmc:/switch/PortNX"; }
@@ -90,7 +97,7 @@ Config Config::Load() {
     return c;
 }
 
-std::string Config::DefaultPortsUrl() { return DefaultServerUrl(); }
+std::string Config::DefaultPortsUrl() { return kDefaultServer; }
 
 bool Config::Save() const {
     std::error_code ec;

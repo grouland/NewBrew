@@ -47,25 +47,8 @@ void SettingsTab::ActivateItem() {
         Save();
         sv_.catalog->Reload(*list_);
     } else {
-        EditUrl(item_);
+        OpenForm(item_);
     }
-}
-
-void SettingsTab::EditUrl(s32 i) {
-    auto &sources = Sources();
-    const bool add = !IsSource(i);
-    const std::string old = add ? "https://" : sources[i - Fixed()].url;
-    const auto text = AskText(tr(add ? "settings.add_catalog" : "settings.edit_catalog"), old, 500);
-    if(!text || text->empty() || *text == old || *text == "https://") return;
-    if(std::any_of(sources.begin(), sources.end(), [&](const auto &s) { return s.url == *text; })) {
-        sv_.shell->Toast(tr("settings.repeated"));
-        return;
-    }
-    if(add) sources.push_back({"", *text});
-    else sources[i - Fixed()].url = *text;
-    Save();
-    sv_.catalog->Reload(*list_);
-    SelectItem(i);
 }
 
 void SettingsTab::Rename() {
@@ -84,13 +67,85 @@ void SettingsTab::Remove() {
     SelectItem(item_);
 }
 
+// ---- Form of a store ------------------------------------------------------------
+
+void SettingsTab::OpenForm(s32 i) {
+    const bool add = !IsSource(i);
+    editing_ = add ? -1 : i - Fixed();
+    draft_   = add ? pinx::app::CatalogSource{} : Sources()[editing_];
+    field_   = Address;
+    shown_at_ = motion::Now();
+    if(!add) return;
+    // Straight to the keyboard: most catalogs only need the address.
+    EditField(Address);
+    if(draft_->url.empty()) CloseForm();
+    else field_ = Store;
+}
+
+bool SettingsTab::Changed() const {
+    const auto old = editing_ < 0 ? pinx::app::CatalogSource{} : Sources()[editing_];
+    return draft_->url != old.url || draft_->name != old.name || draft_->username != old.username || draft_->password != old.password;
+}
+
+void SettingsTab::EditField(s32 f) {
+    auto &d = *draft_;
+    if(f == Store) { SaveForm(); return; }
+    if(f == Name) {
+        if(const auto text = AskText(tr("settings.catalog_name"), d.name, 40)) d.name = *text;
+    } else if(f == User) {
+        if(const auto text = AskText(tr("settings.user"), d.username, 100)) d.username = *text;
+    } else if(f == Password) {
+        if(const auto text = AskText(tr("settings.password"), d.password, 100, true)) d.password = *text;
+    } else {
+        const auto text = AskText(tr("settings.address"), d.url.empty() ? "https://" : d.url, 500);
+        if(!text || text->empty() || *text == "https://" || *text == "http://") return;
+        d.url = text->find("://") == std::string::npos ? "https://" + *text : *text;
+        pinx::app::TakeLogin(d);  // "https://user:password@host" fills the other fields
+    }
+}
+
+void SettingsTab::SaveForm() {
+    auto &sources = Sources();
+    for(s32 i = 0; i < static_cast<s32>(sources.size()); ++i) {
+        if(i == editing_ || sources[i].url != draft_->url) continue;
+        sv_.shell->Toast(tr("settings.repeated"));
+        return;
+    }
+    const auto old = editing_ < 0 ? pinx::app::CatalogSource{} : sources[editing_];
+    const bool reload = draft_->url != old.url || draft_->username != old.username || draft_->password != old.password;
+    if(editing_ < 0) {
+        sources.push_back(*draft_);
+        SelectItem(Items() - 2);
+    } else {
+        sources[editing_] = *draft_;
+    }
+    CloseForm();
+    Save();
+    if(reload) sv_.catalog->Reload(*list_);
+}
+
+void SettingsTab::LeaveForm() {
+    if(!Changed()) { CloseForm(); return; }
+    ask_.Ask(tr("settings.unsaved_title"), tr("settings.unsaved_text"),
+             {tr("settings.save"), tr("settings.discard"), tr("settings.keep_editing")},
+             [this](s32 i) { if(i == 0) SaveForm(); else CloseForm(); });
+}
+
 // ---- Input ----------------------------------------------------------------------
 
 void SettingsTab::OnButton(u64 k) {
+    if(ask_.Open()) { ask_.OnButton(k); return; }
     if(removing_) {
         if(k & (key::Left | key::Right)) remove_yes_ = (k & key::Left) != 0;
         else if(k & key::B) removing_ = false;
         else if(k & key::A) { if(remove_yes_) Remove(); else removing_ = false; }
+        return;
+    }
+    if(draft_) {
+        if(k & key::B) LeaveForm();
+        else if(k & key::A) EditField(field_);
+        else if((k & key::Up) && field_ > 0) --field_;
+        else if((k & key::Down) && field_ < FieldCount - 1) ++field_;
         return;
     }
     if(list_) {
@@ -109,9 +164,19 @@ void SettingsTab::OnButton(u64 k) {
 }
 
 void SettingsTab::OnTap(s32 x, s32 y) {
+    if(ask_.Open()) { ask_.OnTap(x, y); return; }
     if(removing_) {
         if(kYes.Has(x, y)) Remove();
         else if(kNo.Has(x, y) || !kDialog.Has(x, y)) removing_ = false;
+        return;
+    }
+    if(draft_) {
+        for(s32 i = 0; i < FieldCount; ++i) {
+            if(!RowBox(i).Has(x, y)) continue;
+            field_ = i;
+            EditField(i);
+            return;
+        }
         return;
     }
     if(list_) {
@@ -134,13 +199,15 @@ void SettingsTab::OnTap(s32 x, s32 y) {
 }
 
 void SettingsTab::OnDrag(s32, s32 dy) {
-    if(list_ && !removing_ && dy != 0) SelectItem(item_ + dy);
+    if(list_ && !draft_ && !removing_ && dy != 0) SelectItem(item_ + dy);
 }
 
 Hints SettingsTab::GetHints() const {
     Hints h;
-    if(list_) {
-        h.push_back({glyph::A, tr(IsSource(item_) ? "settings.edit_catalog" : item_ < Fixed() ? "hints.toggle" : "hints.add")});
+    if(draft_) {
+        h.push_back({glyph::A, tr(field_ == Store ? "settings.save" : "hints.change")});
+    } else if(list_) {
+        h.push_back({glyph::A, tr(IsSource(item_) ? "hints.change" : item_ < Fixed() ? "hints.toggle" : "hints.add")});
         if(IsSource(item_)) {
             h.push_back({glyph::Y, tr("hints.rename")});
             h.push_back({glyph::X, tr("hints.remove")});
@@ -165,6 +232,7 @@ std::string SettingsTab::Summary(Source s) const {
 }
 
 void SettingsTab::Draw(Canvas &c) {
+    if(draft_) { DrawForm(c); return; }
     if(list_) { DrawList(c); return; }
     const auto &cfg = *sv_.config;
     c.Text(48, 116, tr("nav.settings"), kTitle, kText);
@@ -227,7 +295,32 @@ void SettingsTab::DrawList(Canvas &c) {
     }
 }
 
+void SettingsTab::DrawForm(Canvas &c) {
+    const auto &d = *draft_;
+    c.Text(48, 116, tr(editing_ < 0 ? "settings.add_catalog" : "settings.edit_catalog"), kTitle, kText);
+    std::string mask;
+    if(!d.password.empty()) for(int i = 0; i < 8; ++i) mask += "\xE2\x80\xA2";  // says nothing about its length
+    const struct { const char *name, *help; std::string value; } rows[FieldCount] = {
+        {"settings.address", "settings.address_help", d.url},
+        {"settings.catalog_name", "settings.name_help", d.name},
+        {"settings.user", "settings.user_help", d.username},
+        {"settings.password", "settings.password_help", mask},
+        {"settings.save", "settings.save_help", ""},
+    };
+    for(s32 i = 0; i < FieldCount; ++i) {
+        const Box b = RowBox(i);
+        const Canvas::Layer rise = Rise(c, shown_at_, i);
+        DrawTile(c, b, 18, i == field_ && !ask_.Open());
+        c.TextFit(b.x + 32, b.y + 14, 860, tr(rows[i].name), kBody, kText);
+        c.TextFit(b.x + 32, b.y + 59, 860, tr(rows[i].help), kSmall, kText2);
+        if(i == Store) continue;
+        const bool empty = rows[i].value.empty();
+        c.TextRight(1840, b.y + 35, c.Fit(empty ? tr("settings.optional") : rows[i].value, kBody, 860), kBody, empty ? kText3 : kText);
+    }
+}
+
 void SettingsTab::DrawOverlay(Canvas &c) {
+    if(ask_.Open()) { ask_.Draw(c); return; }
     const float t = c.Enter();
     const Canvas::Layer pop(c, t, 0, 0, 0.94f + 0.06f * t, 960, 540);
     c.Shadow(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 22, 48, 0.6f);

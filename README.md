@@ -23,8 +23,9 @@
 > acrescenta recursos. Não é uma versão oficial: não peça ajuda sobre ele ao autor do PortNX.
 
 > [!NOTE]
-> Este projeto não hospeda nem indica jogos. A aba Jogos vem sem catálogo, e você
-> informa o endereço do seu. Use só conteúdo que você tem direito de usar.
+> Este projeto não hospeda jogos. A aba Portados já vem com o catálogo público do autor do
+> PortNX, que pode ser desligado em Ajustes; a aba Jogos vem vazia, e você informa o
+> endereço do seu catálogo ou loja. Use só conteúdo que você tem direito de usar.
 
 ## Telas
 
@@ -64,8 +65,8 @@
 
 ## Instalação em quatro passos
 
-Você precisa de um **Switch com Atmosphère** e do **hbmenu**, do endereço de um
-**catálogo em JSON** e de um jeito de copiar arquivos para o cartão SD.
+Você precisa de um **Switch com Atmosphère**, do **hbmenu** e de um jeito de copiar
+arquivos para o cartão SD.
 
 <table>
 <tr>
@@ -106,7 +107,8 @@ app tem menos memória.
 <td width="64" align="center" valign="top"><img src=".github/readme/passo-4.svg" alt="4" width="40"></td>
 <td>
 
-**Informe os catálogos.** Vá até **Ajustes** (último ícone do topo), escolha
+**Informe os catálogos.** A aba Portados já abre com o catálogo padrão. Para acrescentar
+outros, vá até **Ajustes** (último ícone do topo), escolha
 **Catálogos de Jogos** ou **Catálogos de Portados** e adicione um ou mais endereços.
 Um jogo que está em vários catálogos aparece uma vez só, e você escolhe de qual
 baixar, comparando versão e tamanho.
@@ -146,6 +148,19 @@ Na tela de toque, um toque abre e arrastar rola.
   <img src=".github/readme/filtros.jpg" alt="Painel de filtros por gênero e região" width="80%">
 </p>
 
+## Adicionar uma loja
+
+Em **Ajustes → Catálogos de Jogos** (ou **de Portados**), escolha **Adicionar loja ou
+catálogo** e informe o endereço. Valem lojas no formato de índice do Tinfoil e catálogos em
+JSON. Se a loja pedir login, preencha usuário e senha antes de salvar.
+
+- Um JSON no GitHub pode ser informado pelo link comum da página do arquivo.
+- O NewBrew não traz lojas de jogos. Use só conteúdo que você tem o direito de instalar.
+- A senha fica em texto puro no cartão SD e o app não confere o certificado HTTPS: use uma
+  senha que não sirva para mais nada.
+- Não abrem: lojas criptografadas, lojas que só aceitam o próprio Tinfoil e endereços
+  `gdrive:` e `1f:`.
+
 ## Montar um catálogo
 
 Um catálogo é um arquivo JSON em um servidor que aceite downloads parciais
@@ -159,8 +174,10 @@ Um catálogo é um arquivo JSON em um servidor que aceite downloads parciais
 }
 ```
 
-Para mostrar nome, capa e detalhes, dê ao arquivo o **title ID** (16 dígitos
-hexadecimais) como nome e descreva-o em `titledb`:
+Para mostrar nome, capa e detalhes, ponha o **title ID** (16 dígitos hexadecimais) no
+nome do arquivo, como em `0500000000001000.nsp` ou `Meu jogo [0500000000001000][v0].nsp`, e
+descreva-o em `titledb`. Se o endereço não termina no nome do arquivo, acrescente-o depois
+de `#`:
 
 ```json
 {
@@ -208,15 +225,6 @@ não existe naquele endereço.
 </details>
 
 <details>
-<summary><b>A aba Portados não abre o catálogo padrão</b></summary>
-<br>
-
-O catálogo do autor original é criptografado, e a chave não faz parte do código
-público. Informe um catálogo em JSON comum.
-
-</details>
-
-<details>
 <summary><b>A instalação falha logo no começo</b></summary>
 <br>
 
@@ -229,7 +237,7 @@ aceita; `npx http-server` aceita. O motivo da falha aparece em **Downloads → C
 <summary><b>Os itens aparecem sem capa e com o nome do arquivo</b></summary>
 <br>
 
-O nome do arquivo precisa ser o title ID, e ele precisa estar em `titledb`. Veja
+O nome do arquivo precisa ter o title ID, e ele precisa estar em `titledb`. Veja
 [Montar um catálogo](#montar-um-catálogo).
 
 </details>

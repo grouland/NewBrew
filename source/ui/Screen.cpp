@@ -214,6 +214,9 @@ std::string ErrorText(CatalogStore::Error error, const std::string &detail) {
         case CatalogStore::Error::Locked:  return tr("state.locked_text");
         case CatalogStore::Error::Thread:  return tr("browse.thread_error");
         case CatalogStore::Error::Invalid: return tr("browse.invalid_index") + detail;
+        case CatalogStore::Error::Login:   return tr("state.login_text") + (detail.empty() ? "" : " (" + detail + ")");
+        case CatalogStore::Error::NoHost:  return tr("state.nohost_text");
+        case CatalogStore::Error::Page:    return tr("state.page_text");
         default:                           return tr("browse.fetch_failed") + detail;
     }
 }
@@ -264,13 +267,14 @@ SpaceInfo ReadSpace(bool nand) {
     return out;
 }
 
-std::optional<std::string> AskText(const std::string &header, const std::string &initial, u32 max_length) {
+std::optional<std::string> AskText(const std::string &header, const std::string &initial, u32 max_length, bool secret) {
 #ifdef PNX_TEST_INPUT
     return TestInput::Get().NextText();
 #endif
     SwkbdConfig kb;
     if(R_FAILED(swkbdCreate(&kb, 0))) return std::nullopt;
-    swkbdConfigMakePresetDefault(&kb);
+    if(secret) swkbdConfigMakePresetPassword(&kb);
+    else swkbdConfigMakePresetDefault(&kb);
     swkbdConfigSetHeaderText(&kb, header.c_str());
     swkbdConfigSetInitialText(&kb, initial.c_str());
     swkbdConfigSetStringLenMax(&kb, max_length);
@@ -279,6 +283,7 @@ std::optional<std::string> AskText(const std::string &header, const std::string 
     swkbdClose(&kb);
     if(R_FAILED(rc)) return std::nullopt;
     out.resize(std::char_traits<char>::length(out.c_str()));
+    if(secret) return out;
     const auto a = out.find_first_not_of(" \t\r\n"), b = out.find_last_not_of(" \t\r\n");
     return a == std::string::npos ? std::string() : out.substr(a, b - a + 1);
 }

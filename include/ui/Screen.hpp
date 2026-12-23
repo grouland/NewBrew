@@ -162,6 +162,6 @@ struct SpaceInfo { bool ok = false; std::uint64_t free = 0, total = 0; };
 SpaceInfo ReadSpace(bool nand);
 
 // Console keyboard. Blocks until it is closed; empty optional when canceled.
-std::optional<std::string> AskText(const std::string &header, const std::string &initial, u32 max_length);
+std::optional<std::string> AskText(const std::string &header, const std::string &initial, u32 max_length, bool secret = false);
 
 }

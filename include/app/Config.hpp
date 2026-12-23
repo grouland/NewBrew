@@ -8,7 +8,11 @@ namespace pinx::app {
 struct CatalogSource {
     std::string name;  // "" = shown by the host of the address
     std::string url;
+    std::string username = {}, password = {};  // of a store that asks for them; saved as plain text
 };
+
+// Moves "user:password@" from the address to its own fields.
+void TakeLogin(CatalogSource &s);
 
 // Persisted app configuration in sdmc:/switch/PortNX/config.json.
 struct Config {

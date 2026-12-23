@@ -44,17 +44,6 @@ std::vector<std::string> SplitGenres(const std::string &genre) {
     return out;
 }
 
-// A title ID anywhere in the name, as in "Name [0100000000010000][v0].nsp".
-std::uint64_t FindTitleId(const std::string &s) {
-    std::size_t run = 0;
-    for(std::size_t i = 0; i <= s.size(); ++i) {
-        if(i < s.size() && std::isxdigit(static_cast<unsigned char>(s[i]))) { ++run; continue; }
-        if(run == 16 && s[i - 16] == '0') return std::stoull(s.substr(i - 16, 16), nullptr, 16);
-        run = 0;
-    }
-    return 0;
-}
-
 EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const std::string &catalog) {
     auto e = std::make_shared<Entry>();
     e->is_directory = item.kind == pinx::catalog::EntryKind::Directory;
@@ -75,6 +64,7 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
     e->genre        = item.genre;
     e->ported_from  = item.ported_from;
     e->release_date = item.release_date;
+    e->headers      = item.headers;
     e->source       = source;
     e->is_installable = !e->is_directory &&
         (e->format == "nsp" || e->format == "nsz" || e->format == "xci" || e->format == "xcz");
@@ -82,7 +72,7 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
     e->key    = Fold(e->name);
     e->hay    = Fold(e->publisher + "\n" + e->genre + "\n" + e->ported_from);
     e->catalog    = catalog;
-    e->match_id   = e->title_id ? e->title_id : FindTitleId(Unescape(e->filename));
+    e->match_id   = e->title_id ? e->title_id : pinx::catalog::FindTitleId(Unescape(e->filename));
     e->match_name = e->key;
     const std::string ext = "." + e->format;
     if(ext.size() > 1 && e->match_name.size() > ext.size() && e->match_name.ends_with(ext))
@@ -196,22 +186,11 @@ EntryRef WithOption(const Entry &item, const Entry &option) {
     e->size           = option.size;
     e->title_id       = option.title_id;
     e->catalog        = option.catalog;
+    e->headers        = option.headers;
     e->is_installable = option.is_installable;
     e->size_authoritative = option.size_authoritative;
     e->options.clear();
     return e;
-}
-
-std::string Unescape(const std::string &raw) {
-    std::string s;
-    for(std::size_t i = 0; i < raw.size(); ++i) {
-        if(raw[i] == '%' && i + 2 < raw.size() && std::isxdigit(static_cast<unsigned char>(raw[i + 1])) &&
-           std::isxdigit(static_cast<unsigned char>(raw[i + 2]))) {
-            s += static_cast<char>(std::stoi(raw.substr(i + 1, 2), nullptr, 16));
-            i += 2;
-        } else s += raw[i];
-    }
-    return s;
 }
 
 std::string Fold(const std::string &s) {
@@ -241,6 +220,7 @@ struct CatalogStore::Job {
     Source                   source;
     PartRef                  target;
     std::string              url, catalog;
+    HeaderList               headers;
     std::atomic<bool>        cancel{false};
     std::atomic<bool>        done{false};
 
@@ -258,16 +238,25 @@ void CatalogStore::Worker(void *arg) {
     [&] {
         pinx::net::HttpOptions opts;
         opts.verify_tls         = false;
-        opts.timeout_ms         = 20000;
+        opts.timeout_ms         = 120000;  // a big index on a slow network
+        opts.stall_timeout_s    = 20;
         opts.connect_timeout_ms = 8000;
         opts.extra_headers.push_back("Accept: application/json");
+        if(job.headers) opts.extra_headers.insert(opts.extra_headers.end(), job.headers->begin(), job.headers->end());
         opts.cancel = [&job] { return job.cancel.load(); };
 
         pinx::net::HttpResponse res = pinx::net::Get(job.url, opts);
         if(job.cancel.load()) return;
         if(!res.success) {
-            job.error      = Error::Network;
+            const bool refused = res.status_code == 401 || res.status_code == 403;
+            job.error      = refused ? Error::Login : res.no_host ? Error::NoHost : Error::Network;
             job.error_text = res.error;
+            // The store may say why, in the index format.
+            const auto start = res.body.find_first_not_of(" \t\r\n");
+            if(refused && start != std::string::npos && res.body[start] == '{') {
+                const auto said = pinx::catalog::ParseIndex(res.body, job.url);
+                if(!said.ok) job.error_text = said.error;
+            }
             return;
         }
         if(res.body.compare(0, 7, "TINFOIL") == 0) {
@@ -277,6 +266,10 @@ void CatalogStore::Worker(void *arg) {
                 return;
             }
             res.body = std::move(*plain);
+        }
+        if(const auto start = res.body.find_first_not_of(" \t\r\n"); start != std::string::npos && res.body[start] == '<') {
+            job.error = Error::Page;
+            return;
         }
         const auto parsed = pinx::catalog::ParseIndex(res.body, job.url);
         if(!parsed.ok) {
@@ -302,8 +295,9 @@ void CatalogStore::Fetch(Source s, const PartRef &target, bool first) {
     auto job = std::make_unique<Job>();
     job->source  = s;
     job->target  = target;
-    job->url     = target->url;
+    job->url     = pinx::catalog::DirectUrl(target->url);
     job->catalog = target->catalog;
+    job->headers = target->headers;
     jobs_.insert(first ? jobs_.begin() : jobs_.end(), std::move(job));
 }
 
@@ -402,6 +396,11 @@ void CatalogStore::Update(Source s, const PartRef &changed) {
 }
 
 void CatalogStore::Reload(Source s) {
+    std::vector<pinx::net::Login> logins;
+    for(const auto *list : {&config_->games, &config_->ports})
+        for(const auto &c : *list) if(!c.username.empty() || !c.password.empty()) logins.push_back({c.url, c.username, c.password});
+    pinx::net::SetLogins(std::move(logins));
+
     for(auto &job : jobs_) if(job->source == s) job->cancel.store(true);
     SourceData &d = At(s);
     d.stack.clear();
@@ -461,6 +460,7 @@ void CatalogStore::Open(Source s, const EntryRef &folder) {
         auto p = std::make_shared<Part>();
         p->catalog = e.catalog;
         p->url     = e.url;
+        p->headers = e.headers;
         l->parts.push_back(p);
         Fetch(s, p, true);  // the user is waiting for this one
     };

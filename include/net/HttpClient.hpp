@@ -12,7 +12,17 @@ struct HttpResponse {
     long        status_code = 0;
     std::string body;
     std::string error;   // human-readable failure reason when !success
+    bool        no_host = false;  // the name was not found: no internet or a wrong address
 };
+
+// User and password of a store.
+struct Login {
+    std::string url, username, password;
+};
+
+// The logins every request looks up when it brings none of its own. Each is only
+// sent to the scheme, host and port of its address, also after a redirect.
+void SetLogins(std::vector<Login> logins);
 
 struct HttpOptions {
     // TLS verification is off by default: the console clock is often wrong
@@ -24,6 +34,7 @@ struct HttpOptions {
 
     long timeout_ms         = 30000;
     long connect_timeout_ms = 15000;
+    long stall_timeout_s    = 0;       // Get(): gives up after this long without data; 0 = off
 
     std::vector<std::string> extra_headers;  // e.g. "Accept: application/json"
 

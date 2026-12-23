@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace pinx::catalog {
 
@@ -30,6 +32,9 @@ struct CatalogItem {
     std::string   genre;
     std::string   ported_from;
     std::uint64_t release_date = 0; // YYYYMMDD, 0 = unknown
+
+    // "Name: value" lines the store asks for in its requests; may be null.
+    std::shared_ptr<const std::vector<std::string>> headers;
 };
 
 }

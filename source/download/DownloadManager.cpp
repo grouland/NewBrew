@@ -108,6 +108,7 @@ void DownloadManager::run(Request req) {
     opts.verify_tls         = req.verify_tls;
     opts.username           = req.username;
     opts.password           = req.password;
+    opts.extra_headers      = req.headers;
     opts.connect_timeout_ms = 15000;
 
     net::DownloadResult dr;

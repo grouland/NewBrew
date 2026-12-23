@@ -17,7 +17,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 APP_TITLE   := NewBrew
 APP_AUTHOR  := grouland
-APP_VERSION := 1.1.0-beta.1
+APP_VERSION := 1.2.0
 TARGET      := PortNX
 APP_ICON    := $(CURDIR)/icon.jpg
 

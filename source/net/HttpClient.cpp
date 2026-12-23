@@ -1,8 +1,10 @@
 #include <net/HttpClient.hpp>
 #include <net/CurlRuntime.hpp>
 
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <sstream>
 #include <sys/stat.h>
 
@@ -63,6 +65,94 @@ size_t RangeHeaderCallback(char *buffer, size_t size, size_t nitems, void *userd
     return total;
 }
 
+std::mutex         g_logins_mtx;
+std::vector<Login> g_logins;
+
+// "scheme://host:port", as curl itself understands the address.
+std::string OriginOf(const std::string &url) {
+    std::string out;
+    CURLU *u = curl_url();
+    if(u == nullptr) return out;
+    if(curl_url_set(u, CURLUPART_URL, url.c_str(), 0) == CURLUE_OK) {
+        for(const CURLUPart part : {CURLUPART_SCHEME, CURLUPART_HOST, CURLUPART_PORT}) {
+            char *text = nullptr;
+            if(curl_url_get(u, part, &text, CURLU_DEFAULT_PORT) != CURLUE_OK) { out.clear(); break; }
+            out += text;
+            out += '|';
+            curl_free(text);
+        }
+    }
+    curl_url_cleanup(u);
+    for(char &c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// |first|: the address asked for, not one a redirect led to.
+void ApplyLogin(CURL *curl, const std::string &url, const HttpOptions &opts, bool first) {
+    curl_easy_setopt(curl, CURLOPT_USERNAME, nullptr);
+    curl_easy_setopt(curl, CURLOPT_PASSWORD, nullptr);
+    Login login;
+    if(first) login = {"", opts.username, opts.password};
+    if(login.username.empty() && login.password.empty()) {
+        std::lock_guard<std::mutex> lk(g_logins_mtx);
+        if(g_logins.empty()) return;
+        const std::string origin = OriginOf(url);
+        if(origin.empty()) return;
+        // Two stores on one server: the one whose address is the start of this.
+        std::size_t best = 0;
+        for(const auto &l : g_logins) {
+            const std::size_t score = url.rfind(l.url, 0) == 0 ? l.url.size() + 1 : 1;
+            if(score > best && OriginOf(l.url) == origin) { best = score; login = l; }
+        }
+        if(best == 0) return;
+    }
+    curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
+    // Apart, so that a ":" in the user name is not taken for the separator.
+    curl_easy_setopt(curl, CURLOPT_USERNAME, login.username.c_str());
+    curl_easy_setopt(curl, CURLOPT_PASSWORD, login.password.c_str());
+}
+
+struct Sink {
+    CURL               *curl;
+    curl_write_callback fn;
+    void               *data;
+};
+
+// The body of a redirect is not part of the file.
+size_t WriteBody(char *ptr, size_t size, size_t nmemb, void *userdata) {
+    auto *sink = reinterpret_cast<Sink *>(userdata);
+    long code = 0;
+    curl_easy_getinfo(sink->curl, CURLINFO_RESPONSE_CODE, &code);
+    return code >= 300 && code < 400 ? size * nmemb : sink->fn(ptr, size, nmemb, sink->data);
+}
+
+// Follows redirects here, because curl 7.69 sends the password again to another
+// port or protocol of the same host. The login is chosen anew for each address.
+CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_write_callback fn, void *data, bool index = false) {
+    Sink sink{curl, fn, data};
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteBody);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+    for(int hop = 0; hop <= 8; ++hop) {
+        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+        ApplyLogin(curl, url, opts, hop == 0);
+        // With 16 KB reads the emulator stops halfway through an index over HTTPS;
+        // with 128 KB it returns nothing over plain HTTP. 16 KB is curl's own size.
+        if(index) curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, (url.rfind("https:", 0) == 0 ? 128L : 16L) * 1024L);
+        const CURLcode rc = curl_easy_perform(curl);
+        char *next = nullptr;
+        if(rc != CURLE_OK || curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &next) != CURLE_OK || next == nullptr) return rc;
+        url = next;
+    }
+    return CURLE_TOO_MANY_REDIRECTS;
+}
+
+}
+
+void SetLogins(std::vector<Login> logins) {
+    std::lock_guard<std::mutex> lk(g_logins_mtx);
+    g_logins = std::move(logins);
 }
 
 HttpResponse Get(const std::string &url, const HttpOptions &opts) {
@@ -81,15 +171,17 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "PortNX");
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteToString);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, opts.timeout_ms);
+    if(opts.stall_timeout_s > 0) {
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, opts.stall_timeout_s);
+    }
+    // An index shrinks to a fraction of its size; "" is every format curl knows.
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, opts.connect_timeout_ms);
 
     if(opts.verify_tls) {
@@ -106,11 +198,6 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     }
 
-    if(!opts.username.empty() || !opts.password.empty()) {
-        const std::string basic = opts.username + ":" + opts.password;
-        curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
-        curl_easy_setopt(curl, CURLOPT_USERPWD, basic.c_str());
-    }
 
     CancelControl cancel_ctrl{opts.cancel};
     if(cancel_ctrl.cb) {
@@ -119,8 +206,10 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &cancel_ctrl);
     }
 
-    const CURLcode rc = curl_easy_perform(curl);
+    const CURLcode rc = Perform(curl, url, opts, WriteToString, &body, true);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &res.status_code);
+
+    res.no_host = rc == CURLE_COULDNT_RESOLVE_HOST;
 
     if((rc == CURLE_OK) && (res.status_code >= 200) && (res.status_code < 400)) {
         res.success = true;
@@ -206,14 +295,10 @@ DownloadResult Download(const std::string &url,
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "PortNX");
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteToFile);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, fp);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, opts.connect_timeout_ms);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
@@ -241,18 +326,13 @@ DownloadResult Download(const std::string &url,
     if(headers != nullptr) {
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     }
-    if(!opts.username.empty() || !opts.password.empty()) {
-        const std::string basic = opts.username + ":" + opts.password;
-        curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
-        curl_easy_setopt(curl, CURLOPT_USERPWD, basic.c_str());
-    }
 
     DownloadControl ctrl{std::move(on_progress), std::move(on_cancel), resume_from};
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, DownloadXfer);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctrl);
 
-    const CURLcode rc = curl_easy_perform(curl);
+    const CURLcode rc = Perform(curl, url, opts, WriteToFile, fp);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &res.status_code);
     std::fclose(fp);
 
@@ -356,14 +436,10 @@ StreamResult HttpStreamRange(const std::string &url,
     RangeHeaderControl header_ctrl{size > 0 || offset > 0, false};
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 8L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "PortNX");
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, StreamWriteCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctrl);
     if(header_ctrl.require_partial) {
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, RangeHeaderCallback);
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &header_ctrl);
@@ -382,17 +458,12 @@ StreamResult HttpStreamRange(const std::string &url,
     }
 
     if(headers) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    if(!opts.username.empty() || !opts.password.empty()) {
-        const std::string basic = opts.username + ":" + opts.password;
-        curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
-        curl_easy_setopt(curl, CURLOPT_USERPWD, basic.c_str());
-    }
 
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, StreamXfer);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctrl);
 
-    const CURLcode rc = curl_easy_perform(curl);
+    const CURLcode rc = Perform(curl, url, opts, StreamWriteCallback, &ctrl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &res.status_code);
     if(headers) curl_slist_free_all(headers);
     curl_easy_setopt(curl, CURLOPT_RANGE, nullptr);

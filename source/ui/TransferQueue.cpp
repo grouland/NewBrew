@@ -140,6 +140,7 @@ void TransferQueue::StartNext(Lane &lane, bool install) {
         req.display_name                   = e.name;
         req.http_opts.verify_tls           = false;
         req.http_opts.connect_timeout_ms   = 8000;
+        if(e.headers) req.http_opts.extra_headers = *e.headers;
         req.install_config.dest_storage_id = t->to_nand ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
         req.install_config.ignore_req_fw   = true;
         req.install_config.reinstall_ncas  = false;
@@ -153,6 +154,7 @@ void TransferQueue::StartNext(Lane &lane, bool install) {
         req.expected_size   = e.size_authoritative ? e.size : 0;
         req.expected_sha256 = e.sha256;
         req.verify_tls      = false;
+        if(e.headers) req.headers = *e.headers;
         KeepPartOf(e);
         // The previous worker may still be closing: tried again next frame.
         if(!downloader_->start(req)) return;

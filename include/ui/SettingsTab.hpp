@@ -8,14 +8,15 @@
 
 namespace pinx::ui {
 
-// The settings and, one step in, the list of catalogs of each tab.
+// The settings; one step in, the list of catalogs of each tab; and, from there,
+// the form of a store or catalog.
 class SettingsTab : public Screen {
     public:
         explicit SettingsTab(const Services &sv) : Screen(sv) {}
 
-        void OnEnter() override { list_.reset(); removing_ = false; shown_at_ = motion::Now(); }
+        void OnEnter() override { list_.reset(); draft_.reset(); ask_.Close(); removing_ = false; shown_at_ = motion::Now(); }
         void Draw(Canvas &c) override;
-        bool HasOverlay() const override { return removing_; }
+        bool HasOverlay() const override { return removing_ || ask_.Open(); }
         void DrawOverlay(Canvas &c) override;
         void OnButton(u64 k) override;
         void OnTap(s32 x, s32 y) override;
@@ -40,6 +41,13 @@ class SettingsTab : public Screen {
         s32  item_ = 0, top_ = 0;
         bool removing_ = false, remove_yes_ = false;
 
+        // Form. The draft only reaches the settings when saved.
+        enum Field : s32 { Address, Name, User, Password, Store, FieldCount };
+        std::optional<pinx::app::CatalogSource> draft_;
+        s32    editing_ = -1;  // index in Sources(), -1 for a new one
+        s32    field_ = 0;
+        Dialog ask_;
+
         std::vector<pinx::app::CatalogSource> &Sources() const {
             return *list_ == Source::Ports ? sv_.config->ports : sv_.config->games;
         }
@@ -52,11 +60,17 @@ class SettingsTab : public Screen {
         void OpenList(Source s);
         void SelectItem(s32 i);
         void ActivateItem();
-        void EditUrl(s32 i);  // the row of an existing catalog, or the last one to add
+        void OpenForm(s32 i);  // the row of an existing catalog, or the last one to add
+        void EditField(s32 f);
+        void SaveForm();
+        void LeaveForm();      // asks first when something changed
+        void CloseForm() { draft_.reset(); shown_at_ = motion::Now(); }
+        bool Changed() const;
         void Rename();
         void AskRemove() { removing_ = true; remove_yes_ = false; }
         void Remove();
         void DrawList(Canvas &c);
+        void DrawForm(Canvas &c);
         std::string Summary(Source s) const;
 };
 

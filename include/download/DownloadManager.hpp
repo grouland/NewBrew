@@ -5,6 +5,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace pinx::download {
 
@@ -28,6 +29,7 @@ class DownloadManager {
             bool          verify_tls = false;
             std::string   username;
             std::string   password;
+            std::vector<std::string> headers;  // "Name: value"
         };
 
         struct Snapshot {

@@ -11,6 +11,7 @@
 #include <switch.h>
 
 #include <app/Config.hpp>
+#include <catalog/IndexParser.hpp>
 
 namespace pinx::ui {
 
@@ -18,6 +19,7 @@ enum class Source : u8 { Games = 0, Ports, Count };
 
 struct Entry;
 using EntryRef = std::shared_ptr<const Entry>;
+using HeaderList = std::shared_ptr<const std::vector<std::string>>;
 
 struct Entry {
     std::string name, url, icon_url, filename, format, version, sha256;
@@ -33,6 +35,7 @@ struct Entry {
     std::string hay;                  // folded publisher, genre and origin
 
     std::string   catalog;            // address of the catalog it came from; "" = default server
+    HeaderList    headers;            // what the store wants in its requests; may be null
     std::uint64_t match_id = 0;       // title ID, also when only the file name has it
     std::string   match_name;         // folded name without the extension
 
@@ -46,8 +49,7 @@ bool SameItem(const Entry &a, const Entry &b);
 // |item| pointing to the file of |option|, one of its options.
 EntryRef WithOption(const Entry &item, const Entry &option);
 
-// "%20" and the like, as they come in addresses, back to text.
-std::string Unescape(const std::string &raw);
+using pinx::catalog::Unescape;
 
 // Lower case without Latin accents, so "Ação" matches "acao".
 std::string Fold(const std::string &s);
@@ -59,11 +61,12 @@ std::string Fold(const std::string &s);
 class CatalogStore {
     public:
         enum class State { NoSource, Loading, Ready, Error };
-        enum class Error { None, Network, Invalid, Locked, Thread };
+        enum class Error { None, Network, Invalid, Locked, Thread, Login, Page, NoHost };
 
         // One index, as a catalog sent it.
         struct Part {
             std::string catalog, url;
+            HeaderList  headers;
             State       state = State::Loading;
             Error       error = Error::None;
             std::string error_text;  // detail from the network or the parser, in English
