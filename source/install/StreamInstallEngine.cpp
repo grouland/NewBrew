@@ -9,6 +9,7 @@
 #include <install/NcaStructs.hpp>
 #include <install/NcmWrapper.hpp>
 #include <install/NszDecompressor.hpp>
+#include <install/PortUnpacker.hpp>
 #include <download/FsGuard.hpp>
 #include <net/HttpClient.hpp>
 
@@ -706,14 +707,17 @@ InstallResult SaveEntries(const StreamInstallRequest &req, const std::vector<Rem
     std::vector<Pfs0FileEntry> table(entries.size());
     std::string names;
     std::uint64_t source = 0, taken = 0;
+    bool cnmt = false;
     for(std::size_t i = 0; i < entries.size(); i++) {
         std::string name = entries[i].name;
         if(IsNczName(name)) name.replace(name.size() - 3, 3, "nca");
+        cnmt = cnmt || name.find(".cnmt.nca") != std::string::npos;
         table[i].string_table_offset = static_cast<std::uint32_t>(names.size());
         names += name;
         names += '\0';
         source += entries[i].size;
     }
+    if(!cnmt) { result.error_message = "incomplete package: it has no CNMT"; return result; }
     const std::size_t bare = sizeof(Pfs0Header) + table.size() * sizeof(Pfs0FileEntry) + names.size();
     names.resize(names.size() + (0x20 - bare % 0x20) % 0x20, '\0');
     const Pfs0Header header{kMagicPfs0, static_cast<std::uint32_t>(table.size()), static_cast<std::uint32_t>(names.size()), 0};
@@ -734,6 +738,7 @@ InstallResult SaveEntries(const StreamInstallRequest &req, const std::vector<Rem
     std::vector<std::uint8_t> block;
     block.reserve(kNcmWriteSize);
     std::uint64_t at = 0;
+    std::vector<std::vector<NczSectionEntry>> sections(entries.size());
     for(std::size_t i = 0; written && result.error_message.empty() && i < entries.size(); i++) {
         const RemoteEntry &e = entries[i];
         const bool packed = IsNczName(e.name);
@@ -770,7 +775,7 @@ InstallResult SaveEntries(const StreamInstallRequest &req, const std::vector<Rem
             });
         };
         const bool ok = (e.size == 0 ||
-                         (packed ? DecompressNcz(counted, e.offset, e.size, write, stop_callback)
+                         (packed ? DecompressNcz(counted, e.offset, e.size, write, stop_callback, &sections[i])
                                  : counted(e.offset, e.size, [&](const void *d, std::size_t n) { return write(static_cast<const std::uint8_t *>(d), n); })))
                         && flush();
         taken = before + e.size;
@@ -790,6 +795,16 @@ InstallResult SaveEntries(const StreamInstallRequest &req, const std::vector<Rem
     }
     if(result.error_message.empty()) written = written && std::fseek(out, 0, SEEK_SET) == 0 && put_table();
     written = std::fclose(out) == 0 && written;
+    // A port that would install itself is replaced by the game it carries.
+    for(std::size_t i = 0; written && result.error_message.empty() && i < entries.size(); i++) {
+        if(sections[i].empty()) continue;
+        const std::uint64_t data = sizeof(header) + table.size() * sizeof(Pfs0FileEntry) + names.size();
+        const PortResult port = UnpackPort(temp, data + table[i].data_offset, sections[i], path, stop_callback, result.error_message);
+        if(port != PortResult::Done) continue;
+        std::remove(temp.c_str());
+        result.success = true;
+        return result;
+    }
     if(result.error_message.empty() && written) {
         std::remove(path.c_str());
         written = std::rename(temp.c_str(), path.c_str()) == 0;

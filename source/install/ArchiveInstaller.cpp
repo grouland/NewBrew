@@ -305,6 +305,8 @@ std::unique_ptr<Reader> OpenArchive(const std::string &path) {
 
 // ---- Places in the SD card --------------------------------------------------------
 
+}
+
 // No way out of the folder, and nothing the card would read as another name.
 bool SafePath(const std::string &path) {
     std::size_t from = 0;
@@ -324,7 +326,7 @@ bool SafePath(const std::string &path) {
 }
 
 // The system, the custom firmware and this app are never written over.
-bool Protected(const std::string &path) {
+bool ProtectedPath(const std::string &path) {
     const std::string p = Lower(path);
     for(const char *d : {"nintendo/", "emummc/", "atmosphere/", "bootloader/", "sept/", "sxos/",
                          "switch/portnx/", "switch/newbrew/", "switch/portnx.nro", "switch/newbrew.nro"})
@@ -333,7 +335,7 @@ bool Protected(const std::string &path) {
 }
 
 // Files over 4 GB only fit a FAT32 card when created in parts by the system.
-bool Reserve(const std::string &path, std::uint64_t size) {
+static bool Reserve(const std::string &path, std::uint64_t size) {
     std::remove(path.c_str());
     // An emulator would turn those parts into a folder, and needs none of this.
     if(size <= 0xFFFFFFFFull || !CanInstall()) return true;
@@ -341,7 +343,7 @@ bool Reserve(const std::string &path, std::uint64_t size) {
 }
 
 // Written aside and renamed: a failure never leaves half a file in place.
-bool Place(const std::string &path, std::uint64_t size, const std::function<bool(const Sink &)> &produce) {
+bool PlaceFile(const std::string &path, std::uint64_t size, const std::function<bool(const FileSink &)> &produce) {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
     const std::string tmp = path + ".nbtmp";
@@ -359,6 +361,8 @@ bool Place(const std::string &path, std::uint64_t size, const std::function<bool
     return ok;
 }
 
+namespace {
+
 // Name of the file without extension, as a folder.
 std::string FolderName(const std::string &path) {
     std::string s = path.substr(path.find_last_of('/') + 1), out;
@@ -372,7 +376,7 @@ std::string FolderName(const std::string &path) {
     for(char &c : out) if(static_cast<unsigned char>(c) < 0x20 || std::strchr("/\\:*?\"<>|~", c)) c = '_';
     while(!out.empty() && (out.back() == '.' || out.back() == ' ')) out.pop_back();
     if(out.empty()) out = "homebrew";
-    return Protected("switch/" + out + "/") ? out + "_" : out;
+    return ProtectedPath("switch/" + out + "/") ? out + "_" : out;
 }
 
 }
@@ -463,7 +467,7 @@ ArchiveInstaller::State ArchiveInstaller::Homebrew(const Request &req) {
 
     const std::string name = FolderName(req.path), folder = "switch/" + name;
     std::vector<std::uint8_t> buf(kChunk);
-    const bool ok = Place(kCard + folder + "/" + name + ".nro", size, [&](const Sink &write) {
+    const bool ok = PlaceFile(kCard + folder + "/" + name + ".nro", size, [&](const Sink &write) {
         std::size_t n;
         while((n = std::fread(buf.data(), 1, buf.size(), in.f)) > 0) {
             if(cancel_flag.load() || !write(buf.data(), n)) return false;
@@ -492,7 +496,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     auto fits = [&](std::uint64_t bytes) { return space == 0 || space >= bytes + kMargin; };
     // In the order of the list only: see Reader.
     auto unpack = [&](const Item &e, const std::string &path) {
-        const bool ok = Place(path, e.size, [&](const Sink &write) {
+        const bool ok = PlaceFile(path, e.size, [&](const Sink &write) {
             return in->Unpack(static_cast<std::size_t>(&e - files.data()), [&](const void *p, std::size_t n) {
                 if(cancel_flag.load() || !write(p, n)) return false;
                 done.fetch_add(n);
@@ -560,7 +564,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     if(any("switch/")) folder = "switch";
     else if(!top.empty() && any(top + "switch/")) { strip = top; folder = "switch"; }
     else if(nro == files.end()) return State::Done;  // nothing to install
-    else if(!top.empty() && !Protected("switch/" + top)) { base = "switch/"; folder = base + top.substr(0, top.size() - 1); }
+    else if(!top.empty() && !ProtectedPath("switch/" + top)) { base = "switch/"; folder = base + top.substr(0, top.size() - 1); }
     else { folder = "switch/" + FolderName(req.path); base = folder + "/"; }
 
     struct Job { const Item *file; std::string path; };
@@ -571,7 +575,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         const std::string path = base + e.name.substr(strip.size());
         if(!SafePath(path)) return Fail("unsafe path in the archive: " + e.name);
         if(path.find('/') == std::string::npos) continue;  // notes beside the folders
-        if(Protected(path)) { skipped = true; continue; }
+        if(ProtectedPath(path)) { skipped = true; continue; }
         jobs.push_back({&e, path});
         bytes += e.size;
     }

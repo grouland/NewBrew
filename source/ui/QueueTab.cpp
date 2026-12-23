@@ -244,6 +244,7 @@ void QueueTab::DrawCard(Canvas &c, s32 i) {
         : t.stage == Stage::WaitingInstall ? tr("dl.waiting_install")
         : t.stage == Stage::Unpacking      ? tr("dl.unpacking")
         : t.stage == Stage::Cleaning       ? tr("dl.cleaning")
+        : t.install && !pinx::install::CanInstall() && t.total > 0 && t.done >= t.total ? tr("dl.unpacking")
         : stalled                          ? tr("dl.no_data")
         : t.install || t.stage == Stage::Installing ? trf(pinx::install::CanInstall() ? "dl.installing_to" : "dl.saving_to", {TargetName(t.to_nand)}) : tr("dl.downloading_to");
     const std::string which = t.parts > 1 ? trf("dl.part", {std::to_string(t.part + 1), std::to_string(t.parts)}) : "";

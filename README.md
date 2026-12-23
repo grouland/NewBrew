@@ -263,9 +263,9 @@ instalar, converte cada jogo para `.nsp` e o salva na pasta `games` do cartão S
 2. Nas pastas de jogos, acrescente `sdcard/games`, dentro da pasta de dados do Ryujinx.
 3. Baixe o jogo pelo NewBrew, feche o app e atualize a lista de jogos.
 
-Muitos itens de **Portados** são instaladores: na primeira vez, copiam o jogo para a pasta
-`switch` do cartão virtual e tentam abri-lo por um atalho. O Ryujinx não tem esse recurso e
-fecha nessa hora. Abra então o `.nro` que ficou em `sdcard/switch`, na pasta do jogo.
+Muitos itens de **Portados** são instaladores, que o Ryujinx não consegue executar. O NewBrew
+extrai o jogo e deixa na pasta `games` um atalho que o abre direto. Isso vale para `.nsz`, o
+formato de quase todo o catálogo. Alguns ports não são compatíveis com o Ryujinx e fecham ao abrir.
 
 O emulador ainda precisa das suas chaves e do firmware, como para qualquer jogo.
 

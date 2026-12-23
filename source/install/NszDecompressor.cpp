@@ -26,15 +26,6 @@ struct NczSectionHeader {
     std::uint64_t section_count;
 };
 
-struct NczSectionEntry {
-    std::uint64_t offset;
-    std::uint64_t size;
-    std::uint64_t crypto_type;
-    std::uint8_t  padding[8];
-    std::uint8_t  crypto_key[16];
-    std::uint8_t  crypto_counter[16];
-};
-
 struct NczBlockHeader {
     std::uint64_t magic;
     std::uint8_t  version;
@@ -158,7 +149,8 @@ static bool DecodeNcz(
     const std::function<bool(std::vector<std::uint8_t> &)> &begin,
     const NczWrite &write,
     const NczProgressCallback &progress_callback,
-    const NczStopCallback &stop_callback) {
+    const NczStopCallback &stop_callback,
+    std::vector<NczSectionEntry> *sections = nullptr) {
 
     const std::size_t max_prefix = static_cast<std::size_t>(
         std::min<std::uint64_t>(kNczModernPrefix, entry_size));
@@ -202,6 +194,7 @@ static bool DecodeNcz(
         const std::size_t sz = sizeof(NczSectionEntry) * crypto.sections.size();
         const std::uint64_t off = entry_offset + ncz_hdr_off + sizeof(NczSectionHeader);
         if(!ReadExact(off, sz, crypto.sections.data())) return false;
+        if(sections) *sections = crypto.sections;
     }
 
     const std::uint64_t sections_end_off =
@@ -342,9 +335,9 @@ static bool DecodeNcz(
 }
 
 bool DecompressNcz(const NczRangeReader &reader, std::uint64_t entry_offset, std::uint64_t entry_size,
-                   const NczWrite &write, NczStopCallback stop_callback) {
+                   const NczWrite &write, NczStopCallback stop_callback, std::vector<NczSectionEntry> *sections) {
     return DecodeNcz(reader, entry_offset, entry_size, [](std::vector<std::uint8_t> &) { return true; },
-                     write, {}, stop_callback);
+                     write, {}, stop_callback, sections);
 }
 
 bool DecompressNczFromRangeReaderToStorage(
@@ -408,7 +401,7 @@ bool DecompressNczFromRangeReaderToStorage(
 
 #else
 
-bool DecompressNcz(const NczRangeReader &, std::uint64_t, std::uint64_t, const NczWrite &, NczStopCallback) {
+bool DecompressNcz(const NczRangeReader &, std::uint64_t, std::uint64_t, const NczWrite &, NczStopCallback, std::vector<NczSectionEntry> *) {
     return false;
 }
 

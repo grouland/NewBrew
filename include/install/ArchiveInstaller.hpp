@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -9,6 +10,14 @@
 #include <install/InstallTypes.hpp>
 
 namespace pinx::install {
+
+// Paths from the root of the card, without "sdmc:/".
+bool SafePath(const std::string &path);       // no way out of the folder, no odd names
+bool ProtectedPath(const std::string &path);  // the system, the custom firmware, this app
+
+// Written aside and renamed: a failure never leaves half a file in place.
+using FileSink = std::function<bool(const void *, std::size_t)>;
+bool PlaceFile(const std::string &path, std::uint64_t size, const std::function<bool(const FileSink &)> &produce);
 
 // What happens to a file after it is downloaded, on a worker thread:
 //   .zip, .rar, .7z with packages (NSP, NSZ, XCI, XCZ): each one is unpacked and

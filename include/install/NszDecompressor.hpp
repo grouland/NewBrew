@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include <install/CryptoUtils.hpp>
 #include <install/NcmWrapper.hpp>
@@ -23,11 +24,22 @@ static constexpr std::uint64_t kNczBlockMagic   = 0x4B434F4C425A434EULL;
 static constexpr std::size_t   kNczModernPrefix  = 0x4000;
 static constexpr std::size_t   kNczLegacyPrefix  = 0xC00;
 
+struct NczSectionEntry {
+    std::uint64_t offset;
+    std::uint64_t size;
+    std::uint64_t crypto_type;
+    std::uint8_t  padding[8];
+    std::uint8_t  crypto_key[16];
+    std::uint8_t  crypto_counter[16];
+};
+
 using NczWrite = std::function<bool(const std::uint8_t *, std::size_t)>;
 
-// Rebuilds the original NCA, byte by byte. Needs no console key.
+// Rebuilds the original NCA, byte by byte. Needs no console key. |sections|, if
+// given, receives how each part of it is encrypted.
 bool DecompressNcz(const NczRangeReader &reader, std::uint64_t entry_offset, std::uint64_t entry_size,
-                   const NczWrite &write, NczStopCallback stop_callback = {});
+                   const NczWrite &write, NczStopCallback stop_callback = {},
+                   std::vector<NczSectionEntry> *sections = nullptr);
 
 bool DecompressNczFromRangeReaderToStorage(
     const NczRangeReader &reader,
