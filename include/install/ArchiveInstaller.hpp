@@ -11,14 +11,15 @@
 namespace pinx::install {
 
 // What happens to a file after it is downloaded, on a worker thread:
-//   .zip with packages (NSP, NSZ, XCI, XCZ): each one is unpacked and installed;
-//   .zip with homebrew: its files go to sdmc:/switch, or where the archive says;
+//   .zip, .rar, .7z with packages (NSP, NSZ, XCI, XCZ): each one is unpacked and
+//   installed (or saved, see InstallConfig::folder);
+//   the same with homebrew: its files go to sdmc:/switch, or where the archive says;
 //   .nro: goes to its own folder in sdmc:/switch.
 // Every file is checked (CRC-32 in archives, SHA-256 in packages). An archive
 // with none of that is left alone: Done, with |installed| false.
 class ArchiveInstaller {
     public:
-        enum class State { Idle, Unpacking, Installing, Done, Failed, Canceled };
+        enum class State { Idle, Unpacking, Installing, Cleaning, Done, Failed, Canceled };
 
         struct Request {
             std::string   path;
@@ -29,6 +30,7 @@ class ArchiveInstaller {
         struct Snapshot {
             State         state = State::Idle;
             std::uint64_t done = 0, total = 0;
+            std::uint32_t part = 0, parts = 1;  // package being handled, from 0
             bool          installed = false;
             std::string   where;           // folder of the homebrew; empty for packages
             std::string   error, warning;  // in English, like the other managers
@@ -49,12 +51,14 @@ class ArchiveInstaller {
         void run(Request req);
         State Homebrew(const Request &req);
         State Archive(const Request &req);
+        void Remove(const Request &req);  // the downloaded file
         State Fail(const std::string &msg, bool no_space = false);
 
         std::thread                worker;
         std::atomic<bool>          cancel_flag{false}, busy{false};
         std::atomic<State>         state{State::Idle};
         std::atomic<std::uint64_t> done{0}, total{0};
+        std::atomic<std::uint32_t> part{0}, parts{1};
 
         mutable std::mutex str_mtx;
         bool               installed = false, no_space = false;

@@ -324,7 +324,7 @@ void MainLayout::DrawHeader(Canvas &c) {
     c.RoundRect(1746, 28, 44, 40, 20, kText);
     c.TextCenter(1746, 28, 44, 40, n > 9 ? "9+" : std::to_string(n), kSmall, kOnLight);
     const auto active = queue_.Active();
-    if(!active.empty() && active.front()->total > 0) c.Bar(1704, 72, 80, 4, active.front()->Ratio());
+    if(!active.empty() && active.front()->Overall() > 0) c.Bar(1704, 72, 80, 4, active.front()->Overall());
 }
 
 void MainLayout::DrawFooter(Canvas &c) {

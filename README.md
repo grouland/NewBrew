@@ -57,7 +57,7 @@
 - **Filtros e ordenação** por nome, data e tamanho
 - **Downloads** com progresso, velocidade, tempo restante, fila, motivo das falhas e espaço livre
 - **Instala direto** NSP, NSZ, XCI e XCZ no cartão SD ou na memória do console, sem arquivo intermediário
-- **Descompacta e instala sozinho:** um `.zip` é conferido, aberto e instalado, e um `.nro` vai para a pasta certa
+- **Descompacta e instala sozinho:** um `.zip`, `.rar` ou `.7z` é conferido, aberto e instalado, e um `.nro` vai para a pasta certa
 - **Sem lixo no cartão:** o arquivo baixado é excluído depois de instalado; dá para desligar em Ajustes
 - **Cancele quando quiser**, mantendo o que já baixou ou excluindo o arquivo
 - **Meus jogos:** veja o que está instalado no console, quanto ocupa, e desinstale
@@ -201,13 +201,13 @@ O que acontece com cada formato:
 
 | Arquivo | O que o app faz |
 |---|---|
-| `.nsp`, `.nsz`, `.xci`, `.xcz` | Instala direto do servidor, sem deixar arquivo no cartão |
-| `.zip` com um desses dentro | Baixa, descompacta, instala e exclui o download |
-| `.zip` de homebrew | Baixa e descompacta em `switch/`, na pasta que o arquivo já traz ou em uma com o nome dele |
+| `.nsp`, `.nsz`, `.xci`, `.xcz` | Descompacta enquanto baixa e instala, sem deixar arquivo no cartão |
+| `.zip`, `.rar` ou `.7z` com um desses dentro | Baixa, descompacta, instala e exclui o download |
+| `.zip`, `.rar` ou `.7z` de homebrew | Baixa e descompacta em `switch/`, na pasta que o arquivo já traz ou em uma com o nome dele |
 | `.nro` | Baixa e coloca em uma pasta própria dentro de `switch/` |
-| Outros, como `.7z` e `.rar` | Só baixa, para `switch/PortNX/downloads/` |
+| Outros | Só baixa, para `switch/PortNX/downloads/` |
 
-Um `.zip` nunca escreve nas pastas do sistema e do Atmosphère. Se trouxer algo para elas, o
+Arquivos com senha ou divididos em partes não são abertos. Um compactado nunca escreve nas pastas do sistema e do Atmosphère. Se trouxer algo para elas, o
 resto é instalado, o app avisa e o arquivo fica no cartão.
 
 Para criptografar um catálogo, veja [`tools/`](tools/README.md).
@@ -253,15 +253,21 @@ usa. Os dados salvos continuam no console.
 </details>
 
 <details>
-<summary><b>No emulador, os itens vão para "Com falha"</b></summary>
+<summary><b>Como usar no emulador</b></summary>
 <br>
 
-O Ryujinx serve para ver as telas e navegar pelos catálogos, mas não para instalar: ele não
-tem o serviço do console que grava os jogos, e o erro é `Failed to open content storage`.
-Para instalar, use um Switch com Atmosphère.
+O Ryujinx não tem o serviço do console que instala jogos. O NewBrew percebe isso e, em vez de
+instalar, converte cada jogo para `.nsp` e o salva na pasta `games` do cartão SD virtual.
 
-Se nem os catálogos abrem, ligue o acesso à internet do convidado em
-**Opções → Configurações → Rede**, feche o app e abra de novo.
+1. Ligue o acesso à internet do convidado nas configurações de rede do Ryujinx.
+2. Nas pastas de jogos, acrescente `sdcard/games`, dentro da pasta de dados do Ryujinx.
+3. Baixe o jogo pelo NewBrew, feche o app e atualize a lista de jogos.
+
+Muitos itens de **Portados** são instaladores: na primeira vez, copiam o jogo para a pasta
+`switch` do cartão virtual e tentam abri-lo por um atalho. O Ryujinx não tem esse recurso e
+fecha nessa hora. Abra então o `.nro` que ficou em `sdcard/switch`, na pasta do jogo.
+
+O emulador ainda precisa das suas chaves e do firmware, como para qualquer jogo.
 
 </details>
 
@@ -274,7 +280,6 @@ Switch. No terminal do devkitPro:
 git clone --recursive https://github.com/grouland/NewBrew.git
 cd NewBrew
 echo '""' > source/catalog/TinfoilPrivateKey.inc   # sem chave: só catálogos em JSON comum
-make -C lib/plutonium/Plutonium -j$(nproc)         # só na primeira vez
 make -j$(nproc) TARGET=NewBrew
 ```
 
@@ -284,7 +289,8 @@ O resultado é o `NewBrew.nro`. Os portlibs se instalam uma vez, no terminal MSY
 pacman -S --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-sdl2_gfx \
   switch-sdl2_mixer switch-mesa switch-glad switch-glm switch-libdrm_nouveau \
   switch-freetype switch-harfbuzz switch-libwebp switch-libpng switch-libjpeg-turbo \
-  switch-bzip2 switch-opusfile switch-curl switch-mbedtls switch-libzstd switch-zlib
+  switch-bzip2 switch-opusfile switch-curl switch-mbedtls switch-libzstd switch-zlib \
+  switch-libarchive
 ```
 
 ## Créditos e licença
@@ -305,3 +311,4 @@ GNU General Public License v3.0. Veja [LICENSE](LICENSE).
 | [nlohmann/json](https://github.com/nlohmann/json) | MIT |
 | [zstd](https://github.com/facebook/zstd) | BSD / GPLv2 |
 | [zlib](https://zlib.net) | zlib |
+| [libarchive](https://www.libarchive.org) | BSD |

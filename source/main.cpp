@@ -13,6 +13,7 @@ int main(int, char *[]) {
     nsInitialize();
     nsextInitialize();
 
+    pinx::install::CanInstall();  // asked once, before the threads
     pinx::install::CleanupStalePlaceholders();
 
     auto renderer_opts = pu::ui::render::RendererInitOptions(SDL_INIT_EVERYTHING,

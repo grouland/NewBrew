@@ -128,7 +128,7 @@ size_t WriteBody(char *ptr, size_t size, size_t nmemb, void *userdata) {
 
 // Follows redirects here, because curl 7.69 sends the password again to another
 // port or protocol of the same host. The login is chosen anew for each address.
-CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_write_callback fn, void *data, bool index = false) {
+CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_write_callback fn, void *data) {
     Sink sink{curl, fn, data};
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteBody);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
@@ -137,9 +137,10 @@ CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_writ
     for(int hop = 0; hop <= 8; ++hop) {
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         ApplyLogin(curl, url, opts, hop == 0);
-        // With 16 KB reads the emulator stops halfway through an index over HTTPS;
-        // with 128 KB it returns nothing over plain HTTP. 16 KB is curl's own size.
-        if(index) curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, (url.rfind("https:", 0) == 0 ? 128L : 16L) * 1024L);
+        // Over HTTPS the emulator does not report what it has already deciphered: a
+        // read that leaves some behind waits forever, so each one takes all it can.
+        // Over plain HTTP large reads return nothing there; 16 KB is curl's own size.
+        curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, (url.rfind("https:", 0) == 0 ? 512L : 16L) * 1024L);
         const CURLcode rc = curl_easy_perform(curl);
         char *next = nullptr;
         if(rc != CURLE_OK || curl_easy_getinfo(curl, CURLINFO_REDIRECT_URL, &next) != CURLE_OK || next == nullptr) return rc;
@@ -206,7 +207,7 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &cancel_ctrl);
     }
 
-    const CURLcode rc = Perform(curl, url, opts, WriteToString, &body, true);
+    const CURLcode rc = Perform(curl, url, opts, WriteToString, &body);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &res.status_code);
 
     res.no_host = rc == CURLE_COULDNT_RESOLVE_HOST;

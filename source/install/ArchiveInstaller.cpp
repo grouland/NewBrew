@@ -1,6 +1,7 @@
 #include <switch.h>
 
 #include <install/ArchiveInstaller.hpp>
+#include <install/NcmWrapper.hpp>
 #include <install/StreamInstallEngine.hpp>
 #include <download/FsGuard.hpp>
 
@@ -10,8 +11,11 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <vector>
 
+#include <archive.h>
+#include <archive_entry.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -176,6 +180,129 @@ bool Unpack(File &in, const ZipEntry &e, const Sink &write, std::string &error) 
     return ok;
 }
 
+// ---- Any archive ------------------------------------------------------------------
+
+struct Item { std::string name; std::uint64_t size = 0; };
+
+// Files only, no folders or links. A solid archive can only be read forward, so
+// Unpack is called in the order of the list.
+struct Reader {
+    virtual ~Reader() = default;
+    virtual bool List(std::vector<Item> &out, std::string &error) = 0;
+    virtual bool Unpack(std::size_t index, const Sink &write, std::string &error) = 0;
+    virtual void Close() = 0;
+};
+
+struct ZipReader : Reader {
+    File in;
+    std::vector<ZipEntry> files;
+    explicit ZipReader(const std::string &path) : in(path, "rb") {}
+    bool List(std::vector<Item> &out, std::string &error) override {
+        if(!in.f) { error = "cannot open the archive"; return false; }
+        if(!ReadZip(in, files, error)) return false;
+        for(const auto &e : files) out.push_back({e.name, e.size});
+        return true;
+    }
+    bool Unpack(std::size_t index, const Sink &write, std::string &error) override {
+        return install::Unpack(in, files[index], write, error);
+    }
+    void Close() override { in.Close(); }
+};
+
+// RAR and 7z, through libarchive, which checks the CRC of each file.
+struct LibReader : Reader {
+    std::string path;
+    struct archive *a = nullptr;
+    std::size_t next = 0;  // index of the next file header
+
+    explicit LibReader(const std::string &p) : path(p) {}
+    ~LibReader() override { Close(); }
+    void Close() override { if(a) archive_read_free(a); a = nullptr; }
+
+    std::string Problem() const {
+        const char *text = a ? archive_error_string(a) : nullptr;
+        const std::string why = text ? text : "unknown error";
+        const std::string low = Lower(why);
+        if(low.find("encrypt") != std::string::npos || low.find("passphrase") != std::string::npos) return "the archive has a password";
+        return "cannot unpack: " + why;
+    }
+    bool Open(std::string &error) {
+        Close();
+        next = 0;
+        a = archive_read_new();
+        if(!a) { error = "not enough memory"; return false; }
+        archive_read_support_format_7zip(a);
+        archive_read_support_format_rar(a);
+        archive_read_support_format_rar5(a);
+        if(archive_read_open_filename(a, path.c_str(), 256 * 1024) == ARCHIVE_OK) return true;
+        error = Problem();
+        return false;
+    }
+    // Next file, skipping folders and links; |entry| is null at the end.
+    bool Next(struct archive_entry *&entry, std::string &error) {
+        while(true) {
+            const int rc = archive_read_next_header(a, &entry);
+            if(rc == ARCHIVE_EOF) { entry = nullptr; return true; }
+            if(rc != ARCHIVE_OK && rc != ARCHIVE_WARN) { error = Problem(); return false; }
+            if(archive_entry_is_encrypted(entry)) { error = "the archive has a password"; return false; }
+            const auto type = archive_entry_filetype(entry);  // 0: the archive does not say
+            if((type == AE_IFREG || type == 0) && !archive_entry_hardlink(entry)) { ++next; return true; }
+        }
+    }
+    static std::string NameOf(struct archive_entry *entry) {
+        const char *p = archive_entry_pathname_utf8(entry);
+        if(!p) p = archive_entry_pathname(entry);
+        std::string name = p ? p : "";
+        std::replace(name.begin(), name.end(), '\\', '/');
+        return name;
+    }
+    bool List(std::vector<Item> &out, std::string &error) override {
+        if(!Open(error)) return false;
+        struct archive_entry *entry = nullptr;
+        while(Next(entry, error)) {
+            if(!entry) return Open(error);  // back to the start, to unpack
+            const std::string name = NameOf(entry);
+            if(name.empty() || !archive_entry_size_is_set(entry)) { error = "cannot read the names in the archive"; return false; }
+            out.push_back({name, static_cast<std::uint64_t>(archive_entry_size(entry))});
+        }
+        return false;
+    }
+    bool Unpack(std::size_t index, const Sink &write, std::string &error) override {
+        if(index < next && !Open(error)) return false;
+        struct archive_entry *entry = nullptr;
+        while(next <= index) {
+            if(!Next(entry, error)) return false;
+            if(!entry) { error = "damaged archive"; return false; }
+        }
+        const auto size = static_cast<std::uint64_t>(archive_entry_size(entry));
+        const std::string name = NameOf(entry);
+        std::vector<std::uint8_t> buf(kChunk);
+        std::uint64_t made = 0;
+        while(true) {
+            const la_ssize_t n = archive_read_data(a, buf.data(), buf.size());
+            if(n < 0) { error = Problem(); return false; }
+            if(n == 0) break;
+            made += static_cast<std::uint64_t>(n);
+            if(made > size) break;
+            if(!write(buf.data(), static_cast<std::size_t>(n))) { error = "could not write to the SD card"; return false; }
+        }
+        if(made == size) return true;
+        error = "damaged file in the archive: " + name;
+        return false;
+    }
+};
+
+// By the content, not by the name: a .rar is often a renamed .zip.
+std::unique_ptr<Reader> OpenArchive(const std::string &path) {
+    char magic[4] = {};
+    {
+        File f(path, "rb");
+        if(f.f) f.ReadAt(0, magic, sizeof(magic));
+    }
+    if(std::memcmp(magic, "Rar!", 4) == 0 || std::memcmp(magic, "7z\xBC\xAF", 4) == 0) return std::make_unique<LibReader>(path);
+    return std::make_unique<ZipReader>(path);
+}
+
 // ---- Places in the SD card --------------------------------------------------------
 
 // No way out of the folder, and nothing the card would read as another name.
@@ -208,7 +335,8 @@ bool Protected(const std::string &path) {
 // Files over 4 GB only fit a FAT32 card when created in parts by the system.
 bool Reserve(const std::string &path, std::uint64_t size) {
     std::remove(path.c_str());
-    if(size <= 0xFFFFFFFFull) return true;
+    // An emulator would turn those parts into a folder, and needs none of this.
+    if(size <= 0xFFFFFFFFull || !CanInstall()) return true;
     return R_SUCCEEDED(fsdevCreateFile(path.c_str(), 0, FsCreateOption_BigFile));
 }
 
@@ -219,7 +347,7 @@ bool Place(const std::string &path, std::uint64_t size, const std::function<bool
     const std::string tmp = path + ".nbtmp";
     bool ok = Reserve(tmp, size);
     if(ok) {
-        File out(tmp, size > 0xFFFFFFFFull ? "r+b" : "wb");
+        File out(tmp, size > 0xFFFFFFFFull && CanInstall() ? "r+b" : "wb");
         ok = out.f && produce([&](const void *p, std::size_t n) { return std::fwrite(p, 1, n, out.f) == n; });
         ok = out.Close() && ok;
     }
@@ -253,7 +381,7 @@ std::string FolderName(const std::string &path) {
 
 bool ArchiveInstaller::Handles(const std::string &filename) {
     const std::string e = ExtensionOf(filename);
-    return e == "zip" || e == "nro";
+    return e == "zip" || e == "rar" || e == "7z" || e == "nro";
 }
 
 bool ArchiveInstaller::start(const Request &req) {
@@ -263,6 +391,8 @@ bool ArchiveInstaller::start(const Request &req) {
     cancel_flag.store(false);
     done.store(0);
     total.store(0);
+    part.store(0);
+    parts.store(1);
     {
         std::lock_guard<std::mutex> lk(str_mtx);
         installed = no_space = false;
@@ -285,6 +415,8 @@ ArchiveInstaller::Snapshot ArchiveInstaller::snapshot() const {
     s.state = state.load();
     s.done  = done.load();
     s.total = total.load();
+    s.part  = part.load();
+    s.parts = parts.load();
     std::lock_guard<std::mutex> lk(str_mtx);
     s.installed = installed;
     s.where     = where;
@@ -292,6 +424,11 @@ ArchiveInstaller::Snapshot ArchiveInstaller::snapshot() const {
     s.warning   = warning;
     s.no_space  = no_space;
     return s;
+}
+
+void ArchiveInstaller::Remove(const Request &req) {
+    state.store(State::Cleaning);
+    std::remove(req.path.c_str());
 }
 
 ArchiveInstaller::State ArchiveInstaller::Fail(const std::string &msg, bool room) {
@@ -341,22 +478,22 @@ ArchiveInstaller::State ArchiveInstaller::Homebrew(const Request &req) {
         installed = true;
         where     = folder;
     }
-    if(req.remove_after) std::remove(req.path.c_str());
+    if(req.remove_after) Remove(req);
     return State::Done;
 }
 
 ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     std::string problem;
-    std::vector<ZipEntry> files;
-    File in(req.path, "rb");
-    if(!in.f) return Fail("cannot open the archive");
-    if(!ReadZip(in, files, problem)) return Fail(problem);
+    const std::unique_ptr<Reader> in = OpenArchive(req.path);
+    std::vector<Item> files;
+    if(!in->List(files, problem)) return Fail(problem);
 
     const std::uint64_t space = download::FreeBytes(kCard);
     auto fits = [&](std::uint64_t bytes) { return space == 0 || space >= bytes + kMargin; };
-    auto unpack = [&](const ZipEntry &e, const std::string &path) {
+    // In the order of the list only: see Reader.
+    auto unpack = [&](const Item &e, const std::string &path) {
         const bool ok = Place(path, e.size, [&](const Sink &write) {
-            return Unpack(in, e, [&](const void *p, std::size_t n) {
+            return in->Unpack(static_cast<std::size_t>(&e - files.data()), [&](const void *p, std::size_t n) {
                 if(cancel_flag.load() || !write(p, n)) return false;
                 done.fetch_add(n);
                 return true;
@@ -367,15 +504,18 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     };
 
     // Packages: one at a time, so only the largest needs room to be unpacked.
-    std::vector<const ZipEntry *> packages;
+    std::vector<const Item *> packages;
     for(const auto &e : files) if(IsPackage(e.name)) packages.push_back(&e);
     if(!packages.empty()) {
         std::string warnings;
-        for(const ZipEntry *e : packages) {
+        parts.store(static_cast<std::uint32_t>(packages.size()));
+        for(const Item *e : packages) {
             if(!fits(e->size)) return Fail("not enough free space on the SD card to unpack", true);
-            state.store(State::Unpacking);
+            // Before the state: whoever reads in between sees the bar stand still.
             done.store(0);
             total.store(e->size);
+            part.store(static_cast<std::uint32_t>(std::find(packages.begin(), packages.end(), e) - packages.begin()));
+            state.store(State::Unpacking);
             const std::string temp = std::string(kTempFolder) + "/package." + ExtensionOf(e->name);
             if(!unpack(*e, temp)) return Fail(problem);
 
@@ -385,6 +525,8 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
             StreamInstallRequest sir;
             sir.url            = temp;
             sir.install_config = req.install_config;
+            const std::string inside = "/" + e->name;
+            sir.install_config.file_name = FolderName(inside.substr(inside.find_last_of('/')));
             const InstallResult r = StreamInstallFromUrl(sir,
                 [this](const InstallProgress &p) { done.store(p.bytes_done); total.store(p.bytes_total); },
                 [this] { return cancel_flag.load(); });
@@ -392,13 +534,13 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
             if(!r.success) return Fail(r.error_message);
             if(!r.warning.empty() && warnings.find(r.warning) == std::string::npos) warnings += (warnings.empty() ? "" : " ") + r.warning;
         }
-        in.Close();
+        in->Close();
         {
             std::lock_guard<std::mutex> lk(str_mtx);
             installed = true;
             warning   = warnings;
         }
-        if(req.remove_after) std::remove(req.path.c_str());
+        if(req.remove_after) Remove(req);
         return State::Done;
     }
 
@@ -421,7 +563,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     else if(!top.empty() && !Protected("switch/" + top)) { base = "switch/"; folder = base + top.substr(0, top.size() - 1); }
     else { folder = "switch/" + FolderName(req.path); base = folder + "/"; }
 
-    struct Job { const ZipEntry *file; std::string path; };
+    struct Job { const Item *file; std::string path; };
     std::vector<Job> jobs;
     std::uint64_t bytes = 0;
     bool skipped = false;
@@ -452,14 +594,14 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
                 if(rmdir(dir.c_str()) != 0) break;
         return Fail(problem);
     }
-    in.Close();
+    in->Close();
     {
         std::lock_guard<std::mutex> lk(str_mtx);
         installed = true;
         where     = folder;
         if(skipped) warning = "system folders in the archive were not unpacked; the file was kept";
     }
-    if(req.remove_after && !skipped) std::remove(req.path.c_str());
+    if(req.remove_after && !skipped) Remove(req);
     return State::Done;
 }
 

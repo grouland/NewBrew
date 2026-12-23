@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sys/stat.h>
 
+#include <install/NcmWrapper.hpp>
+
 namespace pinx::ui {
 namespace {
 
@@ -43,6 +45,27 @@ void KeepPartOf(const Entry &e) {
 // Updates and DLC share the upper part of the ID with their game.
 std::uint64_t BaseTitle(std::uint64_t id) { return id & ~0x1FFFULL; }
 
+// Without an installer, a package becomes a file the emulator can list.
+pinx::install::InstallConfig ConfigFor(const Transfer &t) {
+    pinx::install::InstallConfig c;
+    c.dest_storage_id = t.to_nand ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
+    if(pinx::install::CanInstall()) return c;
+    c.folder = pinx::install::kGamesFolder;
+    // Named after the game: the file of a catalog is often only its ID.
+    const Entry &e = *t.entry;
+    std::size_t cut = std::min<std::size_t>(e.name.size(), 120);
+    while(cut > 0 && cut < e.name.size() && (static_cast<unsigned char>(e.name[cut]) & 0xC0) == 0x80) --cut;  // whole letters
+    std::string name = e.name.substr(0, cut);
+    if(e.match_id != 0 && e.name.find('[') == std::string::npos) {
+        char id[24];
+        std::snprintf(id, sizeof(id), " [%016llX]", static_cast<unsigned long long>(e.match_id));
+        name += id;
+    }
+    for(char &ch : name) if(static_cast<unsigned char>(ch) < 0x20 || std::string_view("/\\:*?\"<>|~").find(ch) != std::string_view::npos) ch = '_';
+    c.file_name = name;
+    return c;
+}
+
 // Bytes of the complete file of |e|, when it is there and only needs installing.
 std::uint64_t ReadyArchive(const Entry &e) {
     struct stat st{};
@@ -54,6 +77,49 @@ std::uint64_t ReadyArchive(const Entry &e) {
 
 }
 
+std::vector<Transfer::Step> Transfer::Steps() const {
+    if(install) return {Step::Stream};
+    std::vector<Step> out{Step::Download};
+    if(!pinx::install::ArchiveInstaller::Handles(entry->filename)) return out;
+    if(entry->format != "nro") out.push_back(Step::Extract);
+    out.push_back(Step::Install);
+    if(remove_after) out.push_back(Step::Clean);
+    return out;
+}
+
+Transfer::Step Transfer::Current() const {
+    if(install) return Step::Stream;
+    switch(stage) {
+        case Stage::Unpacking:  return entry->format == "nro" ? Step::Install : Step::Extract;
+        case Stage::Installing: return Step::Install;
+        case Stage::Cleaning:   return Step::Clean;
+        default:                return Step::Download;
+    }
+}
+
+double Transfer::Overall() const {
+    if(state == State::Done) return 1;
+    const double ratio = std::min(1.0, Ratio());
+    const auto steps = Steps();
+    if(steps.size() == 1) return ratio;
+    // The download is most of the wait. Each step ends where the next begins.
+    constexpr double kDownload = 0.6, kExtract = 0.75, kInstall = 0.95;
+    const bool nro = entry->format == "nro";
+    const double end = remove_after ? kInstall : 1.0;
+    switch(stage) {
+        case Stage::Transferring:   return kDownload * ratio;
+        case Stage::Verifying:
+        case Stage::WaitingInstall: return kDownload;
+        case Stage::Cleaning:       return kInstall;
+        default: break;
+    }
+    if(nro) return kDownload + (end - kDownload) * ratio;
+    const bool installing = stage == Stage::Installing;
+    if(parts <= 1) return installing ? kExtract + (end - kExtract) * ratio : kDownload + (kExtract - kDownload) * ratio;
+    // Several packages: unpacked and installed in turns.
+    return kDownload + (end - kDownload) * (part + (installing ? 0.5 : 0.0) + ratio / 2) / parts;
+}
+
 void TransferQueue::Add(const EntryRef &entry) {
     if(const TransferRef old = Find(entry->url)) {
         if(old->Pending()) return;
@@ -62,7 +128,8 @@ void TransferQueue::Add(const EntryRef &entry) {
     auto t = std::make_shared<Transfer>();
     t->entry   = entry;
     t->install = entry->is_installable;
-    t->to_nand = config_->install_to_nand;  // for what an archive may bring, too
+    t->to_nand = config_->install_to_nand && pinx::install::CanInstall();  // for what an archive may bring, too
+    t->remove_after = config_->delete_after_install;
     items_.push_back(std::move(t));
 }
 
@@ -141,9 +208,7 @@ void TransferQueue::StartNext(Lane &lane, bool install) {
         req.http_opts.verify_tls           = false;
         req.http_opts.connect_timeout_ms   = 8000;
         if(e.headers) req.http_opts.extra_headers = *e.headers;
-        req.install_config.dest_storage_id = t->to_nand ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
-        req.install_config.ignore_req_fw   = true;
-        req.install_config.reinstall_ncas  = false;
+        req.install_config                 = ConfigFor(*t);
         installer_->enqueueStream(req);
     } else if((ready = ReadyArchive(e)) == 0) {
         mkdir(kFolder.c_str(), 0777);
@@ -232,11 +297,9 @@ void TransferQueue::PollArchive(Lane &lane) {
         if(t.cancel_requested) { Finish(lane, Transfer::State::Canceled); return; }
         if(lanes_[0].item || hold_) return;
         pinx::install::ArchiveInstaller::Request req;
-        req.path                           = kFolder + t.entry->filename;
-        req.install_config.dest_storage_id = t.to_nand ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
-        req.install_config.ignore_req_fw   = true;
-        req.install_config.reinstall_ncas  = false;
-        req.remove_after                   = config_->delete_after_install;
+        req.path           = kFolder + t.entry->filename;
+        req.install_config = ConfigFor(t);
+        req.remove_after   = t.remove_after = config_->delete_after_install;
         if(archives_.start(req)) SetStage(lane, Stage::Unpacking);
         return;
     }
@@ -244,6 +307,8 @@ void TransferQueue::PollArchive(Lane &lane) {
     const auto s = archives_.snapshot();
     t.done  = s.done;
     t.total = s.total;
+    t.part  = s.part;
+    t.parts = s.parts;
     switch(s.state) {
         case AState::Done:
             t.processed = s.installed;
@@ -262,6 +327,7 @@ void TransferQueue::PollArchive(Lane &lane) {
             Finish(lane, Transfer::State::Canceled);
             return;
         case AState::Installing: SetStage(lane, Stage::Installing); break;
+        case AState::Cleaning:   SetStage(lane, Stage::Cleaning); return;
         default:                 SetStage(lane, Stage::Unpacking); break;
     }
     Measure(lane);

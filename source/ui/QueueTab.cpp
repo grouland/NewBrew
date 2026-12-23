@@ -4,6 +4,7 @@
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
+#include <install/NcmWrapper.hpp>
 
 namespace pinx::ui {
 
@@ -21,7 +22,10 @@ void QueueTab::Refresh() {
         const auto it = std::find(list.begin(), list.end(), t);
         if(t && it != list.end()) index = static_cast<s32>(it - list.begin());
     };
+    const auto before = active_;
     active_ = sv_.queue->Active();
+    if(!active_.empty()) ended_ = nullptr;
+    else if(!before.empty()) ended_ = before.front()->state == TState::Done ? before.front() : nullptr;
     auto waiting = sv_.queue->Waiting();
     auto failed  = sv_.queue->With({TState::Failed, TState::Canceled});
     auto done    = sv_.queue->With({TState::Done});
@@ -51,6 +55,8 @@ void QueueTab::Refresh() {
 void QueueTab::OnEnter() {
     dialog_.Close();
     LoadFiles();
+    ended_ = nullptr;
+    lines_.clear();
     active_.clear();
     rows_.clear();
     hold_ = 0;
@@ -177,9 +183,49 @@ Hints QueueTab::GetHints() const {
     return h;
 }
 
+// One line from the download to the end, and under it the way it goes through.
+void QueueTab::DrawLine(Canvas &c, s32 y, const Transfer &t, bool alive) {
+    constexpr s32 kX = 288, kW = 1088;
+    const bool done = t.state == TState::Done;
+    const float at = lines_[t.entry->url].To(static_cast<float>(t.Overall() * kW), done ? 4 : 10);
+    c.Bar(kX, y, kW, 12, at / kW, alive && !done);
+
+    using Step = Transfer::Step;
+    const bool here = pinx::install::CanInstall();
+    const auto name = [&](Step s) {
+        switch(s) {
+            case Step::Download: return tr("dl.step_download");
+            case Step::Extract:  return tr("dl.step_extract");
+            case Step::Install:  return tr("dl.step_install");
+            case Step::Clean:    return tr("dl.step_clean");
+            default: break;
+        }
+        const std::string &f = t.entry->format;
+        return tr(!here ? "dl.step_convert" : f == "nsz" || f == "xcz" ? "dl.step_stream_packed" : "dl.step_stream");
+    };
+    s32 x = kX;
+    const std::string arrow = "\xE2\x86\x92";
+    for(const Step s : t.Steps()) {
+        const bool now = !done && s == t.Current();
+        x += c.Text(x, y + 20, name(s), kSmall, now ? kText : kText3) + 14;
+        x += c.Text(x, y + 20, arrow, kSmall, kText3) + 14;
+    }
+    const bool saved = done ? !t.Installed() : t.Steps().size() == 1 && !t.install;  // a plain file
+    c.Text(x, y + 20, tr(saved ? "dl.step_saved" : "dl.step_installed"), kSmall, done ? kOk : kText3);
+}
+
 void QueueTab::DrawCard(Canvas &c, s32 i) {
     const Box b = CardBox(i);
     c.Glass(b.x, b.y, b.w, b.h, 20);
+    if(active_.empty() && ended_) {
+        const Transfer &t = *ended_;
+        DrawCover(c, *sv_.covers, *t.entry, {72, b.y + 24, 192, 192}, 14);
+        c.TextFit(288, b.y + 24, 1088, t.entry->name, kHead, kText);
+        c.TextFit(288, b.y + 74, 1088, t.Installed() ? trf("dl.installed_to", {t.where.empty() ? TargetName(t.to_nand) : "/" + t.where}) : tr("dl.saved_to"), kSmall, kText2);
+        DrawLine(c, b.y + 124, t, true);
+        c.Text(288, b.y + 188, "100%", kSmall, kText);
+        return;
+    }
     if(i >= static_cast<s32>(active_.size())) {
         c.Text(72, b.y + 70, tr("dl.idle_title"), kHead, kText);
         c.Text(72, b.y + 128, tr("dl.idle_text"), kSmall, kText2);
@@ -197,22 +243,24 @@ void QueueTab::DrawCard(Canvas &c, s32 i) {
         : t.stage == Stage::Verifying      ? tr("dl.verifying")
         : t.stage == Stage::WaitingInstall ? tr("dl.waiting_install")
         : t.stage == Stage::Unpacking      ? tr("dl.unpacking")
+        : t.stage == Stage::Cleaning       ? tr("dl.cleaning")
         : stalled                          ? tr("dl.no_data")
-        : t.install || t.stage == Stage::Installing ? trf("dl.installing_to", {DestinationName(t.to_nand)}) : tr("dl.downloading_to");
-    c.TextFit(288, b.y + 80, 824, status, kSmall, stalled ? kWarn : kText2);
+        : t.install || t.stage == Stage::Installing ? trf(pinx::install::CanInstall() ? "dl.installing_to" : "dl.saving_to", {TargetName(t.to_nand)}) : tr("dl.downloading_to");
+    const std::string which = t.parts > 1 ? trf("dl.part", {std::to_string(t.part + 1), std::to_string(t.parts)}) : "";
+    c.TextFit(288, b.y + 74, 824, JoinDot({status, which}), kSmall, stalled ? kWarn : kText2);
 
     const Box x = CancelBox(i);
     c.Glass(x.x, x.y, x.w, x.h, 14, on ? 1 : 0.35f);
     if(on) c.Focus(x.x, x.y, x.w, x.h, 14);
     c.TextCenter(x.x, x.y, x.w, x.h, std::string(glyph::X) + "  " + tr("hints.cancel"), kSmall, t.cancel_requested ? kText3 : kText);
 
+    DrawLine(c, b.y + 124, t, !stalled);
     if(t.total > 0) {
-        c.Bar(288, b.y + 136, 1088, 12, t.Ratio(), !stalled);
-        c.Text(288, b.y + 160, trf("dl.progress", {std::to_string(t.Percent()), HumanSize(t.done), HumanSize(t.total)}), kSmall, kText);
+        c.Text(288, b.y + 188, trf("dl.progress", {std::to_string(t.Percent()), HumanSize(t.done), HumanSize(t.total)}), kSmall, kText);
     } else {
-        c.Text(288, b.y + 160, HumanSize(t.done), kSmall, kText);
+        c.Text(288, b.y + 188, HumanSize(t.done), kSmall, kText);
     }
-    if(t.speed > 0) c.TextRight(1376, b.y + 160, JoinDot({FormatSpeed(t.speed), FormatTime(t.seconds_left)}), kSmall, kText2);
+    if(t.speed > 0) c.TextRight(1376, b.y + 188, JoinDot({FormatSpeed(t.speed), FormatTime(t.seconds_left)}), kSmall, kText2);
 }
 
 void QueueTab::DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index) {
@@ -231,7 +279,7 @@ void QueueTab::DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index) {
     } else {
         right = e.size ? HumanSize(e.size) : "";
         if(!t.warning.empty()) { detail = trf("dl.done_warning", {t.warning}); color = kWarn; }
-        else detail = JoinDot({KindName(e.source), t.Installed() ? trf("dl.installed_to", {t.where.empty() ? DestinationName(t.to_nand) : "/" + t.where}) : tr("dl.saved_to")});
+        else detail = JoinDot({KindName(e.source), t.Installed() ? trf("dl.installed_to", {t.where.empty() ? TargetName(t.to_nand) : "/" + t.where}) : tr("dl.saved_to")});
     }
     const s32 text_w = 1376 - c.Width(right, kSmall) - 32 - 148;
     c.TextFit(148, b.y + 4, text_w, e.name, kBody, kText);
@@ -253,7 +301,7 @@ void QueueTab::DrawFile(Canvas &c, const SavedFile &f, const Box &b, s32 index) 
 void QueueTab::DrawSpace(Canvas &c, s32 y, bool nand) {
     const SpaceInfo &s = nand ? nand_ : sd_;
     const std::string name = DestinationName(nand);
-    c.TextFit(1432, y, 440, nand == sv_.config->install_to_nand ? trf("dl.is_dest", {name}) : name, kSmall, kText);
+    c.TextFit(1432, y, 440, nand == (sv_.config->install_to_nand && pinx::install::CanInstall()) ? trf("dl.is_dest", {name}) : name, kSmall, kText);
     if(!s.ok) { c.Text(1432, y + 44, tr("dl.unavailable"), kSmall, kText2); return; }
     c.Bar(1432, y + 48, 440, 8, 1.0 - static_cast<double>(s.free) / static_cast<double>(s.total));
     c.TextFit(1432, y + 68, 440, trf("dl.space", {HumanSize(s.free), HumanSize(s.total)}), kSmall, kText2);

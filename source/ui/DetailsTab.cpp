@@ -6,6 +6,7 @@
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
+#include <install/NcmWrapper.hpp>
 
 namespace pinx::ui {
 
@@ -48,7 +49,7 @@ void DetailsTab::Open(const EntryRef &entry) {
     space_wait_ = 0;
 }
 
-bool DetailsTab::ToNand() const { return Target().is_installable && sv_.config->install_to_nand; }
+bool DetailsTab::ToNand() const { return Target().is_installable && sv_.config->install_to_nand && pinx::install::CanInstall(); }
 
 void DetailsTab::Tick() {
     if(!entry_) return;
@@ -188,7 +189,7 @@ void DetailsTab::Draw(Canvas &c) {
 
     const Action a = GetAction();
     DrawButton(c, kAction, a.label, a.style, a.what != Action::None && !HasOverlay());
-    c.TextFit(48, 796, 480, trf("details.dest", {DestinationName(ToNand())}), kSmall, kText2);
+    c.TextFit(48, 796, 480, trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}), kSmall, kText2);
     if(space_.ok) {
         c.TextFit(48, 833, 480, trf("details.free", {pinx::app::HumanSize(space_.free)}), kSmall, kText2);
         std::uint64_t need = e.size;  // of the smallest option
@@ -264,7 +265,7 @@ void DetailsTab::DrawPicker(Canvas &c) {
     const Entry &o = Target();
     const bool low = space_.ok && o.size > space_.free;
     const std::string left = low ? tr("details.low_space")
-        : JoinDot({trf("details.dest", {DestinationName(ToNand())}),
+        : JoinDot({trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}),
                    space_.ok ? trf("details.free", {pinx::app::HumanSize(space_.free)}) : ""});
     std::string hints = std::string(glyph::A) + " " + tr("pick.choose") + "    " + glyph::B + " " + tr("hints.cancel");
     if(n > kPickRows) hints = std::to_string(pick_ + 1) + "/" + std::to_string(n) + "    " + hints;

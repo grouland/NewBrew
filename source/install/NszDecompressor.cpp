@@ -149,15 +149,16 @@ class PlaceholderBufferedWriter {
 
 #if PINX_HAS_ZSTD
 
-bool DecompressNczFromRangeReaderToStorage(
+// |begin| receives the start of the NCA, stored as it was, before anything is
+// written, and may change it. False stops.
+static bool DecodeNcz(
     const NczRangeReader &reader,
     std::uint64_t entry_offset,
     std::uint64_t entry_size,
-    ContentStorage &storage,
-    const NcmContentId &nca_id,
-    const HeaderKey &header_key,
-    NczProgressCallback progress_callback,
-    NczStopCallback stop_callback) {
+    const std::function<bool(std::vector<std::uint8_t> &)> &begin,
+    const NczWrite &write,
+    const NczProgressCallback &progress_callback,
+    const NczStopCallback &stop_callback) {
 
     const std::size_t max_prefix = static_cast<std::size_t>(
         std::min<std::uint64_t>(kNczModernPrefix, entry_size));
@@ -195,19 +196,6 @@ bool DecompressNczFromRangeReaderToStorage(
     }
     if(ncz_hdr_off == 0 || prefix_size < kNcaHeaderSize) return false;
 
-    NcaHeader raw_hdr{};
-    std::memcpy(&raw_hdr, prefix_buf.data(), kNcaHeaderSize);
-    NcaHeader dec_hdr = raw_hdr;
-    DecryptNcaHeader(&dec_hdr, kNcaHeaderSize, header_key);
-    if(dec_hdr.magic != kMagicNca3 || dec_hdr.nca_size == 0) return false;
-
-    const std::uint64_t nca_size = dec_hdr.nca_size;
-    if(dec_hdr.distribution != 0) {
-        dec_hdr.distribution = 0;
-        EncryptNcaHeader(&dec_hdr, kNcaHeaderSize, header_key);
-        std::memcpy(prefix_buf.data(), &dec_hdr, kNcaHeaderSize);
-    }
-
     NczCryptoState crypto;
     crypto.sections.resize(static_cast<std::size_t>(sec_hdr.section_count));
     {
@@ -236,15 +224,9 @@ bool DecompressNczFromRangeReaderToStorage(
                                 && (blk_hdr.block_size_exponent >= 14)
                                 && (blk_hdr.block_size_exponent <= 24);
 
-    // Clear any prior full registration under this ID before creating the
-    // placeholder, so Register() below writes fresh bytes instead of no-opping
-    // against stale content from an earlier attempt.
-    storage.Delete(nca_id);
-    storage.DeletePlaceholder(nca_id);
-    if(!storage.CreatePlaceholder(nca_id, nca_size)) return false;
-
-    PlaceholderBufferedWriter writer(storage, nca_id);
-    bool ok = writer.Write(prefix_buf.data(), prefix_size);
+    prefix_buf.resize(prefix_size);
+    if(!begin(prefix_buf)) return false;
+    bool ok = write(prefix_buf.data(), prefix_size);
     std::uint64_t nca_write_offset = prefix_size;
     if(progress_callback) progress_callback(0, entry_size);
 
@@ -304,11 +286,7 @@ bool DecompressNczFromRangeReaderToStorage(
                             dec_sz = std::min<std::size_t>(comp_sz, exp_dec);
                             std::memcpy(dec_buf.get(), block_accum.data(), dec_sz);
                         }
-                        ok = ReEncryptAndWrite(
-                            [&writer](const std::uint8_t *p, std::size_t sz) {
-                                return writer.Write(p, sz);
-                            },
-                            dec_buf.get(), dec_sz, nca_write_offset, crypto);
+                        ok = ReEncryptAndWrite(write, dec_buf.get(), dec_sz, nca_write_offset, crypto);
                         block_accum.clear();
                         cur_blk++;
                         if(progress_callback) {
@@ -343,11 +321,7 @@ bool DecompressNczFromRangeReaderToStorage(
                         ZSTD_outBuffer out_b = {out_buf.get(), out_sz, 0};
                         const std::size_t ret = ZSTD_decompressStream(dstream, &out_b, &in_b);
                         if(out_b.pos > 0) {
-                            ok = ReEncryptAndWrite(
-                                [&writer](const std::uint8_t *data, std::size_t len) {
-                                    return writer.Write(data, len);
-                                },
-                                out_buf.get(), out_b.pos, nca_write_offset, crypto);
+                            ok = ReEncryptAndWrite(write, out_buf.get(), out_b.pos, nca_write_offset, crypto);
                         }
                         if(ZSTD_isError(ret)) { ok = false; }
                         if(ret == 0) frame_done = true;
@@ -364,6 +338,54 @@ bool DecompressNczFromRangeReaderToStorage(
             ok = ok && rd_ok;
         }
     }
+    return ok;
+}
+
+bool DecompressNcz(const NczRangeReader &reader, std::uint64_t entry_offset, std::uint64_t entry_size,
+                   const NczWrite &write, NczStopCallback stop_callback) {
+    return DecodeNcz(reader, entry_offset, entry_size, [](std::vector<std::uint8_t> &) { return true; },
+                     write, {}, stop_callback);
+}
+
+bool DecompressNczFromRangeReaderToStorage(
+    const NczRangeReader &reader,
+    std::uint64_t entry_offset,
+    std::uint64_t entry_size,
+    ContentStorage &storage,
+    const NcmContentId &nca_id,
+    const HeaderKey &header_key,
+    NczProgressCallback progress_callback,
+    NczStopCallback stop_callback) {
+
+    std::uint64_t nca_size = 0;
+    bool created = false;
+    PlaceholderBufferedWriter writer(storage, nca_id);
+
+    bool ok = DecodeNcz(reader, entry_offset, entry_size, [&](std::vector<std::uint8_t> &prefix_buf) {
+        NcaHeader raw_hdr{};
+        std::memcpy(&raw_hdr, prefix_buf.data(), kNcaHeaderSize);
+        NcaHeader dec_hdr = raw_hdr;
+        DecryptNcaHeader(&dec_hdr, kNcaHeaderSize, header_key);
+        if(dec_hdr.magic != kMagicNca3 || dec_hdr.nca_size == 0) return false;
+
+        nca_size = dec_hdr.nca_size;
+        if(dec_hdr.distribution != 0) {
+            dec_hdr.distribution = 0;
+            EncryptNcaHeader(&dec_hdr, kNcaHeaderSize, header_key);
+            std::memcpy(prefix_buf.data(), &dec_hdr, kNcaHeaderSize);
+        }
+
+        // Clear any prior full registration under this ID before creating the
+        // placeholder, so Register() below writes fresh bytes instead of no-opping
+        // against stale content from an earlier attempt.
+        storage.Delete(nca_id);
+        storage.DeletePlaceholder(nca_id);
+        if(!storage.CreatePlaceholder(nca_id, nca_size)) return false;
+        created = true;
+        return true;
+    }, [&writer](const std::uint8_t *data, std::size_t size) { return writer.Write(data, size); },
+       progress_callback, stop_callback);
+    if(!created) return false;
 
     const bool flush_ok = writer.Flush();
     ok = ok && flush_ok;
@@ -385,6 +407,10 @@ bool DecompressNczFromRangeReaderToStorage(
 }
 
 #else
+
+bool DecompressNcz(const NczRangeReader &, std::uint64_t, std::uint64_t, const NczWrite &, NczStopCallback) {
+    return false;
+}
 
 bool DecompressNczFromRangeReaderToStorage(
     const NczRangeReader &, std::uint64_t, std::uint64_t,

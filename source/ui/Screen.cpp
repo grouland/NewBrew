@@ -1,5 +1,7 @@
 #include <ui/Screen.hpp>
 
+#include <install/NcmWrapper.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -245,6 +247,8 @@ std::string FormatTime(double seconds) {
 }
 
 std::string DestinationName(bool nand) { return tr(nand ? "settings.nand" : "settings.sd_card"); }
+
+std::string TargetName(bool nand) { return pinx::install::CanInstall() ? DestinationName(nand) : tr("settings.games_folder"); }
 
 SpaceInfo ReadSpace(bool nand) {
     SpaceInfo out;

@@ -52,6 +52,11 @@ class ContentMetaDatabase {
         bool open_ = false;
 };
 
+// False where the content services do nothing, as in Ryujinx: there a package is
+// saved in |kGamesFolder|, for the emulator to list. Checked once.
+bool CanInstall();
+inline constexpr const char *kGamesFolder = "sdmc:/games";
+
 bool IsTitleInstalled(std::uint64_t title_id);
 
 bool PushApplicationRecord(std::uint64_t base_title_id,

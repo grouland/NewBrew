@@ -17,7 +17,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 APP_TITLE   := NewBrew
 APP_AUTHOR  := grouland
-APP_VERSION := 1.2.0
+APP_VERSION := 1.3.1
 TARGET      := PortNX
 APP_ICON    := $(CURDIR)/icon.jpg
 
@@ -53,7 +53,8 @@ LDFLAGS = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*
 LIBS := -lpu \
         -lSDL2_ttf -lSDL2_gfx -lSDL2_image -lSDL2_mixer \
         -lSDL2 -lEGL -lGLESv2 -lglapi -ldrm_nouveau \
-        -lfreetype -lharfbuzz -lpng -ljpeg -lwebp -lbz2 \
+        -lfreetype -lharfbuzz -lpng -ljpeg -lwebp \
+        -larchive -llzma -llz4 -lexpat -lbz2 \
         -lmodplug -lmpg123 -lvorbisidec -logg \
         -lm -lcurl -lz -lmbedtls -lmbedx509 -lmbedcrypto -lzstd -lnx -lstdc++fs
 
@@ -109,7 +110,7 @@ all: $(BUILD)
 #---------------------------------------------------------------------------------
 plutonium:
 	@[ -f $(CURDIR)/$(PLUTONIUM_DIR)/lib/libpu.a ] || \
-	  $(MAKE) --no-print-directory -C $(CURDIR)/$(PLUTONIUM_DIR)
+	  $(MAKE) --no-print-directory -C $(CURDIR)/$(PLUTONIUM_DIR) TARGET=pu BUILD=build
 
 #---------------------------------------------------------------------------------
 # ROMFS: merge project assets into build/romfs/

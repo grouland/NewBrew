@@ -1,6 +1,7 @@
 #include <ui/SettingsTab.hpp>
 
 #include <app/I18n.hpp>
+#include <install/NcmWrapper.hpp>
 
 namespace pinx::ui {
 
@@ -18,7 +19,10 @@ void SettingsTab::Change(s32 row) {
             sv_.config->language = sv_.config->language == "pt-BR" ? "en-US" : "pt-BR";
             sv_.shell->LanguageChanged();
             break;
-        case Destination: sv_.config->install_to_nand = !sv_.config->install_to_nand; break;
+        case Destination:
+            if(!pinx::install::CanInstall()) return;
+            sv_.config->install_to_nand = !sv_.config->install_to_nand;
+            break;
         case DeleteAfter: sv_.config->delete_after_install = !sv_.config->delete_after_install; break;
         case GamesUrl:    OpenList(Source::Games); return;
         case PortsUrl:    OpenList(Source::Ports); return;
@@ -240,7 +244,7 @@ void SettingsTab::Draw(Canvas &c) {
         {"settings.language", "settings.language_help", tr(cfg.language == "pt-BR" ? "settings.lang_ptbr" : "settings.lang_en")},
         {"settings.games_catalog", "settings.catalog_help", Summary(Source::Games)},
         {"settings.ports_catalog", "settings.catalog_help", Summary(Source::Ports)},
-        {"settings.destination", "settings.dest_help", DestinationName(cfg.install_to_nand)},
+        {"settings.destination", pinx::install::CanInstall() ? "settings.dest_help" : "settings.games_folder_help", TargetName(cfg.install_to_nand)},
         {"settings.delete_after", "settings.delete_after_help", tr(cfg.delete_after_install ? "settings.on" : "settings.off")},
         {"settings.about", "settings.about_help", "NewBrew " APP_VERSION " \xC2\xB7 PortNX 2.2.0"},
     };

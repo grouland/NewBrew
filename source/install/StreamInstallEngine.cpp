@@ -20,6 +20,8 @@
 #include <thread>
 #include <vector>
 
+#include <sys/stat.h>
+
 namespace pinx::install {
 namespace {
 
@@ -95,10 +97,26 @@ NczRangeReader MakeHttpRangeReader(const StreamInstallRequest &req,
                           std::function<bool(const void *, std::size_t)> write_fn) -> bool {
         net::HttpOptions opts = req.http_opts;
         opts.cancel = stop_cb;
-        const auto r = WithRetry([&] {
-            return StreamRange(req.url, offset, size, write_fn, opts);
-        }, stop_cb);
-        return r.success;
+        // What was delivered has already been used: a retry goes on from there.
+        std::uint64_t got = 0;
+        bool refused = false;
+        for(int attempt = 0; attempt <= kMaxRetries; attempt++) {
+            if(stop_cb && stop_cb()) return false;
+            const std::uint64_t before = got;
+            StreamRange(req.url, offset + got, size - got, [&](const void *d, std::size_t n) -> bool {
+                n = static_cast<std::size_t>(std::min<std::uint64_t>(n, size - got));
+                if(n > 0 && !write_fn(d, n)) { refused = true; return false; }
+                got += n;
+                return true;
+            }, opts);
+            if(got == size) return true;
+            if(refused) return false;
+            if(got > before) attempt = 0;  // it moved: this is a new problem
+            if(attempt < kMaxRetries) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(kRetryBaseMs * (1 << attempt)));
+            }
+        }
+        return false;
     };
 }
 
@@ -473,6 +491,22 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
     ContentMetaDatabase meta_db(req.install_config.dest_storage_id);
     if(!meta_db.IsOpen()) { result.error_message = "Failed to open content meta database"; return result; }
 
+    // Counted over the whole package, so what is shown never goes back.
+    std::uint64_t finished = 0, current = 0, everything = 0;
+    for(const auto &e : entries) {
+        everything += e.size;
+        NcmContentId id{};
+        if(!ParseNcaId(e.name, id)) finished += e.size;  // tickets and notes
+    }
+    const ProgressCallback report = progress;
+    progress = [&](const InstallProgress &p) {
+        if(!report) return;
+        InstallProgress whole = p;
+        whole.bytes_done  = finished + std::min(p.bytes_done, current);
+        whole.bytes_total = everything;
+        report(whole);
+    };
+
     std::vector<NcmContentId>      registered_ids;
     std::vector<NcmContentMetaKey> committed_keys;
     struct CleanupGuard {
@@ -539,6 +573,7 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
             lo.substr(lo.size() - 9) == ".cnmt.ncz");
         NcmContentId cnmt_id{};
         if(!is_cnmt || !ParseNcaId(e.name, cnmt_id)) continue;
+        current = e.size;
         if(!storage.Has(cnmt_id) || req.install_config.reinstall_ncas) {
             bool ok = false;
             if(IsNczName(e.name) && hk) {
@@ -555,6 +590,8 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
             if(!ok) { result.error_message = "Failed to install CNMT NCA: " + e.name; return result; }
             registered_ids.push_back(cnmt_id);
         }
+        finished += current;
+        current = 0;
 
         std::vector<std::uint8_t> cnmt_data;
         if(!ReadCnmtFromInstalledNca(storage, cnmt_id, cnmt_data)) {
@@ -581,9 +618,6 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
 
     for(const auto &info : all_infos) {
         nca_index++;
-        if(storage.Has(info.content_id) && !req.install_config.reinstall_ncas) continue;
-        if(stop_callback && stop_callback()) { result.error_message = "Canceled"; return result; }
-
         const std::string id_hex = NcaIdToString(info.content_id);
         const RemoteEntry *entry = nullptr;
         for(const auto &e : entries) {
@@ -593,7 +627,13 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
                 break;
             }
         }
+        if(storage.Has(info.content_id) && !req.install_config.reinstall_ncas) {
+            if(entry) finished += entry->size;
+            continue;
+        }
+        if(stop_callback && stop_callback()) { result.error_message = "Canceled"; return result; }
         if(!entry) { result.error_message = "Missing NCA: " + id_hex; return result; }
+        current = entry->size;
 
         std::uint64_t nca_size = 0;
         ncmContentInfoSizeToU64(&info, &nca_size);
@@ -617,6 +657,8 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         }
         if(!ok) { result.error_message = "Failed to install NCA: " + entry->name; return result; }
         registered_ids.push_back(info.content_id);
+        finished += current;
+        current = 0;
     }
 
     // Content meta is written only once every NCA is registered, so a failure
@@ -649,6 +691,112 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
 
     result.success = true;
     cleanup.armed = false;
+    return result;
+}
+
+// Writes the package as an uncompressed NSP in |install_config.folder|. The sizes
+// are only known at the end, so the table is written first with room for them.
+// Runs where the console keys do not exist: nothing here depends on them.
+InstallResult SaveEntries(const StreamInstallRequest &req, const std::vector<RemoteEntry> &entries,
+                          const ProgressCallback &progress, const std::function<bool()> &stop_callback) {
+    InstallResult result;
+    const InstallConfig &cfg = req.install_config;
+    const std::string path = cfg.folder + "/" + cfg.file_name + ".nsp", temp = path + ".nbtmp";
+
+    std::vector<Pfs0FileEntry> table(entries.size());
+    std::string names;
+    std::uint64_t source = 0, taken = 0;
+    for(std::size_t i = 0; i < entries.size(); i++) {
+        std::string name = entries[i].name;
+        if(IsNczName(name)) name.replace(name.size() - 3, 3, "nca");
+        table[i].string_table_offset = static_cast<std::uint32_t>(names.size());
+        names += name;
+        names += '\0';
+        source += entries[i].size;
+    }
+    const std::size_t bare = sizeof(Pfs0Header) + table.size() * sizeof(Pfs0FileEntry) + names.size();
+    names.resize(names.size() + (0x20 - bare % 0x20) % 0x20, '\0');
+    const Pfs0Header header{kMagicPfs0, static_cast<std::uint32_t>(table.size()), static_cast<std::uint32_t>(names.size()), 0};
+
+    if(!HasFreeSpaceFor(NcmStorageId_SdCard, source, result.error_message)) return result;
+    mkdir(cfg.folder.c_str(), 0777);
+    std::FILE *out = std::fopen(temp.c_str(), "wb");
+    if(!out) { result.error_message = "could not write to the SD card"; return result; }
+    std::setvbuf(out, nullptr, _IONBF, 0);  // it already comes in large blocks
+
+    auto put = [&](const void *d, std::size_t n) { return n == 0 || std::fwrite(d, 1, n, out) == n; };
+    auto put_table = [&] {
+        return put(&header, sizeof(header)) && put(table.data(), table.size() * sizeof(Pfs0FileEntry)) && put(names.data(), names.size());
+    };
+    bool written = put_table();
+
+    const NczRangeReader from = MakeHttpRangeReader(req, stop_callback);
+    std::vector<std::uint8_t> block;
+    block.reserve(kNcmWriteSize);
+    std::uint64_t at = 0;
+    for(std::size_t i = 0; written && result.error_message.empty() && i < entries.size(); i++) {
+        const RemoteEntry &e = entries[i];
+        const bool packed = IsNczName(e.name);
+        const std::uint64_t before = taken;
+        table[i].data_offset = at;
+        Sha256Context sha{};
+        sha256ContextCreate(&sha);
+
+        auto flush = [&] {
+            sha256ContextUpdate(&sha, block.data(), block.size());
+            written = put(block.data(), block.size());
+            at += block.size();
+            block.clear();
+            return written;
+        };
+        auto write = [&](const std::uint8_t *d, std::size_t n) {
+            while(n > 0) {
+                const std::size_t take = std::min(kNcmWriteSize - block.size(), n);
+                block.insert(block.end(), d, d + take);
+                d += take;
+                n -= take;
+                if(block.size() == kNcmWriteSize && !flush()) return false;
+            }
+            return true;
+        };
+        // Counts what comes from the source, the only total known beforehand. The
+        // table of an NCZ is read apart, and twice in part.
+        const NczRangeReader counted = [&](std::uint64_t offset, std::uint64_t size, std::function<bool(const void *, std::size_t)> fn) {
+            return from(offset, size, [&](const void *d, std::size_t n) {
+                if(!fn(d, n)) return false;
+                taken = std::min(taken + n, before + e.size);
+                if(progress) progress(InstallProgress{taken, source, e.name, static_cast<std::uint32_t>(i + 1), static_cast<std::uint32_t>(entries.size()), packed});
+                return true;
+            });
+        };
+        const bool ok = (e.size == 0 ||
+                         (packed ? DecompressNcz(counted, e.offset, e.size, write, stop_callback)
+                                 : counted(e.offset, e.size, [&](const void *d, std::size_t n) { return write(static_cast<const std::uint8_t *>(d), n); })))
+                        && flush();
+        taken = before + e.size;
+        table[i].file_size = at - table[i].data_offset;
+        if(!ok) {
+            result.error_message = stop_callback && stop_callback() ? "Canceled"
+                                 : !written ? "could not write to the SD card"
+                                 : "could not read or unpack " + e.name;
+            break;
+        }
+        // The content ID is the start of the SHA-256 of the file.
+        std::uint8_t digest[SHA256_HASH_SIZE]{};
+        sha256ContextGetHash(&sha, digest);
+        NcmContentId id{};
+        if(ParseNcaId(e.name, id) && std::memcmp(digest, &id, sizeof(id)) != 0)
+            result.error_message = "damaged file in the package: " + e.name;
+    }
+    if(result.error_message.empty()) written = written && std::fseek(out, 0, SEEK_SET) == 0 && put_table();
+    written = std::fclose(out) == 0 && written;
+    if(result.error_message.empty() && written) {
+        std::remove(path.c_str());
+        written = std::rename(temp.c_str(), path.c_str()) == 0;
+    }
+    if(result.error_message.empty() && !written) result.error_message = "could not write to the SD card";
+    result.success = result.error_message.empty();
+    if(!result.success) std::remove(temp.c_str());
     return result;
 }
 
@@ -705,7 +853,9 @@ InstallResult StreamInstallFromUrl(const StreamInstallRequest &req,
     }
 
     appletSetMediaPlaybackState(true);
-    result = InstallRemoteEntries(req, entries, std::move(progress), std::move(stop_callback));
+    result = req.install_config.folder.empty()
+        ? InstallRemoteEntries(req, entries, std::move(progress), std::move(stop_callback))
+        : SaveEntries(req, entries, progress, stop_callback);
     appletSetMediaPlaybackState(false);
     return result;
 }

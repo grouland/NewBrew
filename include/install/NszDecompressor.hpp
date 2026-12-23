@@ -23,6 +23,12 @@ static constexpr std::uint64_t kNczBlockMagic   = 0x4B434F4C425A434EULL;
 static constexpr std::size_t   kNczModernPrefix  = 0x4000;
 static constexpr std::size_t   kNczLegacyPrefix  = 0xC00;
 
+using NczWrite = std::function<bool(const std::uint8_t *, std::size_t)>;
+
+// Rebuilds the original NCA, byte by byte. Needs no console key.
+bool DecompressNcz(const NczRangeReader &reader, std::uint64_t entry_offset, std::uint64_t entry_size,
+                   const NczWrite &write, NczStopCallback stop_callback = {});
+
 bool DecompressNczFromRangeReaderToStorage(
     const NczRangeReader &reader,
     std::uint64_t entry_offset,

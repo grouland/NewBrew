@@ -32,6 +32,10 @@ struct InstallConfig {
     NcmStorageId dest_storage_id = NcmStorageId_SdCard;
     bool         ignore_req_fw   = true;
     bool         reinstall_ncas  = false;
+    // Where the console has no installer (an emulator): the package is written
+    // here as an uncompressed |file_name|.nsp instead. Empty on a console.
+    std::string  folder;
+    std::string  file_name;
 };
 
 }

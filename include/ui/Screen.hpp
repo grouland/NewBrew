@@ -157,6 +157,7 @@ std::string FormatDate(std::uint64_t yyyymmdd);                 // "" when inval
 std::string FormatSpeed(double bytes_per_second);
 std::string FormatTime(double seconds);
 std::string DestinationName(bool nand);
+std::string TargetName(bool nand);  // where a package goes: in an emulator, the games folder
 
 struct SpaceInfo { bool ok = false; std::uint64_t free = 0, total = 0; };
 SpaceInfo ReadSpace(bool nand);

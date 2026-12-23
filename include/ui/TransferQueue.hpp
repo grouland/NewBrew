@@ -18,7 +18,10 @@ namespace pinx::ui {
 struct Transfer {
     enum class State { Waiting, Active, Done, Failed, Canceled };
     // Steps while active. A package streamed into the console has only the first.
-    enum class Stage { Transferring, Verifying, WaitingInstall, Unpacking, Installing };
+    enum class Stage { Transferring, Verifying, WaitingInstall, Unpacking, Installing, Cleaning };
+    // What the item goes through, as shown under its bar. Stream is a package
+    // that is downloaded, unpacked and installed at the same time.
+    enum class Step { Stream, Download, Extract, Install, Clean };
 
     EntryRef      entry;
     State         state   = State::Waiting;
@@ -28,7 +31,9 @@ struct Transfer {
     bool          processed = false; // downloaded, and what it had is in place
     std::string   where;             // folder of the homebrew that was unpacked
     bool          cancel_requested = false, delete_on_cancel = false;
-    std::uint64_t done = 0, total = 0;
+    bool          remove_after = true;  // the downloaded file goes away in the end
+    std::uint64_t done = 0, total = 0;  // of the current stage
+    std::uint32_t part = 0, parts = 1;  // package of an archive, from 0
     std::string   error, warning;    // detail from the managers, in English
 
     // Measured while active, in bytes per second. Negative: not known yet.
@@ -40,7 +45,10 @@ struct Transfer {
     bool   Moving() const { return stage != Stage::Verifying && stage != Stage::WaitingInstall; }
     bool   Pending() const { return state == State::Waiting || state == State::Active; }
     double Ratio() const { return total ? static_cast<double>(done) / static_cast<double>(total) : 0; }
-    int    Percent() const { return static_cast<int>(Ratio() * 100); }
+    std::vector<Step> Steps() const;
+    Step   Current() const;
+    double Overall() const;          // 0..1 over every step; never goes back
+    int    Percent() const { return static_cast<int>(Overall() * 100); }
 };
 using TransferRef = std::shared_ptr<Transfer>;
 

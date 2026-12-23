@@ -1,5 +1,7 @@
 #pragma once
 
+#include <map>
+
 #include <ui/Screen.hpp>
 
 namespace pinx::ui {
@@ -37,6 +39,8 @@ class QueueTab : public Screen {
         s32  card_ = 0, row_ = 0, top_ = 0;
         SpaceInfo sd_, nand_;
         s32  space_wait_ = 0;
+        TransferRef ended_;               // the last one, still in the card while nothing else runs
+        std::map<std::string, motion::Glide> lines_;  // where each bar is, by address
         s32  hold_ = 0;                   // frames ignoring X and Y after the list moved by itself
 
         s32 Cards() const { return active_.size() > 1 ? 2 : 1; }
@@ -58,6 +62,7 @@ class QueueTab : public Screen {
         TransferRef FocusedRow() const { return row_ < static_cast<s32>(rows_.size()) ? rows_[row_] : nullptr; }
         void CancelActive(s32 i);
         void DrawCard(Canvas &c, s32 i);
+        void DrawLine(Canvas &c, s32 y, const Transfer &t, bool alive);
         void DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index);
         void DrawFile(Canvas &c, const SavedFile &f, const Box &b, s32 index);
         void DrawSide(Canvas &c);

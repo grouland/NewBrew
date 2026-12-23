@@ -142,6 +142,24 @@ std::vector<NcmContentMetaKey> ContentMetaDatabase::ListKeys(NcmContentMetaType 
     return result;
 }
 
+bool CanInstall() {
+    static const bool can = [] {
+        // An emulator may "open" the storage without a session behind it, so it
+        // has to answer something: whether it has a content that cannot exist.
+        for(const auto id : {NcmStorageId_BuiltInUser, NcmStorageId_SdCard}) {
+            NcmContentStorage storage{};
+            if(R_FAILED(ncmOpenContentStorage(&storage, id))) continue;
+            const NcmContentId none{};
+            bool has = false;
+            const bool ok = R_SUCCEEDED(ncmContentStorageHas(&storage, &has, &none));
+            ncmContentStorageClose(&storage);
+            if(ok) return true;
+        }
+        return false;
+    }();
+    return can;
+}
+
 bool IsTitleInstalled(std::uint64_t title_id) {
     const NcmStorageId storages[] = { NcmStorageId_SdCard, NcmStorageId_BuiltInUser };
     for(auto storage_id : storages) {
