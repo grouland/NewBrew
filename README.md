@@ -252,6 +252,19 @@ usa. Os dados salvos continuam no console.
 
 </details>
 
+<details>
+<summary><b>No emulador, os itens vão para "Com falha"</b></summary>
+<br>
+
+O Ryujinx serve para ver as telas e navegar pelos catálogos, mas não para instalar: ele não
+tem o serviço do console que grava os jogos, e o erro é `Failed to open content storage`.
+Para instalar, use um Switch com Atmosphère.
+
+Se nem os catálogos abrem, ligue o acesso à internet do convidado em
+**Opções → Configurações → Rede**, feche o app e abra de novo.
+
+</details>
+
 ## Compilar
 
 Requer o [devkitPro](https://devkitpro.org) com `devkitA64`, `libnx` e os portlibs do
@@ -261,6 +274,7 @@ Switch. No terminal do devkitPro:
 git clone --recursive https://github.com/grouland/NewBrew.git
 cd NewBrew
 echo '""' > source/catalog/TinfoilPrivateKey.inc   # sem chave: só catálogos em JSON comum
+make -C lib/plutonium/Plutonium -j$(nproc)         # só na primeira vez
 make -j$(nproc) TARGET=NewBrew
 ```
 
