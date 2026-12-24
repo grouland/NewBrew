@@ -65,12 +65,17 @@ class CoverStore {
         std::vector<Decoded>            done_;
         std::atomic<bool>               stop_{false}, light_{false};
         std::atomic<int>                next_worker_{0};
+        std::atomic<bool>               cdn_down_{false};  // the console does not reach Nintendo's server
+        std::mutex                      log_mtx_;
+        std::unordered_set<std::string> logged_;           // servers already in the log of this session
         std::array<Thread, 2>           threads_{};
         std::array<bool, 2>             started_{};
 
         static void Worker(void *arg);
         void Run();
         bool Load(const Request &r, Decoded &out);
+        bool Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out);
+        void Log(const std::string &url, const std::string &error);
 };
 
 }

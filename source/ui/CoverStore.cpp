@@ -280,19 +280,46 @@ bool CoverStore::Load(const Request &r, Decoded &out) {
         return Decode(std::string(reinterpret_cast<const char *>(data->icon), n), r.size, out.w, out.h, out.rgba);
     }
 
-    const std::string path = CachePath(r.url);
+    // After "#" comes the title ID of an icon of the eShop. Many consoles block the servers
+    // of Nintendo on purpose: then the same icon comes from NLib.
+    const bool        cdn  = r.url.starts_with(pinx::catalog::kGameCoverCdn);
+    const std::size_t mark = cdn ? r.url.find('#') : std::string::npos;
+    const std::string url  = r.url.substr(0, mark), path = CachePath(url);
     if(Decode(ReadFile(path), r.size, out.w, out.h, out.rgba)) return true;
+    if(mark == std::string::npos) return Fetch(url, path, r, out);
+    if(!cdn_down_.load() && Fetch(url, path, r, out)) return true;
+    return !stop_.load() && Fetch("https://api.nlib.cc/nx/" + r.url.substr(mark + 1) + "/icon/512/512", path, r, out);
+}
 
+// Why covers are missing, once per server: on the console there is no other way to know.
+void CoverStore::Log(const std::string &url, const std::string &error) {
+    const auto start = url.find("://");
+    const auto host  = start == std::string::npos ? url : url.substr(start + 3, url.find('/', start + 3) - start - 3);
+    std::lock_guard<std::mutex> lk(log_mtx_);
+    const bool first = logged_.empty();
+    if(!logged_.insert(host).second) return;
+    if(FILE *f = std::fopen("sdmc:/switch/NewBrew/covers.log", first ? "wb" : "ab")) {
+        std::fprintf(f, "%s: %s\n", host.substr(host.rfind('@') + 1).c_str(), error.c_str());
+        std::fclose(f);
+    }
+}
+
+bool CoverStore::Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out) {
     pinx::net::HttpOptions opts;
-    opts.verify_tls         = r.size == Size::Screenshot || r.url.starts_with(pinx::catalog::kGameCoverCdn) ||
-                              r.url.starts_with("https://api.nlib.cc/nx/") ||
-                              r.url.starts_with("https://art.gametdb.com/switch/") ||
-                              r.url.starts_with("https://raw.githubusercontent.com/Langegen/switch-game-collection/");
+    opts.verify_tls         = r.size == Size::Screenshot || url.starts_with(pinx::catalog::kGameCoverCdn) ||
+                              url.starts_with("https://api.nlib.cc/nx/") ||
+                              url.starts_with("https://art.gametdb.com/switch/") ||
+                              url.starts_with("https://raw.githubusercontent.com/Langegen/switch-game-collection/");
     opts.timeout_ms         = 10000;
     opts.connect_timeout_ms = 5000;
     opts.cancel             = [this] { return stop_.load(); };
-    const pinx::net::HttpResponse res = pinx::net::Get(r.url, opts);
-    if(!res.success || !Decode(res.body, r.size, out.w, out.h, out.rgba)) return false;
+    const pinx::net::HttpResponse res = pinx::net::Get(url, opts);
+    if(!res.success || !Decode(res.body, r.size, out.w, out.h, out.rgba)) {
+        if(stop_.load()) return false;
+        if(res.status_code == 0 && url.starts_with(pinx::catalog::kGameCoverCdn)) cdn_down_.store(true);
+        Log(url, res.success ? "not an image" : res.error);
+        return false;
+    }
 
     // Written aside and renamed, so closing the app never leaves half a file.
     const std::string tmp = path + "." + r.key.substr(0, 1);

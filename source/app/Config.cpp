@@ -20,16 +20,14 @@ constexpr char kDefaultServer[] = "https://portnx.costelabr.com.br/index.json";
 
 // Store presets enter the list once, turned off. Removed entries stay removed.
 // Keep this order: new presets go at the end.
-struct DefaultStore { bool ports; const char *name, *url; bool retired = false; };
+struct DefaultStore { bool ports; const char *name, *url; };
 constexpr char kSakuraHome[] = "https://sakurashop.st/";
 constexpr char kSakuraIndex[] = "https://sakurashop.st/shop.json";
 constexpr DefaultStore kStores[] = {
     {false, "Homebrew App Store", "https://switch.cdn.fortheusers.org/repo.json"},
-    //{false, "Ghost eShop PUBLIC", "https://nx.ghostland.at/", true},
-    //{false, "Ghost eShop RETRO", "https://nx-retro.ghostland.at/", true},
     {false, "Sakura Shop", kSakuraIndex},
-    //{false, "Ultra NX", "https://tinfoil.ultranx.ru/tinfoil", true},
 };
+
 
 // Up to 1.3.1 the data was in the folder of PortNX. Runs until there is a config.json
 // in the new one; what is already there is not touched.
@@ -96,13 +94,6 @@ auto FindStore(std::vector<CatalogSource> &list, const std::string &url) {
     return std::find_if(list.begin(), list.end(), [&](const CatalogSource &s) { return StoreKey(s.url) == url; });
 }
 
-void RemoveRetiredStores(Config &c) {
-    for(auto *list : {&c.games, &c.ports}) std::erase_if(*list, [](const CatalogSource &source) {
-        const auto key = StoreKey(source.url);
-        for(const auto &store : kStores) if(store.retired && key == store.url) return true;
-        return key == "https://cyrilz87.net/" || key == "https://gandalfsax.com/";
-    });
-}
 
 void UpdateSakuraAddress(Config &c) {
     auto old = FindStore(c.games, kSakuraHome);
@@ -114,7 +105,6 @@ bool AddDefaultStores(Config &c) {
     if(c.default_stores >= kCount) return false;
     for(int i = std::max(0, c.default_stores); i < kCount; ++i) {
         const auto &store = kStores[i];
-        if(store.retired) continue;
         auto &list = store.ports ? c.ports : c.games;
         if(FindStore(list, store.url) == list.end()) list.push_back({store.name, store.url, {}, {}, false});
     }
@@ -196,7 +186,6 @@ Config Config::Load() {
     if(!in.is_open()) { AddDefaultStores(c); return c; }
     bool read = false;
     bool migrate_sakura = false;
-    bool remove_retired = false;
     try {
         json j;
         in >> j;
@@ -224,7 +213,6 @@ Config Config::Load() {
         if(j.contains("default_stores") && j["default_stores"].is_number_integer())
             c.default_stores = j["default_stores"].get<int>();
         migrate_sakura = j.is_object() && (!j.contains("sakura_index_migrated") || j["sakura_index_migrated"] != true);
-        remove_retired = j.is_object() && (!j.contains("retired_stores_removed") || j["retired_stores_removed"] != true);
         read = true;
     }
     catch(...) {}
@@ -232,8 +220,7 @@ Config Config::Load() {
     in.close();
     // A file that could not be read stays as it is.
     if(migrate_sakura) UpdateSakuraAddress(c);
-    if(remove_retired) RemoveRetiredStores(c);
-    if((AddDefaultStores(c) || migrate_sakura || remove_retired) && read) c.Save();
+    if((AddDefaultStores(c) || migrate_sakura) && read) c.Save();
     return c;
 }
 
@@ -255,7 +242,6 @@ bool Config::Save() const {
     j["language"]        = language;
     j["default_stores"]  = default_stores;
     j["sakura_index_migrated"] = true;
-    j["retired_stores_removed"] = true;
     if(!discover.empty()) j["discover"] = discover;
 
     std::ofstream out(Path(), std::ios::trunc);

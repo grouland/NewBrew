@@ -115,6 +115,12 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
             if(e->icon_url.empty() && base_meta) e->icon_url = base_meta->icon;
             if(e->icon_url.empty()) e->icon_url = pinx::catalog::GameCoverUrl(id);
             e->icon_is_fallback = !e->icon_url.empty();
+            // The ID, which is not sent, lets CoverStore look elsewhere for a blocked icon.
+            if(e->icon_url.starts_with(pinx::catalog::kGameCoverCdn)) {
+                char tail[24];
+                std::snprintf(tail, sizeof(tail), "#%016llX", static_cast<unsigned long long>(base));
+                e->icon_url += tail;
+            }
             e->alternate_icon_url = GameTdbCover(base);
         }
         if(e->name != original_name) e->storage_title = original_name;
