@@ -14,16 +14,6 @@
   <sub>Aponte a câmera do app do seu banco</sub>
 </p>
 
-<details>
-<summary><b>Está no celular? Use o Pix copia e cola</b></summary>
-<br>
-
-```text
-00020126580014BR.GOV.BCB.PIX0136df0545c2-33e3-465b-aba4-e50803ed87cd5204000053039865802BR5921RAFAEL DO COUTO LOPES6006GUAIBA62070503***6304A194
-```
-
-</details>
-
 <p align="center">
   <sub>A doação é opcional e não libera nada a mais: o app é igual para todos.<br>
   Não pode doar? Uma ⭐ no repositório ou uma <a href="https://github.com/grouland/NewBrew/issues">sugestão</a> também ajuda. Obrigado!</sub>
