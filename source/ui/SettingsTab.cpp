@@ -180,17 +180,11 @@ void SettingsTab::SelectItem(s32 i) {
 }
 
 void SettingsTab::ActivateItem() {
-    if(item_ < Fixed()) {
-        sv_.config->default_ports = !sv_.config->default_ports;
-        Save();
-        sv_.catalog->Reload(*list_);
-    } else {
-        OpenForm(item_);
-    }
+    OpenForm(item_);
 }
 
 void SettingsTab::Rename() {
-    auto &s = Sources()[item_ - Fixed()];
+    auto &s = Sources()[item_];
     const auto text = AskText(tr("settings.catalog_name"), sv_.catalog->CatalogName(*list_, s.url), 40);
     if(!text || *text == sv_.catalog->CatalogName(*list_, s.url)) return;
     s.name = *text;  // empty goes back to the host
@@ -200,7 +194,7 @@ void SettingsTab::Rename() {
 void SettingsTab::Move(s32 d) {
     if(!IsSource(item_) || !IsSource(item_ + d)) return;
     auto &list = Sources();
-    std::swap(list[item_ - Fixed()], list[item_ + d - Fixed()]);
+    std::swap(list[item_], list[item_ + d]);
     SelectItem(item_ + d);
     Save();
     sv_.catalog->Reorder(*list_);
@@ -208,7 +202,7 @@ void SettingsTab::Move(s32 d) {
 
 void SettingsTab::Remove() {
     removing_ = false;
-    Sources().erase(Sources().begin() + (item_ - Fixed()));
+    Sources().erase(Sources().begin() + item_);
     Save();
     sv_.catalog->Reload(*list_);
     SelectItem(item_);
@@ -218,7 +212,7 @@ void SettingsTab::Remove() {
 
 void SettingsTab::OpenForm(s32 i) {
     const bool add = !IsSource(i);
-    editing_ = add ? -1 : i - Fixed();
+    editing_ = add ? -1 : i;
     draft_   = add ? pinx::app::CatalogSource{} : Sources()[editing_];
     address_ = pinx::app::SplitAddress(draft_->url);
     field_   = Host;
@@ -409,7 +403,7 @@ Hints SettingsTab::GetHints() const {
         h.push_back({glyph::A, tr(field_ == Enabled ? "hints.toggle" : "hints.change")});
         h.push_back({glyph::X, tr("settings.save")});
     } else if(list_) {
-        h.push_back({glyph::A, tr(IsSource(item_) ? "hints.change" : item_ < Fixed() ? "hints.toggle" : "hints.add")});
+        h.push_back({glyph::A, tr(IsSource(item_) ? "hints.change" : "hints.add")});
         if(IsSource(item_)) {
             h.push_back({glyph::Y, tr("hints.rename")});
             h.push_back({glyph::X, tr("hints.remove")});
@@ -434,11 +428,10 @@ std::string SettingsTab::Summary(Source s) const {
     const auto &cfg = *sv_.config;
     std::string out;
     const auto add = [&](const std::string &id) { out += (out.empty() ? "" : ", ") + sv_.catalog->CatalogName(s, id); };
-    if(s == Source::Ports && cfg.default_ports) add("");
-    for(const auto &o : s == Source::Ports ? cfg.ports : cfg.games) if(o.enabled) add(o.url);
+    const auto &list = s == Source::Ports ? cfg.ports : cfg.games;
+    for(const auto &o : list) if(o.enabled) add(o.url);
     if(!out.empty()) return out;
-    // The default server of Ports is always in its list, on or off.
-    return tr(s == Source::Games && cfg.games.empty() ? "settings.not_set" : "settings.none_on");
+    return tr(list.empty() ? "settings.not_set" : "settings.none_on");
 }
 
 std::string SettingsTab::Situation(Source s) const {
@@ -572,20 +565,16 @@ void SettingsTab::DrawList(Canvas &c) {
             c.TextFit(b.x + 32, b.y + 35, 1300, "+  " + tr("settings.add_catalog"), kBody, kText);
             continue;
         }
-        const std::string id = IsSource(i) ? Sources()[i - Fixed()].url : "";
+        const std::string id = Sources()[i].url;
         c.TextFit(b.x + 32, b.y + 14, 440, sv_.catalog->CatalogName(s, id), kBody, kText);
-        if(IsSource(i)) {
-            c.TextFit(b.x + 504, b.y + 16, 792, id, kSmall, kText2);
-            DrawPill(c, RenameBox(r), std::string(glyph::Y) + "  " + tr("hints.rename"));
-            DrawPill(c, RemoveBox(r), std::string(glyph::X) + "  " + tr("hints.remove"));
-        } else {
-            c.TextRight(1840, b.y + 35, tr(sv_.config->default_ports ? "settings.on" : "settings.off"), kBody, kText);
-        }
+        c.TextFit(b.x + 504, b.y + 16, 792, id, kSmall, kText2);
+        DrawPill(c, RenameBox(r), std::string(glyph::Y) + "  " + tr("hints.rename"));
+        DrawPill(c, RemoveBox(r), std::string(glyph::X) + "  " + tr("hints.remove"));
 
         const auto *part = sv_.catalog->Root(s, id);
         std::string status;
         bool failed = false;
-        if(!part) status = tr(IsSource(i) ? "settings.disabled" : "settings.default_help");
+        if(!part) status = tr("settings.disabled");
         else if(part->state == CatalogStore::State::Loading) status = tr("browse.loading");
         else if(part->state == CatalogStore::State::Error) {
             status = ErrorText(part->error, part->error_text);
@@ -637,7 +626,7 @@ void SettingsTab::DrawOverlay(Canvas &c) {
     c.Shadow(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 22, 48, 0.6f);
     c.Glass(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 22, 0.25f);
     c.TextFit(608, 412, 704, tr("settings.remove_title"), kTitle, kText);
-    c.TextWrap(608, 484, 704, 2, trf("settings.remove_text", {sv_.catalog->CatalogName(*list_, Sources()[item_ - Fixed()].url)}), kBody, kText);
+    c.TextWrap(608, 484, 704, 2, trf("settings.remove_text", {sv_.catalog->CatalogName(*list_, Sources()[item_].url)}), kBody, kText);
     DrawButton(c, kYes, tr("hints.remove"), ButtonStyle::Secondary, remove_yes_);
     DrawButton(c, kNo, tr("hints.cancel"), ButtonStyle::Primary, !remove_yes_);
 }

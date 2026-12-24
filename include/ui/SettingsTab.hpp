@@ -76,9 +76,8 @@ class SettingsTab : public Screen {
         std::vector<pinx::app::CatalogSource> &Sources() const {
             return *list_ == Source::Ports ? sv_.config->ports : sv_.config->games;
         }
-        s32  Fixed() const { return *list_ == Source::Ports ? 1 : 0; }
-        s32  Items() const { return Fixed() + static_cast<s32>(Sources().size()) + 1; }
-        bool IsSource(s32 i) const { return i >= Fixed() && i < Items() - 1; }
+        s32  Items() const { return static_cast<s32>(Sources().size()) + 1; }
+        bool IsSource(s32 i) const { return i >= 0 && i < Items() - 1; }
 
         std::vector<Option> Options();
         bool HasOptions() const { return section_ != About; }

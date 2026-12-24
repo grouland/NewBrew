@@ -40,7 +40,7 @@ struct Entry {
     std::string key;                  // folded name: sorting and search
     std::string hay;                  // folded publisher, genre and origin
 
-    std::string   catalog;            // address of the catalog it came from; "" = default server
+    std::string   catalog;            // address of the catalog it came from
     HeaderList    headers;            // what the store wants in its requests; may be null
     std::uint64_t match_id = 0;       // title ID, also when only the file name has it
     std::string   match_name;         // folded name without the extension

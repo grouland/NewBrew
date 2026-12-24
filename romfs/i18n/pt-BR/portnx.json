@@ -198,7 +198,6 @@
         "lang_ptbr": "Português (BR)",
         "games_catalog": "Lojas da aba Jogos",
         "ports_catalog": "Lojas da aba Portados",
-        "default_server": "Catálogo de ports",
         "not_set": "Não configurado",
         "none_on": "Nenhuma loja ativada",
         "sd_card": "Cartão SD",
@@ -212,7 +211,6 @@
         "edit_catalog": "Alterar loja ou catálogo",
         "catalog_name": "Título",
         "repeated": "Esse endereço já está na lista.",
-        "default_help": "Catálogo do autor do PortNX",
         "on": "Ligado",
         "off": "Desligado",
         "remove_title": "Remover o catálogo?",
@@ -268,9 +266,9 @@
     },
     "notice": {
         "title": "Antes de começar",
-        "text": "O NewBrew não apoia a pirataria e não hospeda jogos: é só um launcher. As lojas são de terceiros. As que já vêm na lista vêm desativadas e servem de exemplo de cadastro. Usar essas ou outras é decisão e responsabilidade sua.",
+        "text": "O NewBrew não apoia a pirataria e não hospeda jogos: é só um launcher. Ele não traz nenhuma loja. As que você cadastrar são de terceiros, e usá-las é decisão e responsabilidade sua.",
         "ok": "Entendi",
-        "short": "As lojas são de terceiros, e o NewBrew não confere o que oferecem. As que já vêm na lista vêm desativadas e servem de exemplo de cadastro: usar essas ou outras é decisão sua. O app não hospeda jogos nem apoia a pirataria."
+        "short": "As lojas são de terceiros, e o NewBrew não confere o que oferecem. Cadastrar e usar cada uma é decisão sua. O app não traz lojas, não hospeda jogos e não apoia a pirataria."
     },
     "exit": {
         "title": "Sair do NewBrew?",

@@ -56,14 +56,8 @@
 > de jogos. Tudo o que aparece nele vem de lojas e catálogos de terceiros, que o projeto não
 > administra nem confere.
 >
-> **As lojas que já vêm na lista, de Jogos e de Portados, estão desativadas** e servem de exemplo de
-> como cadastrar. Usar essas ou outras é decisão e responsabilidade de quem usa o app. Use só
-> conteúdo que você tem direito de usar.
-
-> [!NOTE]
-> Na aba Jogos, um exemplo é a [Homebrew App Store](https://hb-app.store/switch), de programas
-> gratuitos feitos pela comunidade. Na aba Portados, é o catálogo público do autor do PortNX.
-> Veja como [ativar ou cadastrar lojas](#ativar-e-cadastrar-lojas).
+> **O app não traz nenhuma loja cadastrada.** Cadastrar e usar uma loja é decisão e responsabilidade
+> de quem usa o app. Use só conteúdo que você tem direito de usar.
 
 ## Telas
 
@@ -148,9 +142,17 @@ app tem menos memória.
 <td width="64" align="center" valign="top"><img src=".github/readme/passo-4.svg" alt="4" width="40"></td>
 <td>
 
-**Escolha as lojas.** Para ligar a Homebrew App Store, vá até **Ajustes** (último ícone
-do topo) → **Lojas** → **Lojas da aba Jogos**, abra a loja, mude **Ativada** para **Sim** e
-salve com **X**. Para acrescentar outra, veja [Ativar e cadastrar lojas](#ativar-e-cadastrar-lojas).
+**Cadastre uma loja.** O app começa sem nenhuma. Como exemplo, a
+[Homebrew App Store](https://hb-app.store/switch), de programas gratuitos feitos pela comunidade:
+
+1. Vá até **Ajustes** (último ícone do topo) → **Lojas** → **Adicionar loja ou catálogo**.
+2. Escolha a aba **Jogos**.
+3. Em **Host**, aperte **A** e digite `https://switch.cdn.fortheusers.org/repo.json`. O app
+   preenche o protocolo e o caminho.
+4. Em **Título**, digite `Homebrew App Store`.
+5. Aperte **X** para salvar. Os itens aparecem na aba **Jogos**.
+
+Para outras lojas e para um JSON seu, veja [Cadastrar lojas](#cadastrar-lojas).
 Um jogo que está em vários catálogos aparece uma vez só, e você escolhe de qual
 baixar, comparando versão e tamanho.
 
@@ -192,28 +194,16 @@ Na tela de toque, um toque abre e arrastar rola.
   <img src=".github/readme/filtros.jpg" alt="Painel de filtros por gênero e região" width="80%">
 </p>
 
-## Ativar e cadastrar lojas
+## Cadastrar lojas
 
-O app não carrega nenhuma loja até você ativar uma.
+O app não traz nenhuma loja: a lista começa vazia, e você decide o que cadastrar.
 
 > [!WARNING]
-> Quem mantém cada loja responde pelo conteúdo dela. Antes de ativar ou cadastrar uma, confira se ela
+> Quem mantém cada loja responde pelo conteúdo dela. Antes de cadastrar uma, confira se ela
 > tem autorização para distribuir o que oferece.
 
 Tudo fica em **Ajustes** (último ícone do topo) → **Lojas**. Cada aba, Jogos e Portados, tem a
 sua lista.
-
-### Ativar uma loja que já está na lista
-
-Exemplo com a Homebrew App Store, que vem desativada:
-
-1. Abra **Ajustes → Lojas → Lojas da aba Jogos**.
-2. Escolha **Homebrew App Store** e aperte **A**.
-3. Desça até **Ativada** e aperte **A** para mudar de **Não** para **Sim**.
-4. Aperte **X** para salvar. Os itens aparecem na aba **Jogos**.
-
-Para desativar, faça o mesmo e deixe em **Não**: a loja continua na lista, sem ser carregada. O
-catálogo do autor do PortNX se liga e desliga com **A**, em **Lojas da aba Portados**.
 
 ### Cadastrar uma loja ou um JSON
 
@@ -224,16 +214,22 @@ catálogo do autor do PortNX se liga e desliga com **A**, em **Lojas da aba Port
 5. Aperte **X** para salvar.
 
 Uma loja no formato do Tinfoil e um arquivo JSON seu são cadastrados do mesmo jeito. Exemplos
-fictícios de como o endereço se divide nos campos:
+de como o endereço se divide nos campos; fora o primeiro, são fictícios:
 
 | O que você tem | Endereço | Protocolo | Host | Porta | Caminho |
 |---|---|---|---|---|---|
+| Homebrew App Store | `https://switch.cdn.fortheusers.org/repo.json` | `https` | `switch.cdn.fortheusers.org` | | `/repo.json` |
 | Loja em um site | `https://loja.exemplo.com` | `https` | `loja.exemplo.com` | | `/` |
 | JSON em um site | `https://exemplo.com/switch/catalogo.json` | `https` | `exemplo.com` | | `/switch/catalogo.json` |
 | JSON no seu computador | `http://192.168.0.10:8080/catalogo.json` | `http` | `192.168.0.10` | `8080` | `/catalogo.json` |
 | JSON no GitHub | `https://github.com/usuario/repositorio/blob/main/catalogo.json` | `https` | `github.com` | | `/usuario/repositorio/blob/main/catalogo.json` |
 
 No GitHub, use o link comum da página do arquivo; o repositório precisa ser público.
+
+### Ativar e desativar
+
+Uma loja nova já entra ativada. Para desativar, escolha a loja na lista, aperte **A**, mude
+**Ativada** para **Não** e salve com **X**: ela continua na lista, sem ser carregada.
 
 ### Organizar a lista
 
@@ -422,12 +418,10 @@ pacman -S --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-sdl2_gfx
 - O NewBrew é um launcher gratuito e de código aberto. Não apoia nem incentiva a pirataria.
 - O projeto não hospeda jogos nem mantém servidores de jogos. As lojas e os catálogos são de
   terceiros, que respondem pelo que disponibilizam.
-- As lojas que já vêm na lista estão desativadas e servem de exemplo de cadastro. Ativar essas ou
-  cadastrar outras é decisão do usuário final.
+- O app não traz lojas cadastradas. Cadastrar e usar uma é decisão do usuário final.
 - O uso é de responsabilidade de quem instala. Respeite os direitos autorais e as leis do seu país.
 - O projeto não tem vínculo com a Nintendo. Nomes, capas e marcas pertencem aos seus donos.
-- É titular de direitos? Fale com quem mantém a loja que distribui o arquivo. Se o endereço dela vem
-  no app, abra também uma [issue](https://github.com/grouland/NewBrew/issues).
+- É titular de direitos? Fale com quem mantém a loja que distribui o arquivo.
 
 ## Créditos e licença
 

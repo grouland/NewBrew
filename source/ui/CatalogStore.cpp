@@ -633,7 +633,7 @@ void CatalogStore::Scan(Source s) {
     if(!d.scan || d.stack.empty()) return;
     auto visit = [&](const Part &p) {
         if(p.state != State::Ready) return;
-        const std::string host = HostOf(p.catalog.empty() ? pinx::app::Config::DefaultPortsUrl() : p.catalog);
+        const std::string host = HostOf(p.catalog);
         for(const auto &f : p.folders) {
             if(d.scanned.size() >= kMaxScan) return;
             if(d.loaded.count(f->url) || HostOf(f->url) != host || !d.scanned.insert(f->url).second) continue;
@@ -736,15 +736,13 @@ void CatalogStore::Reload(Source s) {
 
     auto root = std::make_shared<Listing>();
     root->url = "/";
-    auto add = [&](const std::string &catalog, const std::string &url) {
+    auto add = [&](const std::string &url) {
         auto p = std::make_shared<Part>();
-        p->catalog = catalog;
-        p->url     = url;
+        p->catalog = p->url = url;
         root->parts.push_back(p);
         Fetch(s, p);
     };
-    if(s == Source::Ports && config_->default_ports) add("", pinx::app::Config::DefaultPortsUrl());
-    for(const auto &c : s == Source::Ports ? config_->ports : config_->games) if(c.enabled) add(c.url, c.url);
+    for(const auto &c : s == Source::Ports ? config_->ports : config_->games) if(c.enabled) add(c.url);
     Combine(*root);
     d.stack.push_back(root);
     StartJobs();
@@ -830,7 +828,6 @@ const CatalogStore::Part *CatalogStore::Root(Source s, const std::string &catalo
 }
 
 std::string CatalogStore::CatalogName(Source s, const std::string &catalog) const {
-    if(catalog.empty()) return pinx::i18n::tr("settings.default_server");
     std::unordered_map<std::string, int> used;
     for(const auto &c : s == Source::Ports ? config_->ports : config_->games) {
         const std::string name = c.name.empty() ? HostOf(c.url) : c.name;

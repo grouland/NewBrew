@@ -15,20 +15,6 @@ namespace {
 
 using json = nlohmann::json;
 
-// The open index of PortNX's author; "index.tfl", beside it, is encrypted.
-constexpr char kDefaultServer[] = "https://portnx.costelabr.com.br/index.json";
-
-// Store presets enter the list once, turned off. Removed entries stay removed.
-// Keep this order: new presets go at the end.
-struct DefaultStore { bool ports; const char *name, *url; };
-constexpr char kSakuraHome[] = "https://sakurashop.st/";
-constexpr char kSakuraIndex[] = "https://sakurashop.st/shop.json";
-constexpr DefaultStore kStores[] = {
-    {false, "Homebrew App Store", "https://switch.cdn.fortheusers.org/repo.json"},
-    {false, "Sakura Shop", kSakuraIndex},
-};
-
-
 // Up to 1.3.1 the data was in the folder of PortNX. Runs until there is a config.json
 // in the new one; what is already there is not touched.
 void MoveOldData() {
@@ -81,34 +67,6 @@ bool ReadSources(const json &j, const char *key, std::vector<CatalogSource> &lis
     for(const auto &s : j[key])
         AddSource(list, {TextField(s, "name"), TextField(s, "url"), TextField(s, "username"), TextField(s, "password"),
                          !(s.is_object() && s.contains("enabled") && s["enabled"].is_boolean()) || s["enabled"].get<bool>()});
-    return true;
-}
-
-std::string StoreKey(const std::string &url) {
-    auto address = SplitAddress(url);
-    for(char &c : address.host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return JoinAddress(address);
-}
-
-auto FindStore(std::vector<CatalogSource> &list, const std::string &url) {
-    return std::find_if(list.begin(), list.end(), [&](const CatalogSource &s) { return StoreKey(s.url) == url; });
-}
-
-
-void UpdateSakuraAddress(Config &c) {
-    auto old = FindStore(c.games, kSakuraHome);
-    if(old != c.games.end() && FindStore(c.games, kSakuraIndex) == c.games.end()) old->url = kSakuraIndex;
-}
-
-bool AddDefaultStores(Config &c) {
-    constexpr int kCount = static_cast<int>(std::size(kStores));
-    if(c.default_stores >= kCount) return false;
-    for(int i = std::max(0, c.default_stores); i < kCount; ++i) {
-        const auto &store = kStores[i];
-        auto &list = store.ports ? c.ports : c.games;
-        if(FindStore(list, store.url) == list.end()) list.push_back({store.name, store.url, {}, {}, false});
-    }
-    c.default_stores = kCount;
     return true;
 }
 
@@ -183,19 +141,13 @@ Config Config::Load() {
     MoveOldData();
     Config c;
     std::ifstream in(Path());
-    if(!in.is_open()) { AddDefaultStores(c); return c; }
-    bool read = false;
-    bool migrate_sakura = false;
+    if(!in.is_open()) return c;
     try {
         json j;
         in >> j;
         if(!ReadSources(j, "games_sources", c.games)) AddSource(c.games, {"", TextField(j, "games_url")});
 
-        if(ReadSources(j, "ports_sources", c.ports)) {
-            if(j.contains("default_ports") && j["default_ports"].is_boolean())
-                c.default_ports = j["default_ports"].get<bool>();
-        } else {
-            // One address per tab. Without an own one nothing loads: the default server starts off.
+        if(!ReadSources(j, "ports_sources", c.ports)) {
             std::string url = TextField(j, "server_url");
             if(url.empty() && j.contains("servers") && j["servers"].is_array() && !j["servers"].empty())
                 url = TextField(j["servers"][0], "url");
@@ -211,21 +163,11 @@ Config Config::Load() {
         c.discover = TextField(j, "discover");
         if(j.contains("language") && j["language"].is_string())
             c.language = j["language"].get<std::string>();
-        if(j.contains("default_stores") && j["default_stores"].is_number_integer())
-            c.default_stores = j["default_stores"].get<int>();
-        migrate_sakura = j.is_object() && (!j.contains("sakura_index_migrated") || j["sakura_index_migrated"] != true);
-        read = true;
     }
     catch(...) {}
     if(c.language.empty()) c.language = "pt-BR";
-    in.close();
-    // A file that could not be read stays as it is.
-    if(migrate_sakura) UpdateSakuraAddress(c);
-    if((AddDefaultStores(c) || migrate_sakura) && read) c.Save();
     return c;
 }
-
-std::string Config::DefaultPortsUrl() { return kDefaultServer; }
 
 bool Config::Save() const {
     std::error_code ec;
@@ -233,17 +175,14 @@ bool Config::Save() const {
 
     json j;
     // The single addresses are still written for versions that only know them.
-    j["server_url"]      = default_ports ? std::string() : FirstUrl(ports);
+    j["server_url"]      = FirstUrl(ports);
     j["games_url"]       = FirstUrl(games);
     j["games_sources"]   = ToJson(games);
     j["ports_sources"]   = ToJson(ports);
-    j["default_ports"]   = default_ports;
     j["install_to_nand"] = install_to_nand;
     j["delete_after_install"] = delete_after_install;
     j["language"]        = language;
     j["notice_seen"]     = notice_seen;
-    j["default_stores"]  = default_stores;
-    j["sakura_index_migrated"] = true;
     if(!discover.empty()) j["discover"] = discover;
 
     std::ofstream out(Path(), std::ios::trunc);

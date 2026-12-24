@@ -198,7 +198,6 @@
         "lang_ptbr": "Português (BR)",
         "games_catalog": "Stores of the Games tab",
         "ports_catalog": "Stores of the Ports tab",
-        "default_server": "Ports catalog",
         "not_set": "Not set up",
         "none_on": "No store enabled",
         "sd_card": "SD card",
@@ -212,7 +211,6 @@
         "edit_catalog": "Change store or catalog",
         "catalog_name": "Title",
         "repeated": "This address is already on the list.",
-        "default_help": "Catalog of PortNX's author",
         "on": "On",
         "off": "Off",
         "remove_title": "Remove the catalog?",
@@ -268,9 +266,9 @@
     },
     "notice": {
         "title": "Before you start",
-        "text": "NewBrew does not support piracy and hosts no games: it is only a launcher. The stores belong to third parties. Those already in the list come turned off, as examples of how to add one. Using them or others is your decision and responsibility.",
+        "text": "NewBrew does not support piracy and hosts no games: it is only a launcher. It comes with no stores. Those you add belong to third parties, and using them is your decision and responsibility.",
         "ok": "Got it",
-        "short": "The stores belong to third parties, and NewBrew does not check what they offer. Those already in the list come turned off, as examples of how to add one: using them or others is your decision. The app hosts no games and does not support piracy."
+        "short": "The stores belong to third parties, and NewBrew does not check what they offer. Adding and using each one is your decision. The app comes with no stores, hosts no games and does not support piracy."
     },
     "exit": {
         "title": "Exit NewBrew?",
