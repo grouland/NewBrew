@@ -2,6 +2,35 @@
   <img src=".github/readme/banner.png" alt="NewBrew, baseado no PortNX" width="100%">
 </p>
 
+<h3 align="center">🍺 Gostou? Pague uma cerveja para o projeto</h3>
+
+<p align="center">
+  O NewBrew é gratuito, de código aberto e feito nas horas vagas.<br>
+  Se ele é útil para você e quiser ajudar no desenvolvimento, qualquer valor é bem-vindo.
+</p>
+
+<p align="center">
+  <img src=".github/readme/pix.svg" alt="QR Code Pix para apoiar o NewBrew" width="200"><br>
+  <sub>Aponte a câmera do app do seu banco</sub>
+</p>
+
+<details>
+<summary><b>Está no celular? Use o Pix copia e cola</b></summary>
+<br>
+
+```text
+00020126580014BR.GOV.BCB.PIX0136df0545c2-33e3-465b-aba4-e50803ed87cd5204000053039865802BR5921RAFAEL DO COUTO LOPES6006GUAIBA62070503***6304A194
+```
+
+</details>
+
+<p align="center">
+  <sub>A doação é opcional e não libera nada a mais: o app é igual para todos.<br>
+  Não pode doar? Uma ⭐ no repositório ou uma <a href="https://github.com/grouland/NewBrew/issues">sugestão</a> também ajuda. Obrigado!</sub>
+</p>
+
+---
+
 <p align="center">
   <b>Sua loja de homebrew no Switch.</b><br>
   Homebrew de Nintendo Switch para navegar, buscar e instalar a partir do <b>seu próprio</b> catálogo.
@@ -22,13 +51,19 @@
 > A base de catálogo, download e instalação é do app original; este fork refaz a interface e
 > acrescenta recursos. Não é uma versão oficial: não peça ajuda sobre ele ao autor do PortNX.
 
+> [!WARNING]
+> **O NewBrew não apoia a pirataria.** Ele é só um launcher: não hospeda jogos nem mantém servidores
+> de jogos. Tudo o que aparece nele vem de lojas e catálogos de terceiros, que o projeto não
+> administra nem confere.
+>
+> **As lojas que já vêm na lista, de Jogos e de Portados, estão desativadas** e servem de exemplo de
+> como cadastrar. Usar essas ou outras é decisão e responsabilidade de quem usa o app. Use só
+> conteúdo que você tem direito de usar.
+
 > [!NOTE]
-> Este projeto não hospeda jogos. A aba Portados já vem com o catálogo público do autor do
-> PortNX, que pode ser desligado em Ajustes. Na aba Jogos, a
-> [Homebrew App Store](https://hb-app.store/switch), de programas gratuitos feitos pela
-> comunidade, já vem cadastrada, mas desativada: você decide se quer ligá-la. As lojas que vêm na
-> lista são de terceiros, e este projeto não as administra nem confere o que oferecem. Também dá
-> para [cadastrar a sua](#ativar-e-cadastrar-lojas). Use só conteúdo que você tem direito de usar.
+> Na aba Jogos, um exemplo é a [Homebrew App Store](https://hb-app.store/switch), de programas
+> gratuitos feitos pela comunidade. Na aba Portados, é o catálogo público do autor do PortNX.
+> Veja como [ativar ou cadastrar lojas](#ativar-e-cadastrar-lojas).
 
 ## Telas
 
@@ -159,6 +194,12 @@ Na tela de toque, um toque abre e arrastar rola.
 
 ## Ativar e cadastrar lojas
 
+O app não carrega nenhuma loja até você ativar uma.
+
+> [!WARNING]
+> Quem mantém cada loja responde pelo conteúdo dela. Antes de ativar ou cadastrar uma, confira se ela
+> tem autorização para distribuir o que oferece.
+
 Tudo fica em **Ajustes** (último ícone do topo) → **Lojas**. Cada aba, Jogos e Portados, tem a
 sua lista.
 
@@ -210,9 +251,11 @@ No GitHub, use o link comum da página do arquivo; o repositório precisa ser p�
   senha que não sirva para mais nada.
 - Não abrem: lojas criptografadas, lojas que só aceitam o próprio Tinfoil e endereços
   `gdrive:` e `1f:`.
-- Use só conteúdo que você tem direito de instalar.
 
 ## Montar um catálogo
+
+> [!WARNING]
+> Publique só arquivos seus ou que você tenha autorização para distribuir.
 
 Um catálogo é um arquivo JSON em um servidor que aceite downloads parciais
 (*HTTP Range*).
@@ -373,6 +416,18 @@ pacman -S --needed switch-sdl2 switch-sdl2_ttf switch-sdl2_image switch-sdl2_gfx
   switch-bzip2 switch-opusfile switch-curl switch-mbedtls switch-libzstd switch-zlib \
   switch-libarchive
 ```
+
+## Aviso legal
+
+- O NewBrew é um launcher gratuito e de código aberto. Não apoia nem incentiva a pirataria.
+- O projeto não hospeda jogos nem mantém servidores de jogos. As lojas e os catálogos são de
+  terceiros, que respondem pelo que disponibilizam.
+- As lojas que já vêm na lista estão desativadas e servem de exemplo de cadastro. Ativar essas ou
+  cadastrar outras é decisão do usuário final.
+- O uso é de responsabilidade de quem instala. Respeite os direitos autorais e as leis do seu país.
+- O projeto não tem vínculo com a Nintendo. Nomes, capas e marcas pertencem aos seus donos.
+- É titular de direitos? Fale com quem mantém a loja que distribui o arquivo. Se o endereço dela vem
+  no app, abra também uma [issue](https://github.com/grouland/NewBrew/issues).
 
 ## Créditos e licença
 

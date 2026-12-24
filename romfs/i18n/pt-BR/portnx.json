@@ -255,7 +255,7 @@
         "stores_text": "De onde vêm os itens que aparecem no app. Cada aba tem as suas lojas.",
         "add_help": "Você vai precisar do endereço da loja",
         "which_tab": "Em qual aba?",
-        "which_tab_text": "Escolha onde os itens da nova loja vão aparecer.",
+        "which_tab_text": "Escolha onde os itens da nova loja vão aparecer. O conteúdo é de responsabilidade de quem mantém a loja: use só o que você tem direito de usar.",
         "dest_title": "Onde instalar",
         "dest_text": "Vale para os próximos itens colocados na fila.",
         "sd_help": "Recomendado: costuma ter mais espaço",
@@ -265,6 +265,12 @@
         "about_text": "Cliente de lojas e catálogos para o Nintendo Switch.",
         "about_license": "Software livre, sob a licença GPL-3.0. Código em:",
         "version": "Versão {0}"
+    },
+    "notice": {
+        "title": "Antes de começar",
+        "text": "O NewBrew não apoia a pirataria e não hospeda jogos: é só um launcher. As lojas são de terceiros. As que já vêm na lista vêm desativadas e servem de exemplo de cadastro. Usar essas ou outras é decisão e responsabilidade sua.",
+        "ok": "Entendi",
+        "short": "As lojas são de terceiros, e o NewBrew não confere o que oferecem. As que já vêm na lista vêm desativadas e servem de exemplo de cadastro: usar essas ou outras é decisão sua. O app não hospeda jogos nem apoia a pirataria."
     },
     "exit": {
         "title": "Sair do NewBrew?",

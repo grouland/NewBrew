@@ -195,11 +195,10 @@ Config Config::Load() {
             if(j.contains("default_ports") && j["default_ports"].is_boolean())
                 c.default_ports = j["default_ports"].get<bool>();
         } else {
-            // One address per tab: an own one took the place of the default server.
+            // One address per tab. Without an own one nothing loads: the default server starts off.
             std::string url = TextField(j, "server_url");
             if(url.empty() && j.contains("servers") && j["servers"].is_array() && !j["servers"].empty())
                 url = TextField(j["servers"][0], "url");
-            c.default_ports = url.empty();
             AddSource(c.ports, {"", url});
         }
 
@@ -207,6 +206,8 @@ Config Config::Load() {
             c.install_to_nand = j["install_to_nand"].get<bool>();
         if(j.contains("delete_after_install") && j["delete_after_install"].is_boolean())
             c.delete_after_install = j["delete_after_install"].get<bool>();
+        if(j.contains("notice_seen") && j["notice_seen"].is_boolean())
+            c.notice_seen = j["notice_seen"].get<bool>();
         c.discover = TextField(j, "discover");
         if(j.contains("language") && j["language"].is_string())
             c.language = j["language"].get<std::string>();
@@ -240,6 +241,7 @@ bool Config::Save() const {
     j["install_to_nand"] = install_to_nand;
     j["delete_after_install"] = delete_after_install;
     j["language"]        = language;
+    j["notice_seen"]     = notice_seen;
     j["default_stores"]  = default_stores;
     j["sakura_index_migrated"] = true;
     if(!discover.empty()) j["discover"] = discover;

@@ -484,6 +484,7 @@ void SettingsTab::DrawPanel(Canvas &c) {
     c.TextFit(kPanelX, 250, 1356, tr(kTitles[section_][1]), kSmall, kText2);
     if(section_ == Update) { DrawUpdate(c, 312); return; }
     if(section_ == About) { DrawAbout(c, 312); return; }
+    if(section_ == Stores) c.TextWrap(kPanelX, 708, 1356, 3, tr("notice.short"), kSmall, kText2);
 
     const auto all = Options();
     for(s32 i = 0; i < static_cast<s32>(all.size()); ++i) {
@@ -556,6 +557,7 @@ void SettingsTab::DrawAbout(Canvas &c, s32 y) {
     c.TextFit(b.x + 40, b.y + 212, 1276, tr("settings.about_help"), kBody, kText);
     c.TextFit(b.x + 40, b.y + 264, 1276, tr("settings.about_license"), kSmall, kText2);
     c.TextFit(b.x + 40, b.y + 312, 1276, "github.com/grouland/NewBrew", kSmall, kText2);
+    c.TextWrap(kPanelX, b.y + b.h + 32, 1356, 4, tr("notice.text"), kSmall, kText2);
 }
 
 void SettingsTab::DrawList(Canvas &c) {
