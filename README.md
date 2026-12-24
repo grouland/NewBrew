@@ -26,8 +26,9 @@
 > Este projeto não hospeda jogos. A aba Portados já vem com o catálogo público do autor do
 > PortNX, que pode ser desligado em Ajustes. Na aba Jogos, a
 > [Homebrew App Store](https://hb-app.store/switch), de programas gratuitos feitos pela
-> comunidade, já vem cadastrada, mas desativada: você decide se quer ligá-la. Também dá para
-> acrescentar o endereço da sua loja. Use só conteúdo que você tem direito de usar.
+> comunidade, já vem cadastrada, mas desativada: você decide se quer ligá-la. As lojas que vêm na
+> lista são de terceiros, e este projeto não as administra nem confere o que oferecem. Também dá
+> para [cadastrar a sua](#ativar-e-cadastrar-lojas). Use só conteúdo que você tem direito de usar.
 
 ## Telas
 
@@ -114,7 +115,7 @@ app tem menos memória.
 
 **Escolha as lojas.** Para ligar a Homebrew App Store, vá até **Ajustes** (último ícone
 do topo) → **Lojas** → **Lojas da aba Jogos**, abra a loja, mude **Ativada** para **Sim** e
-salve. Para acrescentar outra, use **Adicionar loja ou catálogo**, diga em qual aba os itens devem aparecer e informe o endereço.
+salve com **X**. Para acrescentar outra, veja [Ativar e cadastrar lojas](#ativar-e-cadastrar-lojas).
 Um jogo que está em vários catálogos aparece uma vez só, e você escolhe de qual
 baixar, comparando versão e tamanho.
 
@@ -156,66 +157,126 @@ Na tela de toque, um toque abre e arrastar rola.
   <img src=".github/readme/filtros.jpg" alt="Painel de filtros por gênero e região" width="80%">
 </p>
 
-## Adicionar uma loja
+## Ativar e cadastrar lojas
 
-Em **Ajustes → Lojas**, escolha **Adicionar loja ou catálogo** e a aba em que os itens devem
-aparecer. Os campos são os mesmos do Tinfoil; preencha e aperte **X** para salvar. Valem lojas no
-formato de índice do Tinfoil e catálogos em JSON.
+Tudo fica em **Ajustes** (último ícone do topo) → **Lojas**. Cada aba, Jogos e Portados, tem a
+sua lista.
 
-| Campo | O que informar |
+### Ativar uma loja que já está na lista
+
+Exemplo com a Homebrew App Store, que vem desativada:
+
+1. Abra **Ajustes → Lojas → Lojas da aba Jogos**.
+2. Escolha **Homebrew App Store** e aperte **A**.
+3. Desça até **Ativada** e aperte **A** para mudar de **Não** para **Sim**.
+4. Aperte **X** para salvar. Os itens aparecem na aba **Jogos**.
+
+Para desativar, faça o mesmo e deixe em **Não**: a loja continua na lista, sem ser carregada. O
+catálogo do autor do PortNX se liga e desliga com **A**, em **Lojas da aba Portados**.
+
+### Cadastrar uma loja ou um JSON
+
+1. Em **Ajustes → Lojas**, escolha **Adicionar loja ou catálogo**.
+2. Diga em qual aba os itens devem aparecer: **Jogos** ou **Portados**.
+3. Em **Host**, digite o endereço inteiro. O app separa o protocolo, a porta e o caminho.
+4. Se quiser, preencha **Título**. Se a loja pedir login, preencha **Usuário** e **Senha**.
+5. Aperte **X** para salvar.
+
+Uma loja no formato do Tinfoil e um arquivo JSON seu são cadastrados do mesmo jeito. Exemplos
+fictícios de como o endereço se divide nos campos:
+
+| O que você tem | Endereço | Protocolo | Host | Porta | Caminho |
+|---|---|---|---|---|---|
+| Loja em um site | `https://loja.exemplo.com` | `https` | `loja.exemplo.com` | | `/` |
+| JSON em um site | `https://exemplo.com/switch/catalogo.json` | `https` | `exemplo.com` | | `/switch/catalogo.json` |
+| JSON no seu computador | `http://192.168.0.10:8080/catalogo.json` | `http` | `192.168.0.10` | `8080` | `/catalogo.json` |
+| JSON no GitHub | `https://github.com/usuario/repositorio/blob/main/catalogo.json` | `https` | `github.com` | | `/usuario/repositorio/blob/main/catalogo.json` |
+
+No GitHub, use o link comum da página do arquivo; o repositório precisa ser público.
+
+### Organizar a lista
+
+| Botão | O que faz na loja escolhida |
 |---|---|
-| Protocolo | `https` ou `http` |
-| Host | O servidor, como `loja.exemplo.com`. Se colar o endereço inteiro, os outros campos se preenchem |
-| Porta | Só se for diferente da usual |
-| Caminho | Pasta ou arquivo do índice, como `/tinfoil.json` |
-| Usuário e Senha | Só se a loja pedir login |
-| Título | O nome que aparece no app; opcional |
-| Ativada | "Não" mantém a loja na lista sem carregá-la |
+| **A** | Altera os dados, ativa ou desativa |
+| **Y** | Renomeia |
+| **X** | Remove |
+| **ZL** / **ZR** | Muda a ordem: num item repetido, valem os dados da primeira loja |
 
-- Com vários catálogos, **ZL** e **ZR** mudam a ordem: num item repetido, valem os dados do primeiro.
+### Bom saber
+
 - A busca entra sozinha nas pastas do catálogo, desde que estejam no mesmo servidor.
-- Um JSON no GitHub pode ser informado pelo link comum da página do arquivo.
-- O NewBrew não traz lojas de jogos. Use só conteúdo que você tem o direito de instalar.
-- A senha fica em texto puro no cartão SD e o app não confere o certificado HTTPS: use uma
+- A senha fica em texto puro no cartão SD e o app não confere o certificado HTTPS da loja: use uma
   senha que não sirva para mais nada.
 - Não abrem: lojas criptografadas, lojas que só aceitam o próprio Tinfoil e endereços
   `gdrive:` e `1f:`.
+- Use só conteúdo que você tem direito de instalar.
 
 ## Montar um catálogo
 
 Um catálogo é um arquivo JSON em um servidor que aceite downloads parciais
-(*HTTP Range*). O mínimo é a lista de arquivos:
+(*HTTP Range*).
+
+### Exemplo mínimo
+
+Salve como `catalogo.json`, na mesma pasta dos arquivos. Os endereços podem ser relativos ao
+JSON, como aqui, ou completos, com `https://`:
 
 ```json
 {
   "files": [
-    { "url": "https://example.com/0500000000001000.nsp", "size": 1234567890 }
+    "meu-app.nro",
+    { "url": "0500000000001000.nsp", "size": 1234567890 }
   ]
 }
 ```
 
-Para mostrar nome, capa e detalhes, ponha o **title ID** (16 dígitos hexadecimais) no
-nome do arquivo, como em `0500000000001000.nsp` ou `Meu jogo [0500000000001000][v0].nsp`, e
-descreva-o em `titledb`. Se o endereço não termina no nome do arquivo, acrescente-o depois
-de `#`:
+`size` é o tamanho em bytes.
+
+### Testar no seu computador
+
+1. Na pasta do `catalogo.json`, com o [Node.js](https://nodejs.org) instalado, rode
+   `npx http-server -p 8080`. A pasta fica visível para a sua rede enquanto ele estiver aberto.
+2. Descubra o IP do computador, por exemplo `192.168.0.10`. O console precisa estar na mesma rede.
+3. No NewBrew, cadastre `http://192.168.0.10:8080/catalogo.json`, trocando pelo seu IP.
+
+### Exemplo com nome, capa e pasta
+
+Ponha o **title ID** (16 dígitos hexadecimais) no nome do arquivo, como em
+`0500000000001000.nsp` ou `Meu jogo [0500000000001000][v0].nsp`, e descreva-o em `titledb`. Se o
+endereço não termina no nome do arquivo, acrescente-o depois de `#`, como no segundo item:
 
 ```json
 {
   "files": [
-    { "url": "https://example.com/0500000000001000.nsp", "size": 1234567890 }
+    { "url": "https://exemplo.com/0500000000001000.nsp", "size": 1234567890 },
+    { "url": "https://exemplo.com/baixar?id=2#Outro app [0500000000002000][v0].nsp", "size": 987654321 }
+  ],
+  "directories": [
+    "https://exemplo.com/ferramentas.json"
   ],
   "titledb": {
     "0500000000001000": {
       "name": "Meu homebrew",
-      "iconUrl": "https://example.com/capa.jpg",
+      "iconUrl": "https://exemplo.com/capa.jpg",
+      "version": "1.0.0",
       "genre": "Aventura",
       "publisher": "Minha equipe",
+      "region": "BR",
       "releaseDate": 20260214,
       "description": "Texto exibido em Detalhes."
     }
   }
 }
 ```
+
+| Campo | Para que serve |
+|---|---|
+| `files` | Os arquivos: só o endereço, ou `url` e `size` |
+| `directories` | Outros catálogos, que aparecem como pastas |
+| `titledb` | Dados de cada title ID; todos os campos são opcionais. `releaseDate` é `AAAAMMDD` |
+
+### Formatos aceitos
 
 O que acontece com cada formato:
 
