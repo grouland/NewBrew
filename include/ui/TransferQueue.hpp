@@ -79,6 +79,9 @@ class TransferQueue {
         // kept to continue later, unless |delete_file|.
         void Cancel(const TransferRef &t, bool delete_file = false);
         void CancelAll();
+        // What was pending when the app closed goes back to the line; returns how many.
+        std::size_t Restore();
+        void Keep();  // on the way out, before CancelAll()
         void Stop() { archives_.shutdown(); }  // before the services are closed
 
         // Files on the card, except the ones in use.
@@ -113,8 +116,13 @@ class TransferQueue {
         pinx::install::ArchiveInstaller  archives_;
         std::vector<TransferRef>         items_;    // oldest first
         bool                             hold_ = false;
+        std::string                      kept_;     // addresses in the file, in order
+        double                           opened_ = 0;
+        bool                             leaving_ = false;
         std::array<Lane, 2>              lanes_;    // 0 = install, 1 = download
 
+        std::string PendingUrls() const;
+        void Write() const;
         void PollInstall(Lane &lane);
         void PollDownload(Lane &lane);
         void PollArchive(Lane &lane);

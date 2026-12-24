@@ -43,7 +43,7 @@ MainLayout::MainLayout(MainApplication *app)
 {
     this->SetBackgroundColor(kBg);
 
-    const Services sv{app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, this};
+    const Services sv = Shared();
     tabs_[0] = std::make_unique<DiscoverTab>(sv);
     tabs_[1] = std::make_unique<BrowseTab>(sv, Source::Games);
     tabs_[2] = std::make_unique<BrowseTab>(sv, Source::Ports);
@@ -64,10 +64,15 @@ MainLayout::MainLayout(MainApplication *app)
     });
 }
 
+Services MainLayout::Shared() {
+    return {app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, &updater_, this};
+}
+
 // ---- Shell --------------------------------------------------------------------
 
 void MainLayout::GoTo(Tab tab) {
     const bool details = in_details_;
+    if(details) details_->Close();
     in_details_ = false;
     if(tab == tab_) {
         if(details) Enter(0, -22);
@@ -87,6 +92,7 @@ void MainLayout::OpenDetails(const EntryRef &entry) {
 }
 
 void MainLayout::CloseDetails() {
+    details_->Close();
     in_details_ = false;
     Enter(0, -22);
 }
@@ -105,7 +111,7 @@ void MainLayout::Toast(const std::string &text) {
 void MainLayout::LanguageChanged() {
     pinx::i18n::Init(app_->GetConfig()->language);
     // Discover and Search keep translated row titles.
-    const Services sv{app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, this};
+    const Services sv = Shared();
     tabs_[0] = std::make_unique<DiscoverTab>(sv);
     tabs_[3] = std::make_unique<SearchTab>(sv);
 }
@@ -127,6 +133,15 @@ u64 MainLayout::Repeated(u64 kd, u64 kh) {
 
 void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     if(closing_) return;
+    if(!restored_) {
+        restored_ = true;
+        if(const std::size_t n = queue_.Restore()) notice_ = (n == 1 ? tr("dl.restored_one") : trf("dl.restored", {std::to_string(n)}));
+        const std::string update = pinx::app::Updater::TakeResult();
+        if(update == "ok") notice_ = trf("update.done", {APP_VERSION});
+        else if(!update.empty()) notice_ = tr(update == "failed" ? "update.not_replaced" : "update.elsewhere");
+    }
+    // The first frames are slow: a notice would be over before anyone saw it.
+    if(!notice_.empty() && ++frames_ > 30) { Toast(notice_); notice_.clear(); }
 #ifdef PNX_TEST_INPUT
     TestInput::Get().Next(kd, kh, tp);
 #endif
@@ -149,7 +164,20 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
                                   : trf("library.remove_failed", {std::to_string(2000 + R_MODULE(end.rc)) + "-" + std::to_string(R_DESCRIPTION(end.rc))}));
     }
     queue_.SetHold(library_.Removing() != nullptr);
+    WatchUpdate();
     Current().Tick();
+}
+
+// The download goes on while the user is on another screen.
+void MainLayout::WatchUpdate() {
+    using State = pinx::app::Updater::State;
+    const State now = updater_.Get().state;
+    if(now == update_seen_) return;
+    if(update_seen_ == State::Downloading && tab_ != Tab::Settings) {
+        if(now == State::Ready) Toast(tr("update.ready_toast"));
+        else if(now == State::Failed) Toast(tr("update.failed_toast"));
+    }
+    update_seen_ = now;
 }
 
 void MainLayout::OnButtons(u64 k) {
@@ -157,7 +185,7 @@ void MainLayout::OnButtons(u64 k) {
     if(exit_open_) {
         if(k & (key::Left | key::Right)) exit_yes_ = (k & key::Left) != 0;
         else if(k & (key::B | HidNpadButton_Plus)) exit_open_ = false;
-        else if(k & key::A) { exit_open_ = false; if(exit_yes_) Exit(); }
+        else if(k & key::A) { exit_open_ = false; if(exit_yes_) ExitOrLaunch(); }
         return;
     }
     if(k & HidNpadButton_Plus) { AskExit(); return; }
@@ -199,7 +227,7 @@ void MainLayout::OnTouch(const pu::ui::TouchPoint &tp) {
 
 void MainLayout::OnTap(s32 x, s32 y) {
     if(exit_open_) {
-        if(kExitYes.Has(x, y)) { exit_open_ = false; Exit(); }
+        if(kExitYes.Has(x, y)) { exit_open_ = false; ExitOrLaunch(); }
         else if(kExitNo.Has(x, y) || !kDialog.Has(x, y)) exit_open_ = false;
         return;
     }
@@ -212,19 +240,56 @@ void MainLayout::OnTap(s32 x, s32 y) {
 // ---- Exit ---------------------------------------------------------------------
 
 void MainLayout::AskExit() {
+    launch_.reset();
+    update_ = false;
     if(queue_.PendingCount() == 0) { Exit(); return; }
     exit_open_ = true;
     exit_yes_  = false;
     exit_start_ = motion::Now();
 }
 
+void MainLayout::Launch(const EntryRef &title) {
+    if(queue_.PendingCount() == 0) { StartGame(title); return; }
+    AskExit();
+    launch_ = title;
+}
+
+void MainLayout::ApplyUpdate() {
+    if(queue_.PendingCount() == 0) {
+        pinx::app::Updater::Accept();
+        Exit();
+        return;
+    }
+    AskExit();
+    update_ = true;
+}
+
+void MainLayout::ExitOrLaunch() {
+    if(update_) pinx::app::Updater::Accept();
+    if(launch_) StartGame(launch_);
+    else Exit();
+}
+
+void MainLayout::StartGame(const EntryRef &title) {
+    // Asked before closing anything, so that a refusal leaves the app as it was.
+    const Result rc = LibraryStore::Launch(*title);
+    if(R_FAILED(rc)) {
+        Toast(trf("library.play_failed", {std::to_string(2000 + R_MODULE(rc)) + "-" + std::to_string(R_DESCRIPTION(rc))}));
+        return;
+    }
+    Exit();
+}
+
 void MainLayout::Exit() {
     closing_ = true;
+    queue_.Keep();
     queue_.CancelAll();
     // The threads use the network, which main() closes right after the window.
     catalog_.Stop();
+    details_->StopMetadata();
     covers_.Stop();
     library_.Stop();
+    updater_.Stop();
     queue_.Stop();
     app_->FadeOut();
     canvas_->Release();
@@ -342,10 +407,10 @@ void MainLayout::DrawExit(Canvas &c) {
     const Canvas::Layer pop(c, t, 0, 0, 0.94f + 0.06f * t, 960, 540);
     c.Shadow(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 22, 48, 0.6f);
     c.Glass(kDialog.x, kDialog.y, kDialog.w, kDialog.h, 22, 0.25f);
-    c.TextFit(608, 412, 704, tr("exit.title"), kTitle, kText);
+    c.TextFit(608, 412, 704, launch_ ? trf("library.play_title", {launch_->name}) : tr(update_ ? "update.exit_title" : "exit.title"), kTitle, kText);
     c.TextWrap(608, 484, 704, 2, tr("exit.text"), kBody, kText);
-    DrawButton(c, kExitYes, tr("exit.yes"), ButtonStyle::Secondary, exit_yes_);
-    DrawButton(c, kExitNo, tr("exit.no"), ButtonStyle::Primary, !exit_yes_);
+    DrawButton(c, kExitYes, tr(launch_ ? "library.play" : update_ ? "update.exit_yes" : "exit.yes"), ButtonStyle::Secondary, exit_yes_);
+    DrawButton(c, kExitNo, tr(launch_ || update_ ? "hints.cancel" : "exit.no"), ButtonStyle::Primary, !exit_yes_);
 }
 
 }

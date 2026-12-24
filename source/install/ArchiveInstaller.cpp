@@ -25,7 +25,7 @@ namespace {
 constexpr std::size_t   kChunk      = 512 * 1024;
 constexpr std::uint64_t kMargin     = 64ull * 1024 * 1024;
 constexpr const char   *kCard       = "sdmc:/";
-constexpr const char   *kTempFolder = "sdmc:/switch/PortNX/downloads/unpack";
+constexpr const char   *kTempFolder = "sdmc:/switch/NewBrew/downloads/unpack";
 
 std::string Lower(std::string s) {
     for(char &c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -334,6 +334,12 @@ bool ProtectedPath(const std::string &path) {
     return false;
 }
 
+// Part of a module of the custom firmware, also inside another folder. Its "exefs.nsp"
+// is not a game.
+bool SystemFile(const std::string &name) {
+    return ProtectedPath(name) || Lower("/" + name).find("/atmosphere/") != std::string::npos;
+}
+
 // Files over 4 GB only fit a FAT32 card when created in parts by the system.
 static bool Reserve(const std::string &path, std::uint64_t size) {
     std::remove(path.c_str());
@@ -509,7 +515,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
 
     // Packages: one at a time, so only the largest needs room to be unpacked.
     std::vector<const Item *> packages;
-    for(const auto &e : files) if(IsPackage(e.name)) packages.push_back(&e);
+    for(const auto &e : files) if(IsPackage(e.name) && !SystemFile(e.name)) packages.push_back(&e);
     if(!packages.empty()) {
         std::string warnings;
         parts.store(static_cast<std::uint32_t>(packages.size()));
@@ -559,11 +565,17 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     auto any = [&](const std::string &prefix) {
         return std::any_of(files.begin(), files.end(), [&](const auto &e) { return Lower(e.name).rfind(Lower(prefix), 0) == 0; });
     };
-    const auto nro = std::find_if(files.begin(), files.end(), [](const auto &e) { return ExtensionOf(e.name) == "nro"; });
+    const auto nro = std::find_if(files.begin(), files.end(), [](const auto &e) { return ExtensionOf(e.name) == "nro" && !SystemFile(e.name); });
     std::string strip, base, folder;
     if(any("switch/")) folder = "switch";
     else if(!top.empty() && any(top + "switch/")) { strip = top; folder = "switch"; }
-    else if(nro == files.end()) return State::Done;  // nothing to install
+    else if(nro == files.end()) {  // nothing to install
+        if(std::any_of(files.begin(), files.end(), [](const auto &e) { return SystemFile(e.name); })) {
+            std::lock_guard<std::mutex> lk(str_mtx);
+            warning = "it only has system folders, which are not unpacked; the file was kept";
+        }
+        return State::Done;
+    }
     else if(!top.empty() && !ProtectedPath("switch/" + top)) { base = "switch/"; folder = base + top.substr(0, top.size() - 1); }
     else { folder = "switch/" + FolderName(req.path); base = folder + "/"; }
 
@@ -575,7 +587,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         const std::string path = base + e.name.substr(strip.size());
         if(!SafePath(path)) return Fail("unsafe path in the archive: " + e.name);
         if(path.find('/') == std::string::npos) continue;  // notes beside the folders
-        if(ProtectedPath(path)) { skipped = true; continue; }
+        if(ProtectedPath(path) || SystemFile(e.name)) { skipped = true; continue; }
         jobs.push_back({&e, path});
         bytes += e.size;
     }

@@ -9,16 +9,19 @@
 #include <SDL2/SDL_image.h>
 #include <pu/Plutonium>
 
+#include <catalog/IndexParser.hpp>
 #include <net/HttpClient.hpp>
 #include <ui/Motion.hpp>
 
 namespace pinx::ui {
 namespace {
 
-constexpr const char *kDir = "sdmc:/switch/PortNX/icons";
+constexpr const char *kDir = "sdmc:/switch/NewBrew/icons";
 constexpr std::size_t kMaxTextures = 72;           // about 24 MB of thumbnails
+constexpr std::size_t kMaxScreenshotTextures = 2;
 constexpr long        kMaxFile     = 16 * 1024 * 1024;
 constexpr std::uint32_t kRetryFrames = 60 * 30;
+constexpr s32 kBlurSide = 64, kScreenshotW = 1152, kScreenshotH = 648;
 
 std::string CachePath(const std::string &url) {
     std::uint64_t h = 14695981039346656037ULL;
@@ -43,26 +46,36 @@ std::string ReadFile(const std::string &path) {
     return out;
 }
 
-// Center square of the picture, averaged down to at most |side| pixels.
-bool Decode(const std::string &bytes, s32 side, s32 &w, s32 &h, std::vector<std::uint8_t> &rgba) {
-    if(bytes.empty()) return false;
+// Average down to the requested size. Covers use a center square; screenshots use the full image.
+bool Decode(const std::string &bytes, CoverStore::Size size, s32 &w, s32 &h, std::vector<std::uint8_t> &rgba) {
+    if(bytes.empty() || bytes.size() > kMaxFile) return false;
     SDL_Surface *raw = IMG_Load_RW(SDL_RWFromConstMem(bytes.data(), static_cast<int>(bytes.size())), 1);
     if(!raw) return false;
+    if(raw->w <= 0 || raw->h <= 0 || static_cast<s64>(raw->w) * raw->h > 16 * 1024 * 1024) {
+        SDL_FreeSurface(raw);
+        return false;
+    }
     SDL_Surface *s = SDL_ConvertSurfaceFormat(raw, SDL_PIXELFORMAT_RGBA32, 0);
     SDL_FreeSurface(raw);
     if(!s) return false;
 
+    const bool screenshot = size == CoverStore::Size::Screenshot;
     const s32 crop = std::min(s->w, s->h);
-    const s32 ox = (s->w - crop) / 2, oy = (s->h - crop) / 2;
-    const s32 out = std::min(crop, side);
-    if(out <= 0) { SDL_FreeSurface(s); return false; }
-    rgba.resize(static_cast<std::size_t>(out) * out * 4);
-    for(s32 y = 0; y < out; ++y) {
-        const s32 y0 = oy + static_cast<s32>(static_cast<s64>(y) * crop / out);
-        const s32 y1 = std::max(y0 + 1, oy + static_cast<s32>(static_cast<s64>(y + 1) * crop / out));
-        for(s32 x = 0; x < out; ++x) {
-            const s32 x0 = ox + static_cast<s32>(static_cast<s64>(x) * crop / out);
-            const s32 x1 = std::max(x0 + 1, ox + static_cast<s32>(static_cast<s64>(x + 1) * crop / out));
+    const s32 src_w = screenshot ? s->w : crop, src_h = screenshot ? s->h : crop;
+    const s32 ox = (s->w - src_w) / 2, oy = (s->h - src_h) / 2;
+    const s32 side = size == CoverStore::Size::Large ? 480 : size == CoverStore::Size::Blur ? kBlurSide : 288;
+    if(screenshot) {
+        const double scale = std::min({1.0, static_cast<double>(kScreenshotW) / src_w, static_cast<double>(kScreenshotH) / src_h});
+        w = std::max(1, static_cast<s32>(src_w * scale));
+        h = std::max(1, static_cast<s32>(src_h * scale));
+    } else w = h = std::min(crop, side);
+    rgba.resize(static_cast<std::size_t>(w) * h * 4);
+    for(s32 y = 0; y < h; ++y) {
+        const s32 y0 = oy + static_cast<s32>(static_cast<s64>(y) * src_h / h);
+        const s32 y1 = std::max(y0 + 1, oy + static_cast<s32>(static_cast<s64>(y + 1) * src_h / h));
+        for(s32 x = 0; x < w; ++x) {
+            const s32 x0 = ox + static_cast<s32>(static_cast<s64>(x) * src_w / w);
+            const s32 x1 = std::max(x0 + 1, ox + static_cast<s32>(static_cast<s64>(x + 1) * src_w / w));
             u32 sum[4] = {};
             for(s32 sy = y0; sy < y1; ++sy) {
                 const auto *p = static_cast<const Uint8 *>(s->pixels) + sy * s->pitch + x0 * 4;
@@ -70,16 +83,13 @@ bool Decode(const std::string &bytes, s32 side, s32 &w, s32 &h, std::vector<std:
                     for(int c = 0; c < 4; ++c) sum[c] += p[c];
             }
             const u32 n = static_cast<u32>((x1 - x0) * (y1 - y0));
-            auto *d = &rgba[(static_cast<std::size_t>(y) * out + x) * 4];
+            auto *d = &rgba[(static_cast<std::size_t>(y) * w + x) * 4];
             for(int c = 0; c < 4; ++c) d[c] = static_cast<std::uint8_t>(sum[c] / n);
         }
     }
     SDL_FreeSurface(s);
-    w = h = out;
     return true;
 }
-
-constexpr s32 kBlurSide = 64;
 
 // Three box passes, near a gaussian, and a bit more color: it is used as light.
 void Soften(std::vector<std::uint8_t> &rgba, s32 side) {
@@ -105,14 +115,14 @@ void Soften(std::vector<std::uint8_t> &rgba, s32 side) {
 }
 
 std::string KeyOf(const std::string &url, CoverStore::Size size) {
-    return (size == CoverStore::Size::Large ? "L" : size == CoverStore::Size::Blur ? "B" : "T") + url;
+    return (size == CoverStore::Size::Screenshot ? "S" : size == CoverStore::Size::Large ? "L" : size == CoverStore::Size::Blur ? "B" : "T") + url;
 }
 
 }
 
 CoverStore::CoverStore() {
     IMG_Init(IMG_INIT_JPG | IMG_INIT_PNG | IMG_INIT_WEBP);  // once, before the threads need it
-    mkdir("sdmc:/switch/PortNX", 0777);
+    mkdir("sdmc:/switch/NewBrew", 0777);
     mkdir(kDir, 0777);
     for(std::size_t i = 0; i < threads_.size(); ++i) {
         Result rc = threadCreate(&threads_[i], Worker, this, nullptr, 1024 * 1024, 0x2E, static_cast<int>(1 + i));
@@ -147,8 +157,16 @@ SDL_Texture *CoverStore::Get(const std::string &url, Size size) {
     const std::string key = KeyOf(url, size);
     Item &item = items_[key];
     item.used = frame_;
-    if(!item.tex && frame_ >= item.retry) wanted_.push_back({key, url, size == Size::Large ? 480 : size == Size::Blur ? kBlurSide : 288});
+    if(!item.tex && frame_ >= item.retry) {
+        if(size == Size::Screenshot) wanted_.insert(wanted_.begin(), {key, url, size});
+        else wanted_.push_back({key, url, size});
+    }
     return item.tex;
+}
+
+bool CoverStore::Failed(const std::string &url, Size size) const {
+    const auto it = items_.find(KeyOf(url, size));
+    return it != items_.end() && !it->second.tex && frame_ < it->second.retry;
 }
 
 float CoverStore::Fade(const std::string &url, Size size) const {
@@ -165,6 +183,11 @@ void CoverStore::EndFrame() {
         done_.erase(done_.begin(), done_.begin() + n);
     }
     for(auto &d : ready) {
+        if(d.key.starts_with('S')) {
+            const auto it = items_.find(d.key);
+            // The worker still caches the download, but upload only the screenshot being shown.
+            if(it == items_.end() || it->second.used != frame_) continue;
+        }
         Item &item = items_[d.key];
         if(item.tex) continue;
         if(d.w > 0) {
@@ -198,20 +221,24 @@ void CoverStore::EndFrame() {
     std::erase_if(items_, [this](const auto &p) {
         return !p.second.tex && p.second.used < frame_ && p.second.retry <= frame_;
     });
-    // Drop the oldest textures, never one shown in this frame.
-    std::size_t live = 0;
-    for(const auto &[k, item] : items_) live += item.tex != nullptr;
-    while(live > kMaxTextures) {
-        auto oldest = items_.end();
-        for(auto it = items_.begin(); it != items_.end(); ++it) {
-            if(it->second.tex && it->second.used < frame_ && (oldest == items_.end() || it->second.used < oldest->second.used))
-                oldest = it;
+    // Drop the oldest of each kind, never a texture shown in this frame.
+    const auto trim = [&](bool screenshot, std::size_t limit) {
+        std::size_t live = 0;
+        for(const auto &[k, item] : items_) live += item.tex && k.starts_with('S') == screenshot;
+        while(live > limit) {
+            auto oldest = items_.end();
+            for(auto it = items_.begin(); it != items_.end(); ++it) {
+                if(it->first.starts_with('S') == screenshot && it->second.tex && it->second.used < frame_ &&
+                   (oldest == items_.end() || it->second.used < oldest->second.used)) oldest = it;
+            }
+            if(oldest == items_.end()) return;
+            SDL_DestroyTexture(oldest->second.tex);
+            items_.erase(oldest);
+            --live;
         }
-        if(oldest == items_.end()) break;
-        SDL_DestroyTexture(oldest->second.tex);
-        items_.erase(oldest);
-        --live;
-    }
+    };
+    trim(true, kMaxScreenshotTextures);
+    trim(false, kMaxTextures);
     ++frame_;
 }
 
@@ -234,7 +261,7 @@ void CoverStore::Run() {
         Decoded out;
         out.key = req.key;
         const bool ok = Load(req, out);
-        if(ok && req.side == kBlurSide) Soften(out.rgba, out.w);
+        if(ok && req.size == Size::Blur) Soften(out.rgba, out.w);
         if(!ok) { out.w = out.h = 0; out.rgba.clear(); }
         std::lock_guard<std::mutex> lk(mtx_);
         busy_.erase(req.key);
@@ -250,19 +277,22 @@ bool CoverStore::Load(const Request &r, Decoded &out) {
         const Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, std::strtoull(r.url.c_str() + 6, nullptr, 16), data.get(), sizeof(*data), &size);
         if(R_FAILED(rc) || size <= sizeof(data->nacp)) return false;
         const std::size_t n = std::min<std::size_t>(size - sizeof(data->nacp), sizeof(data->icon));
-        return Decode(std::string(reinterpret_cast<const char *>(data->icon), n), r.side, out.w, out.h, out.rgba);
+        return Decode(std::string(reinterpret_cast<const char *>(data->icon), n), r.size, out.w, out.h, out.rgba);
     }
 
     const std::string path = CachePath(r.url);
-    if(Decode(ReadFile(path), r.side, out.w, out.h, out.rgba)) return true;
+    if(Decode(ReadFile(path), r.size, out.w, out.h, out.rgba)) return true;
 
     pinx::net::HttpOptions opts;
-    opts.verify_tls         = false;
+    opts.verify_tls         = r.size == Size::Screenshot || r.url.starts_with(pinx::catalog::kGameCoverCdn) ||
+                              r.url.starts_with("https://api.nlib.cc/nx/") ||
+                              r.url.starts_with("https://art.gametdb.com/switch/") ||
+                              r.url.starts_with("https://raw.githubusercontent.com/Langegen/switch-game-collection/");
     opts.timeout_ms         = 10000;
     opts.connect_timeout_ms = 5000;
     opts.cancel             = [this] { return stop_.load(); };
     const pinx::net::HttpResponse res = pinx::net::Get(r.url, opts);
-    if(!res.success || !Decode(res.body, r.side, out.w, out.h, out.rgba)) return false;
+    if(!res.success || !Decode(res.body, r.size, out.w, out.h, out.rgba)) return false;
 
     // Written aside and renamed, so closing the app never leaves half a file.
     const std::string tmp = path + "." + r.key.substr(0, 1);

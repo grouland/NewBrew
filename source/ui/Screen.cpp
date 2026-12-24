@@ -57,11 +57,13 @@ Canvas::Layer Rise(Canvas &c, double start, int i, float dy) {
 }
 
 void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, CoverStore::Size size) {
-    SDL_Texture *tex = covers.Get(e.icon_url, size);
-    float fade = covers.Fade(e.icon_url, size);
+    const bool alternate = !e.alternate_icon_url.empty() && (e.icon_url.empty() || covers.Failed(e.icon_url, size));
+    const std::string &url = alternate ? e.alternate_icon_url : e.icon_url;
+    SDL_Texture *tex = covers.Get(url, size);
+    float fade = covers.Fade(url, size);
     if(!tex || fade < 1) {
         // Under the large one while it loads: the thumbnail, or the placeholder.
-        SDL_Texture *thumb = size == CoverStore::Size::Large ? covers.Get(e.icon_url, CoverStore::Size::Thumb) : nullptr;
+        SDL_Texture *thumb = size == CoverStore::Size::Large ? covers.Get(url, CoverStore::Size::Thumb) : nullptr;
         if(thumb) c.Image(thumb, b.x, b.y, b.w, b.h, radius);
         else c.RoundRect(b.x, b.y, b.w, b.h, radius, kRaised);
     }
@@ -73,7 +75,7 @@ void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 
     } else if(b.w >= 100) {
         std::string f = e.format;
         for(char &ch : f) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        if(size != CoverStore::Size::Large || !covers.Get(e.icon_url, CoverStore::Size::Thumb))
+        if(size != CoverStore::Size::Large || !covers.Get(url, CoverStore::Size::Thumb))
             c.TextCenter(b.x, b.y, b.w, b.h, f, kBody, kText3);
     }
 }
@@ -217,6 +219,7 @@ std::string ErrorText(CatalogStore::Error error, const std::string &detail) {
         case CatalogStore::Error::Thread:  return tr("browse.thread_error");
         case CatalogStore::Error::Invalid: return tr("browse.invalid_index") + detail;
         case CatalogStore::Error::Login:   return tr("state.login_text") + (detail.empty() ? "" : " (" + detail + ")");
+        case CatalogStore::Error::Forbidden: return tr("state.forbidden_text") + (detail.empty() ? "" : " (" + detail + ")");
         case CatalogStore::Error::NoHost:  return tr("state.nohost_text");
         case CatalogStore::Error::Page:    return tr("state.page_text");
         default:                           return tr("browse.fetch_failed") + detail;

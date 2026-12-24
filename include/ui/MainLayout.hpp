@@ -33,6 +33,8 @@ private:
     CoverStore       covers_;
     TransferQueue    queue_;
     LibraryStore     library_;
+    pinx::app::Updater updater_;
+    pinx::app::Updater::State update_seen_ = pinx::app::Updater::State::Idle;
     std::array<std::unique_ptr<Screen>, kTabCount> tabs_;
     std::unique_ptr<DetailsTab> details_;
     Canvas::Ref      canvas_;
@@ -42,8 +44,12 @@ private:
 
     Tab  tab_ = Tab::Discover, previous_ = Tab::Discover;
     bool in_details_ = false;
-    bool exit_open_ = false, exit_yes_ = false, closing_ = false;
+    bool exit_open_ = false, exit_yes_ = false, closing_ = false, restored_ = false;
+    EntryRef launch_;  // the exit dialog is about starting this game
+    bool update_ = false;  // or about changing the version of the app
 
+    std::string notice_;      // of the last session, for when the app has opened
+    int         frames_ = 0;  // while it waits
     std::string toast_;
     double      toast_start_ = -100;
 
@@ -68,6 +74,8 @@ private:
     void GoBack() override { GoTo(previous_); }
     void OpenDetails(const EntryRef &entry) override;
     void CloseDetails() override;
+    void Launch(const EntryRef &title) override;
+    void ApplyUpdate() override;
     void Toast(const std::string &text) override;
     void LanguageChanged() override;
 
@@ -78,8 +86,12 @@ private:
     void OnTap(s32 x, s32 y);
     void OnTouch(const pu::ui::TouchPoint &tp);
     u64  Repeated(u64 kd, u64 kh);
+    Services Shared();
+    void WatchUpdate();
     void AskExit();
     void Exit();
+    void ExitOrLaunch();
+    void StartGame(const EntryRef &title);
 
     void Draw(Canvas &c);
     void Enter(float dx, float dy);

@@ -45,6 +45,8 @@ class LibraryStore {
 
         // NewBrew may be running in the place of a game, which cannot be removed.
         static bool IsRunning(const Entry &title);
+        // Asks the console to start the game. When it accepts, the app has to close.
+        static Result Launch(const Entry &title);
 
     private:
         State              state_ = State::Loading;

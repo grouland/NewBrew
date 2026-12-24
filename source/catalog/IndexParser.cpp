@@ -1,7 +1,10 @@
 #include <catalog/IndexParser.hpp>
 
+#include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdio>
+#include <fstream>
 #include <string_view>
 #include <unordered_map>
 
@@ -59,22 +62,6 @@ bool HasScheme(const std::string &url) {
 bool IsHttp(const std::string &url) {
     const std::string start = ToLower(url.substr(0, 8));
     return start.rfind("http://", 0) == 0 || start.rfind("https://", 0) == 0;
-}
-
-// Stores write names as they are; curl refuses an address with a space.
-std::string EscapeUrl(const std::string &url) {
-    static constexpr char kHex[] = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(url.size());
-    for(const char ch : url) {
-        const auto c = static_cast<unsigned char>(ch);
-        if(c <= 0x20 || c >= 0x7F || c == '"' || c == '<' || c == '>') {
-            out += '%';
-            out += kHex[c >> 4];
-            out += kHex[c & 15];
-        } else out += ch;
-    }
-    return out;
 }
 
 // Absolute address of |url|, or "" when it is not one this app can open.
@@ -139,6 +126,55 @@ std::string HexId(std::uint64_t id) {
     return out;
 }
 
+bool IsVersionTag(std::string_view tag) {
+    bool prefix = false;
+    if(tag.starts_with('V')) {
+        tag.remove_prefix(1);
+        prefix = true;
+    }
+    if(tag.empty() || (!prefix && tag != "0" && tag.size() < 5 && tag.find('.') == std::string_view::npos)) return false;
+    bool digit = false;
+    for(char c : tag) {
+        if(c >= '0' && c <= '9') digit = true;
+        else if(c == '.' && digit) digit = false;
+        else return false;
+    }
+    return digit;
+}
+
+bool IsPackageTag(std::string tag) {
+    tag = ToUpper(std::move(tag));
+    if(tag.size() == 16 && FindTitleId(tag) != 0) return true;
+    if(IsVersionTag(tag)) return true;
+    for(const char *label : {"BASE", "APP", "XCI", "US", "USA", "JP", "JPN", "EU", "EUR", "AS", "ASIA", "KR", "KOR", "BR", "WORLD"})
+        if(tag == label) return true;
+    return false;
+}
+
+bool IsSiteTag(std::string_view tag) {
+    const auto dot = tag.rfind('.');
+    if(dot == std::string_view::npos || dot == 0 || tag.size() - dot < 3) return false;
+    return std::all_of(tag.begin(), tag.end(), [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '-'; }) &&
+           std::all_of(tag.begin() + dot + 1, tag.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
+}
+
+std::unordered_map<std::uint64_t, std::string> ReadGameIcons() {
+    std::unordered_map<std::uint64_t, std::string> icons;
+    std::ifstream in("romfs:/title-icons.tsv");
+    for(std::string line; std::getline(in, line);) {
+        constexpr std::size_t hex_id_length = 16, icon_length = 64;
+        if(line.ends_with('\r')) line.pop_back();
+        if(line.size() != hex_id_length + 1 + icon_length || line[hex_id_length] != '\t') continue;
+        std::uint64_t id = 0;
+        const char *end = line.data() + hex_id_length;
+        const auto result = std::from_chars(line.data(), end, id, 16);
+        if(result.ec != std::errc{} || result.ptr != end) continue;
+        const auto hex = [](unsigned char c) { return std::isxdigit(c) != 0; };
+        if(std::all_of(line.begin() + hex_id_length + 1, line.end(), hex)) icons.emplace(id, line.substr(hex_id_length + 1));
+    }
+    return icons;
+}
+
 struct TitleMeta {
     std::string   name;
     std::uint64_t size = 0;
@@ -178,7 +214,8 @@ std::uint64_t DateField(const json &v, const char *key) {
         if(digits.size() != 8) return 0;
         try { return std::stoull(digits); } catch(...) { return 0; }
     }
-    return AsUint(v[key]);
+    const std::uint64_t day = AsUint(v[key]);
+    return day > 99991231 ? 0 : day;  // a digit too many
 }
 
 // Accepts either a plain "genre" string or a "category" array, the shape most
@@ -192,6 +229,47 @@ std::string GenreField(const json &v) {
         genre += c.get<std::string>();
     }
     return genre;
+}
+
+// The Homebrew App Store writes its line breaks as "\\n".
+std::string Lines(std::string s) {
+    for(std::size_t i = 0; (i = s.find("\\n", i)) != std::string::npos; ++i) s.replace(i, 2, "\n");
+    const auto from = s.find_first_not_of(" \t\r\n");
+    return from == std::string::npos ? "" : s.substr(from, s.find_last_not_of(" \t\r\n") + 1 - from);
+}
+
+// repo.json: each package is "zips/<name>.zip" beside it, with the files where they
+// go on the card. The addresses follow from the name.
+void ParsePackages(const json &list, const std::string &base_url, const GenreNames &genres, std::vector<CatalogItem> &out) {
+    for(const auto &p : list) {
+        if(!p.is_object()) continue;
+        const std::string id = StringField(p, "name");
+        if(id.empty() || id.find_first_of("/\\?#%") != std::string::npos || id.front() == '.') continue;
+        CatalogItem it;
+        it.url      = Resolve("zips/" + id + ".zip", base_url);
+        if(it.url.empty()) return;
+        it.icon_url = Resolve("packages/" + id + "/icon.png", base_url);
+        it.filename = SafeName(id + ".zip");
+        it.format   = "zip";
+        it.name     = Lines(StringField(p, "title"));
+        if(it.name.empty()) it.name = id;
+        it.version  = StringField(p, "version");
+        it.sha256   = ToLower(StringField(p, "sha256"));
+        if(it.sha256.size() != 64) it.sha256.clear();
+        if(p.contains("filesize")) it.size = AsUint(p["filesize"]) * 1024;  // rounded down
+        it.publisher   = StringField(p, "author");
+        it.description = Lines(StringField(p, "description"));
+        const std::string more = Lines(StringField(p, "details"));
+        if(!more.empty() && more != it.description) it.description += (it.description.empty() ? "" : "\n") + more;
+        const std::string category = StringField(p, "category");
+        const auto name = genres.find(category);
+        it.genre = name == genres.end() ? category : name->second;
+        // "25/02/2026"
+        const std::string day = StringField(p, "appCreated");
+        if(day.size() == 10 && day[2] == '/' && day[5] == '/')
+            it.release_date = DateField({{"d", day.substr(6) + day.substr(3, 2) + day.substr(0, 2)}}, "d");
+        out.push_back(std::move(it));
+    }
 }
 
 std::unordered_map<std::string, TitleMeta> ParseTitledb(const json &j) {
@@ -239,6 +317,21 @@ std::unordered_map<std::string, TitleMeta> ParseTitledb(const json &j) {
 
 }
 
+std::string EscapeUrl(const std::string &url) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(url.size());
+    for(const char ch : url) {
+        const auto c = static_cast<unsigned char>(ch);
+        if(c <= 0x20 || c >= 0x7F || c == '"' || c == '<' || c == '>') {
+            out += '%';
+            out += kHex[c >> 4];
+            out += kHex[c & 15];
+        } else out += ch;
+    }
+    return out;
+}
+
 std::string DirectUrl(const std::string &url) {
     const auto scheme = url.find("://");
     if(scheme == std::string::npos) return url;
@@ -278,12 +371,48 @@ std::uint64_t FindTitleId(const std::string &s) {
     return 0;
 }
 
-ParseResult ParseIndex(const std::string &body, const std::string &base_url) {
+std::string PackageTitle(const std::string &filename, const std::string &format) {
+    if(format != "nsp" && format != "nsz" && format != "xci" && format != "xcz") return filename;
+    const auto dot = filename.find_last_of('.');
+    if(dot == std::string::npos || ToLower(filename.substr(dot + 1)) != format) return filename;
+    std::string name = filename.substr(0, dot);
+    auto end = name.find_last_not_of(" \t");
+    if(end != std::string::npos && name[end] == ')') {
+        const auto start = name.rfind('(', end);
+        if(start != std::string::npos && IsSiteTag(std::string_view(name).substr(start + 1, end - start - 1)) &&
+           FindTitleId(name.substr(0, start)) != 0) {
+            name.erase(start);
+            end = name.find_last_not_of(" \t");
+        }
+    }
+    while(end != std::string::npos && name[end] == ']') {
+        const auto start = name.rfind('[', end);
+        if(start == std::string::npos) break;
+        if(IsPackageTag(name.substr(start + 1, end - start - 1))) name.erase(start, end - start + 1);
+        end = start == 0 ? std::string::npos : name.find_last_not_of(" \t", start - 1);
+    }
+    const auto first = name.find_first_not_of(" \t");
+    return first == std::string::npos ? filename : name.substr(first, name.find_last_not_of(" \t") - first + 1);
+}
+
+std::string GameCoverUrl(std::uint64_t title_id) {
+    if((title_id >> 56) != 1) return "";
+    static const auto icons = ReadGameIcons();  // accessed by catalog workers only
+    auto icon = icons.find(title_id);
+    if(icon == icons.end()) {
+        const auto suffix = title_id & 0xFFF;
+        if(suffix == 0x800) icon = icons.find(title_id ^ 0x800);  // update
+        else if(suffix > 0 && suffix < 0x800) icon = icons.find((title_id ^ 0x1000) & ~0xFFFULL);  // DLC
+    }
+    return icon == icons.end() ? "" : std::string(kGameCoverCdn) + icon->second + ".jpg";
+}
+
+ParseResult ParseIndex(const std::string &body, const std::string &base_url, const GenreNames &genres) {
     ParseResult r;
 
     json j;
     try {
-        j = json::parse(body);
+        j = json::parse(body, nullptr, true, true);  // stores written by hand have comments
     }
     catch(const std::exception &e) {
         r.error = std::string("invalid JSON: ") + e.what();
@@ -356,6 +485,8 @@ ParseResult ParseIndex(const std::string &body, const std::string &base_url) {
         }
     }
 
+    if(j.contains("packages") && j["packages"].is_array()) ParsePackages(j["packages"], base_url, genres, r.items);
+
     if(j.contains("files") && j["files"].is_array()) {
         for(const auto &f : j["files"]) {
             CatalogItem it;
@@ -405,6 +536,17 @@ ParseResult ParseIndex(const std::string &body, const std::string &base_url) {
             it.title_id = FindTitleId(plain);
             if(it.title_id == 0) it.title_id = FindTitleId(Unescape(BaseName(clean)));
             if(it.version.empty()) it.version = FindVersion(plain);
+            for(const char *k : {"tid", "title_id", "titleId"}) {
+                if(f.is_object() && f.contains(k)) {
+                    const auto &tv = f[k];
+                    if(tv.is_string()) {
+                        try { it.title_id = std::stoull(tv.get<std::string>(), nullptr, 16); } catch(...) {}
+                    } else if(tv.is_number_unsigned()) {
+                        it.title_id = tv.get<std::uint64_t>();
+                    }
+                    break;
+                }
+            }
             if(it.title_id != 0) {
                 const auto found = titledb.find(HexId(it.title_id));
                 if(found != titledb.end()) {
@@ -422,20 +564,9 @@ ParseResult ParseIndex(const std::string &body, const std::string &base_url) {
                     it.release_date = m.release_date;
                 }
             }
-            for(const char *k : {"tid", "title_id", "titleId"}) {
-                if(f.is_object() && f.contains(k)) {
-                    const auto &tv = f[k];
-                    if(tv.is_string()) {
-                        try { it.title_id = std::stoull(tv.get<std::string>(), nullptr, 16); } catch(...) {}
-                    } else if(tv.is_number_unsigned()) {
-                        it.title_id = tv.get<std::uint64_t>();
-                    }
-                    break;
-                }
-            }
-
             if(it.name.empty()) {
                 it.name = it.filename;
+                it.name_from_filename = true;
             }
             r.items.push_back(std::move(it));
         }

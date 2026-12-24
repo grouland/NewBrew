@@ -29,6 +29,7 @@ MainApplication::MainApplication(pu::ui::render::Renderer::Ref renderer)
 void MainApplication::OnLoad() {
     config_ = pinx::app::Config::Load();
     if(config_.language.empty()) config_.language = SystemLanguage();
+    if(!pinx::app::Config::Exists()) config_.Save();  // the data of PortNX is not looked for again
     pinx::i18n::Init(config_.language);
     layout_ = MainLayout::New(this);
     this->LoadLayout(layout_);

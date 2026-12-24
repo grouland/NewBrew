@@ -1,5 +1,5 @@
 #---------------------------------------------------------------------------------
-# PortNX — Nintendo Switch port browser and installer
+# NewBrew — Nintendo Switch store client, based on PortNX
 # Plutonium UI framework (SDL2)
 #---------------------------------------------------------------------------------
 .SUFFIXES:
@@ -17,8 +17,8 @@ include $(DEVKITPRO)/libnx/switch_rules
 #---------------------------------------------------------------------------------
 APP_TITLE   := NewBrew
 APP_AUTHOR  := grouland
-APP_VERSION := 1.3.1
-TARGET      := PortNX
+APP_VERSION := 1.4.6
+TARGET      := NewBrew
 APP_ICON    := $(CURDIR)/icon.jpg
 
 #---------------------------------------------------------------------------------
@@ -133,8 +133,8 @@ clean:
 release: $(TARGET).nro
 	@echo Creating release archive...
 	@rm -rf release_tmp
-	@mkdir -p release_tmp/switch/PortNX
-	@cp $(TARGET).nro release_tmp/switch/PortNX/$(TARGET).nro
+	@mkdir -p release_tmp/switch/$(TARGET)
+	@cp $(TARGET).nro release_tmp/switch/$(TARGET)/$(TARGET).nro
 	@cd release_tmp && zip -r ../$(TARGET)-v$(APP_VERSION).zip switch/
 	@rm -rf release_tmp
 	@echo Done: $(TARGET)-v$(APP_VERSION).zip

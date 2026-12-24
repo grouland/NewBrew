@@ -15,6 +15,7 @@ enum class EntryKind {
 struct CatalogItem {
     EntryKind     kind = EntryKind::File;
     std::string   name;            // display name (titledb name when available)
+    bool          name_from_filename = false;
     std::string   url;             // absolute URL to fetch / download (no #fragment)
     std::string   filename;        // download filename derived from the URL basename
     std::uint64_t size = 0;        // bytes for display (may be approximate)

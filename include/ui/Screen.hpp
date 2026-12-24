@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <app/Config.hpp>
+#include <app/Updater.hpp>
 #include <ui/Canvas.hpp>
 #include <ui/CatalogStore.hpp>
 #include <ui/CoverStore.hpp>
@@ -27,6 +28,10 @@ class Shell {
         virtual void GoBack() = 0;  // to the previous tab
         virtual void OpenDetails(const EntryRef &entry) = 0;
         virtual void CloseDetails() = 0;
+        // Closes the app and starts an installed game; asks first when something is running.
+        virtual void Launch(const EntryRef &title) = 0;
+        // Closes the app to put the downloaded version in its place.
+        virtual void ApplyUpdate() = 0;
         virtual void Toast(const std::string &text) = 0;
         virtual void LanguageChanged() = 0;
 };
@@ -37,6 +42,7 @@ struct Services {
     CoverStore        *covers;
     TransferQueue     *queue;
     LibraryStore      *library;
+    pinx::app::Updater *updater;
     Shell             *shell;
 };
 

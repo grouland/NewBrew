@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include <ui/DetailsMetadata.hpp>
 #include <ui/Screen.hpp>
 
 namespace pinx::ui {
@@ -13,10 +14,12 @@ class DetailsTab : public Screen {
         explicit DetailsTab(const Services &sv) : Screen(sv) {}
 
         void Open(const EntryRef &entry);
+        void Close();
+        void StopMetadata() { metadata_lookup_.Stop(); }
 
         void Tick() override;
         void Draw(Canvas &c) override;
-        bool HasOverlay() const override { return reading_ || picking_; }
+        bool HasOverlay() const override { return reading_ || !pickers_.empty() || gallery_; }
         void DrawOverlay(Canvas &c) override;
         void OnButton(u64 k) override;
         void OnTap(s32 x, s32 y) override;
@@ -27,23 +30,50 @@ class DetailsTab : public Screen {
 
     private:
         static constexpr Box kBack{48, 112, 180, 56};
+        static constexpr Box kGalleryButton{248, 112, 320, 56};
+        static constexpr Box kGallery{240, 100, 1440, 900};
+        static constexpr Box kScreenshot{384, 192, 1152, 648};
+        static constexpr Box kPreviousShot{294, 476, 72, 80}, kNextShot{1554, 476, 72, 80};
+        static constexpr Box kCloseGallery{1452, 890, 180, 60};
         static constexpr Box kCover{48, 184, 480, 480};
         static constexpr Box kAction{48, 696, 480, 84};
+        static constexpr Box kDlcs{48, 792, 230, 60}, kUpdates{298, 792, 230, 60};
         static constexpr Box kReader{360, 60, 1200, 960};
         static constexpr s32 kTextX = 576, kTextW = 1296, kTextEnd = 961;
         static constexpr std::size_t kPageLines = 18;
+        static constexpr std::size_t kMaxScreenshots = 6;
 
-        // Choice of catalog: rows grow the panel around the middle of the screen.
+        enum class Focus { Action, Dlcs, Updates };
+        enum class Choice { Editions, Sources, Dlcs, Updates };
+        struct Row {
+            EntryRef owner, file;
+            std::vector<EntryRef> sources;
+        };
+        struct Picker {
+            Choice kind;
+            std::vector<Row> rows;
+            s32 selected = 0, top = 0;
+        };
+
+        // Rows grow the panel around the middle of the screen.
         static constexpr s32 kPickRows = 6, kPickStep = 104;
-        s32 PickRows() const { return std::min(kPickRows, static_cast<s32>(entry_->options.size())); }
-        Box PickPanel() const { const s32 h = 208 + PickRows() * kPickStep; return {360, (1080 - h) / 2, 1200, h}; }
+        s32 PickRows() const { return std::min(kPickRows, static_cast<s32>(pickers_.back().rows.size())); }
+        Box PickPanel() const { const s32 h = 208 + std::max(1, PickRows()) * kPickStep; return {360, (1080 - h) / 2, 1200, h}; }
         Box PickRow(s32 i) const { return {408, PickPanel().y + 120 + i * kPickStep, 1104, 96}; }
 
         EntryRef  entry_;
+        DetailsMetadata metadata_lookup_;
+        std::optional<DetailMetadataResult> metadata_;
+        std::optional<Entry> presentation_;
+        std::vector<std::string> screenshots_;
+        bool screenshots_online_ = false;
+        bool gallery_ = false;
+        s32 shot_ = 0;
         std::uint32_t revision_ = 0;
         double    opened_ = 0;
-        bool      picking_ = false;
-        s32       pick_ = 0, pick_top_ = 0;
+        Focus     focus_ = Focus::Action;
+        std::vector<Picker> pickers_;
+        std::size_t update_count_ = 0;
         SpaceInfo space_;
         s32       space_wait_ = 0;
         bool      cut_     = false;  // something did not fit: the reader is available
@@ -55,9 +85,25 @@ class DetailsTab : public Screen {
         void Act();
         void TurnPage(s32 d) { page_ = std::max(0, std::min(page_ + d, pages_ - 1)); }
         bool ToNand() const;
-        const Entry &Target() const { return picking_ ? *entry_->options[pick_] : *entry_; }
+        const Entry &Target() const;
+        const Entry &Presentation() const { return presentation_ ? *presentation_ : *entry_; }
+        void RebuildPresentation();
+        void UpdateScreenshots();
+        void OpenGallery();
+        void CloseGallery();
+        void MoveShot(s32 step);
+        void DrawGallery(Canvas &c);
         void Queue(const EntryRef &e);
-        void OpenPicker();
+        bool HasAddOns() const;
+        bool LoadingContent() const;
+        std::string AddOnLabel(Focus button) const;
+        void FixFocus();
+        void ActivateFocus();
+        std::vector<Row> MakeRows(Choice kind, const Row *parent = nullptr) const;
+        void OpenPicker(Choice kind, const Row *parent = nullptr);
+        void ClosePicker();
+        void RefreshPickers();
+        TransferRef TransferFor(const Row &row) const;
         void MovePick(s32 d);
         void Choose();
         void DrawPicker(Canvas &c);

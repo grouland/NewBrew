@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <functional>
+#include <string_view>
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
@@ -16,12 +18,39 @@ using pinx::i18n::trf;
 
 namespace {
 
+constexpr const char *kLeftArrow = "←", *kRightArrow = "→";
+
 std::string Upper(std::string s) {
     for(char &ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     return s;
 }
 
 std::string SizeText(const Entry &e) { return e.size ? pinx::app::HumanSize(e.size) : ""; }
+
+std::vector<std::uint64_t> VersionNumbers(std::string_view text) {
+    if(text.starts_with('v') || text.starts_with('V')) text.remove_prefix(1);
+    std::vector<std::uint64_t> result;
+    while(!text.empty()) {
+        const auto dot = text.find('.');
+        const auto part = text.substr(0, dot);
+        std::uint64_t n = 0;
+        const auto [end, error] = std::from_chars(part.data(), part.data() + part.size(), n);
+        if(error != std::errc{} || end != part.data() + part.size()) return {};
+        result.push_back(n);
+        if(dot == std::string_view::npos) break;
+        text.remove_prefix(dot + 1);
+        if(text.empty()) return {};
+    }
+    return result;
+}
+
+bool SameEdition(const Entry &a, const Entry &b) {
+    return a.match_id == b.match_id && a.region == b.region && a.version == b.version;
+}
+
+bool Locked(const TransferRef &t) {
+    return t && (t->Pending() || t->state == Transfer::State::Done);
+}
 
 // What each option says, without repeating: "1.2.0 / 1.1.0".
 std::string OfOptions(const Entry &e, const std::function<std::string(const Entry &)> &field) {
@@ -42,28 +71,114 @@ std::string OfOptions(const Entry &e, const std::function<std::string(const Entr
 void DetailsTab::Open(const EntryRef &entry) {
     entry_      = sv_.catalog->Latest(entry);
     revision_   = sv_.catalog->Revision(entry_->source);
-    picking_    = false;
+    pickers_.clear();
+    focus_ = Focus::Action;
     opened_     = motion::Now();
     reading_    = false;
     cut_        = false;
     space_wait_ = 0;
+    gallery_ = false;
+    shot_ = 0;
+    screenshots_.clear();
+    metadata_.reset();
+    presentation_.reset();
+    metadata_lookup_.Start(entry_->title_id, sv_.config->language == "pt-BR");
+    update_count_ = MakeRows(Choice::Updates).size();
+    FixFocus();
+}
+
+void DetailsTab::Close() {
+    metadata_lookup_.Cancel();
+    metadata_.reset();
+    presentation_.reset();
+    screenshots_.clear();
+    pickers_.clear();
+    gallery_ = false;
+}
+
+void DetailsTab::RebuildPresentation() {
+    if(!metadata_) return;
+    using pinx::catalog::GameMetadata;
+    Entry view = *entry_;
+    const auto preferred = [&](std::string GameMetadata::*field) -> const std::string & {
+        const auto &online = metadata_->online.*field;
+        return online.empty() ? metadata_->offline.*field : online;
+    };
+    const auto &name = metadata_->online.name;
+    if(view.name_from_filename && (view.title_id & 0x1fff) == 0 && !name.empty()) view.name = name;
+    const auto &genre = preferred(&GameMetadata::genre);
+    if((view.genre.empty() || view.genre_is_fallback) && !genre.empty()) view.genre = genre;
+    if(view.description.empty()) view.description = preferred(&GameMetadata::description);
+    if(view.publisher.empty()) view.publisher = preferred(&GameMetadata::publisher);
+    const auto &icon = preferred(&GameMetadata::icon);
+    if((view.icon_url.empty() || view.icon_is_fallback) && !icon.empty() && view.icon_url != icon) {
+        if(!view.icon_url.empty()) view.alternate_icon_url = view.icon_url;
+        view.icon_url = icon;
+    }
+    presentation_ = std::move(view);
+    if(!gallery_) UpdateScreenshots();
+}
+
+void DetailsTab::UpdateScreenshots() {
+    screenshots_.clear();
+    if(!metadata_) return;
+    screenshots_online_ = !metadata_->online.screenshots.empty();
+    const auto &images = screenshots_online_ ? metadata_->online.screenshots : metadata_->offline.screenshots;
+    if(!images.empty()) {
+        screenshots_.assign(images.begin(), images.begin() + std::min(images.size(), kMaxScreenshots));
+        return;
+    }
+    screenshots_online_ = !metadata_->online.banner.empty();
+    const auto &banner = screenshots_online_ ? metadata_->online.banner : metadata_->offline.banner;
+    if(!banner.empty()) screenshots_.push_back(banner);
+}
+
+void DetailsTab::OpenGallery() {
+    if(screenshots_.empty()) return;
+    shot_ = 0;
+    gallery_ = true;
+}
+
+void DetailsTab::CloseGallery() {
+    gallery_ = false;
+    UpdateScreenshots();
+}
+
+void DetailsTab::MoveShot(s32 step) {
+    shot_ = std::clamp(shot_ + step, 0, static_cast<s32>(screenshots_.size()) - 1);
 }
 
 bool DetailsTab::ToNand() const { return Target().is_installable && sv_.config->install_to_nand && pinx::install::CanInstall(); }
 
+const Entry &DetailsTab::Target() const {
+    if(!pickers_.empty()) {
+        const auto &picker = pickers_.back();
+        if(!picker.rows.empty()) return *picker.rows[picker.selected].file;
+    }
+    return *entry_;
+}
+
 void DetailsTab::Tick() {
     if(!entry_) return;
-    // Another catalog may have brought the same item. Not under an open choice.
-    if(const auto rev = sv_.catalog->Revision(entry_->source); rev != revision_ && !picking_) {
+    bool redraw = false;
+    if(const auto rev = sv_.catalog->Revision(entry_->source); rev != revision_) {
         revision_ = rev;
         entry_    = sv_.catalog->Latest(entry_);
+        update_count_ = MakeRows(Choice::Updates).size();
+        RefreshPickers();
+        redraw = true;
     }
+    if(auto result = metadata_lookup_.Take()) { metadata_ = std::move(*result); redraw = true; }
+    if(redraw) RebuildPresentation();
+    if(pickers_.empty()) FixFocus();
     if(--space_wait_ > 0) return;
     space_wait_ = 300;
     space_ = ReadSpace(ToNand());
 }
 
 DetailsTab::Action DetailsTab::GetAction() const {
+    if(entry_->url.empty() && std::none_of(entry_->options.begin(), entry_->options.end(), [](const EntryRef &o) { return !o->url.empty(); }))
+        return {tr("details.game_unavailable"), ButtonStyle::Disabled, Action::None};
     const TransferRef t = sv_.queue->Find(*entry_);
     if(t) switch(t->state) {
         case Transfer::State::Waiting:
@@ -74,7 +189,7 @@ DetailsTab::Action DetailsTab::GetAction() const {
         case Transfer::State::Done:
             for(const auto &o : entry_->options) {
                 const TransferRef other = sv_.queue->Find(o->url);
-                if(!other || other->state != Transfer::State::Done)
+                if(!o->url.empty() && !Locked(other))
                     return {tr("details.other_catalog"), ButtonStyle::Secondary, Action::Queue};
             }
             return {tr(t->Installed() ? "details.installed" : "details.downloaded"), ButtonStyle::Disabled, Action::None};
@@ -87,44 +202,171 @@ DetailsTab::Action DetailsTab::GetAction() const {
 
 void DetailsTab::Act() {
     switch(GetAction().what) {
-        case Action::Queue:
-            if(entry_->options.empty()) Queue(entry_);
-            else OpenPicker();
+        case Action::Queue: {
+            const auto &options = entry_->options;
+            if(options.empty()) Queue(entry_);
+            else if(options.size() == 1) Queue(WithOption(*entry_, *options.front()));
+            else {
+                const bool same = std::all_of(options.begin() + 1, options.end(), [&](const EntryRef &o) { return SameEdition(*o, *options.front()); });
+                OpenPicker(same ? Choice::Sources : Choice::Editions);
+            }
             break;
+        }
         case Action::SeeDownloads: sv_.shell->GoTo(Tab::Downloads); break;
         default: break;
     }
 }
 
 void DetailsTab::Queue(const EntryRef &e) {
+    if(e->url.empty() || Locked(sv_.queue->Find(e->url))) return;
     sv_.queue->Add(e);
     sv_.shell->Toast(trf("dl.toast", {e->name}));
 }
 
-void DetailsTab::OpenPicker() {
-    picking_    = true;
-    pick_       = pick_top_ = 0;
+bool DetailsTab::HasAddOns() const {
+    return entry_->is_installable || !entry_->dlcs.empty() || !entry_->updates.empty() ||
+           std::any_of(entry_->options.begin(), entry_->options.end(), [](const EntryRef &o) { return o->is_installable; });
+}
+
+bool DetailsTab::LoadingContent() const {
+    const auto &listing = sv_.catalog->Current(entry_->source);
+    return listing.state == CatalogStore::State::Loading || listing.loading > 0 || sv_.catalog->ScanLeft() > 0;
+}
+
+std::string DetailsTab::AddOnLabel(Focus button) const {
+    const bool dlcs = button == Focus::Dlcs;
+    std::string text = tr(dlcs ? "details.dlcs" : "details.updates");
+    if(!LoadingContent()) text += " (" + std::to_string(dlcs ? entry_->dlcs.size() : update_count_) + ")";
+    return text;
+}
+
+void DetailsTab::FixFocus() {
+    if(!HasAddOns()) focus_ = Focus::Action;
+    else if(focus_ == Focus::Action && GetAction().what == Action::None)
+        focus_ = entry_->dlcs.empty() && !entry_->updates.empty() ? Focus::Updates : Focus::Dlcs;
+}
+
+void DetailsTab::ActivateFocus() {
+    if(focus_ == Focus::Action) Act();
+    else OpenPicker(focus_ == Focus::Dlcs ? Choice::Dlcs : Choice::Updates);
+}
+
+std::vector<DetailsTab::Row> DetailsTab::MakeRows(Choice kind, const Row *parent) const {
+    std::vector<Row> rows;
+    if(kind == Choice::Editions || kind == Choice::Sources) {
+        const auto &owner = parent ? parent->owner : entry_;
+        const auto &files = parent ? parent->sources : owner->options;
+        for(const auto &file : files) if(!file->url.empty()) rows.push_back({owner, file, {}});
+    } else if(kind == Choice::Dlcs) {
+        for(const auto &item : entry_->dlcs) {
+            std::vector<EntryRef> sources;
+            for(const auto &file : item->options) if(!file->url.empty()) sources.push_back(file);
+            if(sources.empty() && item->url.empty()) continue;
+            const auto file = sources.empty() ? item : sources.front();
+            rows.push_back({item, file, std::move(sources)});
+        }
+        std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.owner->key < b.owner->key; });
+    } else {
+        for(const auto &item : entry_->updates) {
+            if(item->options.empty()) {
+                if(!item->url.empty()) rows.push_back({item, item, {}});
+                continue;
+            }
+            const auto first = rows.size();
+            for(const auto &file : item->options) {
+                if(file->url.empty()) continue;
+                auto row = std::find_if(rows.begin() + first, rows.end(), [&](const Row &r) { return r.file->version == file->version; });
+                if(row == rows.end()) rows.push_back({item, file, {file}});
+                else row->sources.push_back(file);
+            }
+        }
+        std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) {
+            const auto x = VersionNumbers(a.file->version), y = VersionNumbers(b.file->version);
+            return x != y ? x > y : a.owner->key < b.owner->key;
+        });
+    }
+    return rows;
+}
+
+TransferRef DetailsTab::TransferFor(const Row &row) const {
+    const auto rank = [](const Transfer &t) { return t.Pending() ? 3 : t.state == Transfer::State::Done ? 2 : t.state == Transfer::State::Failed ? 1 : 0; };
+    TransferRef best = sv_.queue->Find(row.file->url);
+    for(const auto &file : row.sources) {
+        if(const auto t = sv_.queue->Find(file->url); t && (!best || rank(*t) > rank(*best))) best = t;
+    }
+    return best;
+}
+
+void DetailsTab::OpenPicker(Choice kind, const Row *parent) {
+    auto rows = MakeRows(kind, parent);
+    const auto first = std::find_if(rows.begin(), rows.end(), [&](const Row &r) { return !Locked(TransferFor(r)); });
+    const s32 selection = first == rows.end() ? 0 : static_cast<s32>(first - rows.begin());
+    pickers_.push_back({kind, std::move(rows), selection});
+    MovePick(0);
+}
+
+void DetailsTab::ClosePicker() {
+    pickers_.pop_back();
+    space_wait_ = 0;
+}
+
+void DetailsTab::RefreshPickers() {
+    const auto refresh = [&](Picker &picker, const Row *parent) {
+        auto rows = MakeRows(picker.kind, parent);
+        if(!picker.rows.empty() && !rows.empty()) {
+            const auto &before = picker.rows[picker.selected];
+            const auto at = std::find_if(rows.begin(), rows.end(), [&](const Row &row) {
+                if(row.file->url == before.file->url) return true;
+                if(picker.kind != Choice::Dlcs && picker.kind != Choice::Updates) return false;
+                return row.owner->match_id != 0 && row.owner->match_id == before.owner->match_id &&
+                       (picker.kind == Choice::Dlcs || row.file->version == before.file->version);
+            });
+            if(at != rows.end()) picker.selected = static_cast<s32>(at - rows.begin());
+        }
+        picker.rows = std::move(rows);
+        picker.selected = std::clamp(picker.selected, 0, std::max(0, static_cast<s32>(picker.rows.size()) - 1));
+        picker.top = std::clamp(picker.top, std::max(0, picker.selected - kPickRows + 1), picker.selected);
+    };
+    if(pickers_.empty()) return;
+    auto &first = pickers_.front();
+    refresh(first, nullptr);
+    if(pickers_.size() > 1) {
+        if(first.rows.empty()) ClosePicker();
+        else refresh(pickers_.back(), &first.rows[first.selected]);
+    }
     space_wait_ = 0;
 }
 
 void DetailsTab::MovePick(s32 d) {
-    pick_       = std::clamp(pick_ + d, 0, static_cast<s32>(entry_->options.size()) - 1);
-    pick_top_   = std::clamp(pick_top_, std::max(0, pick_ - kPickRows + 1), pick_);
-    space_wait_ = 0;  // the target may be another storage
+    auto &picker = pickers_.back();
+    picker.selected = std::clamp(picker.selected + d, 0, std::max(0, static_cast<s32>(picker.rows.size()) - 1));
+    picker.top = std::clamp(picker.top, std::max(0, picker.selected - kPickRows + 1), picker.selected);
+    space_wait_ = 0;
 }
 
 void DetailsTab::Choose() {
-    const Entry &o = *entry_->options[pick_];
-    if(const TransferRef t = sv_.queue->Find(o.url); t && t->state == Transfer::State::Done) return;
-    const EntryRef chosen = WithOption(*entry_, o);
-    picking_    = false;
+    const auto &picker = pickers_.back();
+    if(picker.rows.empty()) return;
+    const auto &row = picker.rows[picker.selected];
+    if(Locked(TransferFor(row))) return;
+    if(row.sources.size() > 1) {
+        OpenPicker(Choice::Sources, &row);
+        return;
+    }
+    Queue(WithOption(*row.owner, *row.file));
+    if(picker.kind == Choice::Sources || picker.kind == Choice::Editions) ClosePicker();
     space_wait_ = 0;
-    Queue(chosen);
 }
 
 void DetailsTab::OnButton(u64 k) {
-    if(picking_) {
-        if(k & key::B) { picking_ = false; space_wait_ = 0; }
+    if(gallery_) {
+        if(k & (key::B | key::X)) CloseGallery();
+        else if(k & key::Left) MoveShot(-1);
+        else if(k & key::Right) MoveShot(1);
+        return;
+    }
+    if(!pickers_.empty()) {
+        if(k & key::B) ClosePicker();
         else if(k & key::A) Choose();
         else if(k & key::Up) MovePick(-1);
         else if(k & key::Down) MovePick(1);
@@ -137,16 +379,30 @@ void DetailsTab::OnButton(u64 k) {
         return;
     }
     if(k & key::B) sv_.shell->CloseDetails();
-    else if(k & key::A) Act();
+    else if(k & key::A) ActivateFocus();
     else if((k & key::Y) && cut_) { reading_ = true; page_ = 0; }
+    else if(k & key::X) OpenGallery();
+    else if(HasAddOns()) {
+        if((k & key::Down) && focus_ == Focus::Action) focus_ = Focus::Dlcs;
+        else if((k & key::Up) && GetAction().what != Action::None) focus_ = Focus::Action;
+        else if((k & key::Left) && focus_ == Focus::Updates) focus_ = Focus::Dlcs;
+        else if((k & key::Right) && focus_ == Focus::Dlcs) focus_ = Focus::Updates;
+    }
 }
 
 void DetailsTab::OnTap(s32 x, s32 y) {
-    if(picking_) {
-        if(!PickPanel().Has(x, y)) { picking_ = false; space_wait_ = 0; return; }
+    if(gallery_) {
+        if(!kGallery.Has(x, y) || kCloseGallery.Has(x, y)) CloseGallery();
+        else if(screenshots_.size() > 1 && kPreviousShot.Has(x, y)) MoveShot(-1);
+        else if(screenshots_.size() > 1 && kNextShot.Has(x, y)) MoveShot(1);
+        return;
+    }
+    if(!pickers_.empty()) {
+        if(!PickPanel().Has(x, y)) { ClosePicker(); return; }
         for(s32 i = 0; i < PickRows(); ++i) {
             if(!PickRow(i).Has(x, y)) continue;
-            pick_ = pick_top_ + i;
+            auto &picker = pickers_.back();
+            picker.selected = picker.top + i;
             Choose();
             return;
         }
@@ -158,27 +414,34 @@ void DetailsTab::OnTap(s32 x, s32 y) {
         return;
     }
     if(kBack.Has(x, y)) sv_.shell->CloseDetails();
-    else if(kAction.Has(x, y)) Act();
+    else if(kGalleryButton.Has(x, y) && !screenshots_.empty()) OpenGallery();
+    else if(kAction.Has(x, y) && GetAction().what != Action::None) { focus_ = Focus::Action; Act(); }
+    else if(HasAddOns() && kDlcs.Has(x, y)) { focus_ = Focus::Dlcs; ActivateFocus(); }
+    else if(HasAddOns() && kUpdates.Has(x, y)) { focus_ = Focus::Updates; ActivateFocus(); }
     else if(cut_ && x >= kTextX && y >= kCover.y && y < kFooterY) { reading_ = true; page_ = 0; }
 }
 
-void DetailsTab::OnDrag(s32, s32 dy) {
-    if(reading_) TurnPage(dy);
-    else if(picking_ && dy != 0) MovePick(dy);
+void DetailsTab::OnDrag(s32 dx, s32 dy) {
+    if(gallery_) MoveShot(dx);
+    else if(reading_) TurnPage(dy);
+    else if(!pickers_.empty() && dy != 0) MovePick(dy);
 }
 
 Hints DetailsTab::GetHints() const {
     Hints h;
     const Action a = GetAction();
-    if(a.what != Action::None) h.push_back({glyph::A, a.what == Action::Queue ? a.label : tr("nav.downloads")});
+    if(focus_ != Focus::Action) h.push_back({glyph::A, tr(focus_ == Focus::Dlcs ? "details.dlcs" : "details.updates")});
+    else if(a.what != Action::None) h.push_back({glyph::A, a.what == Action::Queue ? a.label : tr("nav.downloads")});
+    if(!screenshots_.empty()) h.push_back({glyph::X, tr("details.screenshots")});
     if(cut_) h.push_back({glyph::Y, tr("hints.read")});
     h.push_back({glyph::B, tr("hints.back")});
     return h;
 }
 
 void DetailsTab::Draw(Canvas &c) {
-    const Entry &e = *entry_;
+    const Entry &e = Presentation();
     DrawPill(c, kBack, std::string(glyph::B) + "  " + tr("hints.back"));
+    if(!screenshots_.empty()) DrawPill(c, kGalleryButton, std::string(glyph::X) + "  " + tr("details.screenshots"));
     {
         const float in = motion::EaseOut(motion::Progress(opened_, 0.55));
         const Canvas::Layer grow(c, in, 0, 0, 0.9f + 0.1f * in, kCover.x + kCover.w / 2, kCover.y + kCover.h / 2);
@@ -188,14 +451,20 @@ void DetailsTab::Draw(Canvas &c) {
     }
 
     const Action a = GetAction();
-    DrawButton(c, kAction, a.label, a.style, a.what != Action::None && !HasOverlay());
-    c.TextFit(48, 796, 480, trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}), kSmall, kText2);
+    const bool add_ons = HasAddOns();
+    const s32 dest_y = add_ons ? 864 : 796;
+    DrawButton(c, kAction, a.label, a.style, focus_ == Focus::Action && a.what != Action::None && !HasOverlay());
+    if(add_ons) {
+        DrawButton(c, kDlcs, AddOnLabel(Focus::Dlcs), ButtonStyle::Secondary, focus_ == Focus::Dlcs && !HasOverlay());
+        DrawButton(c, kUpdates, AddOnLabel(Focus::Updates), ButtonStyle::Secondary, focus_ == Focus::Updates && !HasOverlay());
+    }
+    c.TextFit(48, dest_y, 480, trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}), kSmall, kText2);
     if(space_.ok) {
-        c.TextFit(48, 833, 480, trf("details.free", {pinx::app::HumanSize(space_.free)}), kSmall, kText2);
+        c.TextFit(48, dest_y + 37, 480, trf("details.free", {pinx::app::HumanSize(space_.free)}), kSmall, kText2);
         std::uint64_t need = e.size;  // of the smallest option
         for(const auto &o : e.options) if(o->size) need = std::min(need, o->size);
         if(need > space_.free && a.what == Action::Queue)
-            c.TextWrap(48, 870, 480, 2, tr("details.low_space"), kSmall, kWarn);
+            c.TextWrap(48, dest_y + 74, 480, 2, tr("details.low_space"), kSmall, kWarn);
     }
 
     { const Canvas::Layer rise = Rise(c, opened_, 1); c.Text(kTextX, 184, KindName(e.source), kSmall, kText2); }
@@ -240,52 +509,104 @@ void DetailsTab::Draw(Canvas &c) {
 
 void DetailsTab::DrawPicker(Canvas &c) {
     const Box p = PickPanel();
+    const auto &picker = pickers_.back();
+    const bool sources = picker.kind == Choice::Sources;
     c.Shadow(p.x, p.y, p.w, p.h, 24, 48, 0.6f);
     c.Glass(p.x, p.y, p.w, p.h, 24);
-    c.TextFit(408, p.y + 32, 1104, tr("pick.title"), kTitle, kText);
+    const char *title = sources ? "pick.title" : picker.kind == Choice::Editions ? "pick.edition" :
+                        picker.kind == Choice::Dlcs ? "details.dlcs" : "details.updates";
+    c.TextFit(408, p.y + 32, 1104, tr(title), kTitle, kText);
 
-    const s32 n = static_cast<s32>(entry_->options.size());
+    const s32 n = static_cast<s32>(picker.rows.size());
+    if(n == 0) {
+        const Box b = PickRow(0);
+        const char *empty = LoadingContent() ? "browse.loading" : picker.kind == Choice::Dlcs ? "details.no_dlcs" :
+                            picker.kind == Choice::Updates ? "details.no_updates" : "details.game_unavailable";
+        c.RoundRect(b.x, b.y, b.w, b.h, 16, kRaised);
+        c.TextCenter(b.x, b.y, b.w, b.h, tr(empty), kBody, kText2);
+    }
     for(s32 i = 0; i < PickRows(); ++i) {
-        const s32 at = pick_top_ + i;
-        const Entry &o = *entry_->options[at];
+        const s32 at = picker.top + i;
+        const auto &row = picker.rows[at];
+        const Entry &o = *row.file;
         const Box b = PickRow(i);
-        const TransferRef t = sv_.queue->Find(o.url);
-        const bool done = t && t->state == Transfer::State::Done;
-        const auto color = done ? kText3 : kText;
-        DrawTile(c, b, 16, at == pick_);
-        c.TextFit(b.x + 24, b.y + 8, 400, sv_.catalog->CatalogName(o.source, o.catalog), kBody, color);
-        c.TextFit(b.x + 440, b.y + 10, 330, trf("pick.version", {o.version.empty() ? tr("list.unknown") : o.version}), kSmall, color);
-        c.TextRight(b.x + 970, b.y + 10, c.Fit(o.size ? SizeText(o) : tr("list.unknown"), kSmall, 196), kSmall, color);
-        c.TextRight(b.x + 1080, b.y + 10, c.Fit(Upper(o.format), kSmall, 90), kSmall, color);
-        c.TextFit(b.x + 24, b.y + 50, 800, Unescape(o.filename), kSmall, done ? kText3 : kText2);
-        if(done) c.TextRight(b.x + 1080, b.y + 50, tr(t->Installed() ? "badge.installed" : "badge.downloaded"), kSmall, kText3);
+        const TransferRef t = TransferFor(row);
+        const auto color = Locked(t) ? kText2 : kText;
+        std::string state;
+        if(t) switch(t->state) {
+            case Transfer::State::Waiting: state = tr("badge.queued"); break;
+            case Transfer::State::Active: state = trf(t->install || t->stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(t->Percent())}); break;
+            case Transfer::State::Done: state = tr(t->Installed() ? "badge.installed" : "badge.downloaded"); break;
+            case Transfer::State::Failed: state = tr("state.retry"); break;
+            default: break;
+        }
+        const std::string bytes = o.size ? SizeText(o) : tr("list.unknown");
+        const auto name = sources ? sv_.catalog->CatalogName(o.source, o.catalog) : o.name;
+        const auto info = JoinDot({trf("pick.region", {o.region.empty() ? tr("list.unknown") : o.region}),
+                                   trf("pick.version", {o.version.empty() ? tr("list.unknown") : o.version}),
+                                   Upper(o.format), picker.kind == Choice::Editions ? sv_.catalog->CatalogName(o.source, o.catalog) : ""});
+        DrawTile(c, b, 16, at == picker.selected);
+        const s32 right = c.TextRight(b.x + 1080, b.y + 8, c.Fit(JoinDot({state, bytes}), kSmall, 410), kSmall, color);
+        c.TextFit(b.x + 24, b.y + 8, std::min(648, 1032 - right), name, kBody, color);
+        c.TextFit(b.x + 24, b.y + 50, sources ? 805 : 1056, info, kSmall, kText2);
+        if(sources) c.TextRight(b.x + 1080, b.y + 50, c.Fit(Unescape(o.filename), kSmall, 240), kSmall, kText2);
     }
 
     const s32 y = p.y + p.h - 60;
     const Entry &o = Target();
     const bool low = space_.ok && o.size > space_.free;
-    const std::string left = low ? tr("details.low_space")
+    const std::string left = n == 0 ? "" : low ? tr("details.low_space")
         : JoinDot({trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}),
                    space_.ok ? trf("details.free", {pinx::app::HumanSize(space_.free)}) : ""});
-    std::string hints = std::string(glyph::A) + " " + tr("pick.choose") + "    " + glyph::B + " " + tr("hints.cancel");
-    if(n > kPickRows) hints = std::to_string(pick_ + 1) + "/" + std::to_string(n) + "    " + hints;
+    std::string hints = std::string(glyph::B) + " " + tr("hints.back");
+    if(n > 0) hints = std::string(glyph::A) + " " + tr("pick.choose") + "    " + hints;
+    if(n > 1) hints = std::to_string(picker.selected + 1) + "/" + std::to_string(n) + "    " + hints;
     const s32 w = c.TextRight(1512, y, hints, kSmall, kText2);
     c.TextFit(408, y, 1104 - w - 32, left, kSmall, low ? kWarn : kText2);
 }
 
 std::string DetailsTab::FullText() const {
-    std::string t = entry_->description;
+    std::string t = Presentation().description;
     if(!entry_->notes.empty()) t += (t.empty() ? "" : "\n\n") + tr("details.notes") + "\n" + entry_->notes;
     return t;
+}
+
+void DetailsTab::DrawGallery(Canvas &c) {
+    const Box &p = kGallery, &b = kScreenshot;
+    c.Shadow(p.x, p.y, p.w, p.h, 24, 48, 0.6f);
+    c.Glass(p.x, p.y, p.w, p.h, 24);
+    c.TextFit(288, 122, 1300, tr("details.screenshots"), kTitle, kText);
+    c.RoundRect(b.x, b.y, b.w, b.h, 16, kRaised);
+    const auto &url = screenshots_[shot_];
+    constexpr auto size = CoverStore::Size::Screenshot;
+    if(SDL_Texture *tex = sv_.covers->Get(url, size)) {
+        s32 w = 0, h = 0;
+        if(SDL_QueryTexture(tex, nullptr, nullptr, &w, &h) == 0 && w > 0 && h > 0)
+            c.Image(tex, b.x + (b.w - w) / 2, b.y + (b.h - h) / 2, w, h, 16, sv_.covers->Fade(url, size));
+    } else {
+        const auto &text = tr(sv_.covers->Failed(url, size) ? "details.screenshot_unavailable" : "details.screenshot_loading");
+        c.TextCenter(b.x, b.y, b.w, b.h, text, kBody, kText2);
+    }
+    c.Focus(b.x, b.y, b.w, b.h, 16);
+    if(screenshots_.size() > 1) {
+        DrawButton(c, kPreviousShot, kLeftArrow, shot_ > 0 ? ButtonStyle::Secondary : ButtonStyle::Disabled, false);
+        DrawButton(c, kNextShot, kRightArrow, shot_ + 1 < static_cast<s32>(screenshots_.size()) ? ButtonStyle::Secondary : ButtonStyle::Disabled, false);
+        c.Text(288, 866, std::to_string(shot_ + 1) + "/" + std::to_string(screenshots_.size()), kSmall, kText2);
+        c.TextRight(1424, 905, std::string(kLeftArrow) + kRightArrow + " " + tr("details.screenshot_change"), kSmall, kText2);
+    }
+    const char *source = screenshots_online_ ? "NLib" : url.starts_with("https://img-eshop.cdn.nintendo.net/") ? "Nintendo eShop" : nullptr;
+    if(source) c.TextFit(384, 866, 980, trf("details.screenshot_source", {source}), kSmall, kText2);
+    DrawPill(c, kCloseGallery, std::string(glyph::B) + "  " + tr("hints.close"));
 }
 
 void DetailsTab::DrawOverlay(Canvas &c) {
     const float t = c.Enter();
     const Canvas::Layer pop(c, t, 0, (1 - t) * 30, 0.95f + 0.05f * t, 960, 540);
-    if(picking_) { DrawPicker(c); return; }
+    if(!pickers_.empty()) { DrawPicker(c); return; }
+    if(gallery_) { DrawGallery(c); return; }
     c.Shadow(kReader.x, kReader.y, kReader.w, kReader.h, 24, 48, 0.6f);
     c.Glass(kReader.x, kReader.y, kReader.w, kReader.h, 24);
-    c.TextFit(408, 92, 1104, entry_->name, kTitle, kText);
+    c.TextFit(408, 92, 1104, Presentation().name, kTitle, kText);
     const auto &all = c.Wrap(FullText(), kBody, 1104, 900).lines;
     pages_ = std::max<s32>(1, static_cast<s32>((all.size() + kPageLines - 1) / kPageLines));
     page_  = std::clamp(page_, 0, pages_ - 1);

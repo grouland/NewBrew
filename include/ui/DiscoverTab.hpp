@@ -25,6 +25,8 @@ class DiscoverTab : public Screen {
     private:
         static constexpr std::size_t kHighlights = 5, kMaxRails = 6, kMinItems = 4, kRailItems = 24;
         static constexpr Box kPanel{48, 120, 1384, 520};
+        // What to show: everything, only games, only ports. Over the art of the panel.
+        static constexpr Box kShow[] = {{920, 140, 148, 52}, {1076, 140, 148, 52}, {1232, 140, 180, 52}};
         static constexpr Box kButton{96, 536, 300, 72};
         static constexpr s32 kTopRailY = 672;
         static constexpr Box ListBox(s32 i) { return {1456, 120 + 106 * i, 416, 96}; }
@@ -48,6 +50,10 @@ class DiscoverTab : public Screen {
         double   art_start_ = -100;
         motion::Glide scroll_;        // y of the first row
 
+        s32  Showing() const;  // index in kShow
+        bool Shows(Source s) const { const s32 i = Showing(); return i == 0 || (i == 1) == (s == Source::Games); }
+        void Show(s32 i);
+        void DrawShow(Canvas &c);
         void Rebuild();
         void DrawArt(Canvas &c, const Entry &e, float alpha);
         void DrawTop(Canvas &c);

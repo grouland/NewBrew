@@ -56,6 +56,7 @@ void SearchTab::Show(Mode mode, const std::string &query) {
     for(auto &r : rails_) r.sel = r.first = 0;
     Run();
     focus_ = NextRail(-1, 1);
+    sv_.catalog->ScanFolders();
 }
 
 void SearchTab::Run() {
@@ -79,8 +80,14 @@ void SearchTab::Run() {
             return a.first != b.first ? a.first < b.first : a.second->key < b.second->key;
         });
         r.title = tr(i == 0 ? "nav.games" : "nav.ports");
+        // Folders keep arriving: the focus stays on the same item.
+        const EntryRef old = r.sel > 0 && r.sel < static_cast<s32>(r.items.size()) ? r.items[r.sel] : nullptr;
         r.items.clear();
         for(auto &f : found) r.items.push_back(std::move(f.second));
+        if(old) {
+            const auto at = std::find_if(r.items.begin(), r.items.end(), [&](const EntryRef &e) { return SameItem(*e, *old); });
+            if(at != r.items.end()) r.Move(static_cast<s32>(at - r.items.begin()) - r.sel);
+        }
         if(r.sel >= static_cast<s32>(r.items.size())) r.sel = r.first = 0;
     }
     if(focus_ >= 0 && (focus_ > 1 || rails_[focus_].items.empty())) focus_ = NextRail(-1, 1);
@@ -173,12 +180,14 @@ void SearchTab::Draw(Canvas &c) {
         }
         return;
     }
+    const std::size_t left = sv_.catalog->ScanLeft();
+    const std::string note = left > 0 ? trf("search.scanning", {std::to_string(left)}) : sv_.catalog->HasUnopenedFolders() ? tr("search.folders") : "";
     if(Nothing()) {
-        DrawMessage(c, trf("search.none_title", {query_}), sv_.catalog->HasUnopenedFolders() ? tr("search.folders") : "", tr("search.again"));
+        DrawMessage(c, trf(left > 0 ? "search.none_yet" : "search.none_title", {query_}), note, tr("search.again"));
         return;
     }
     for(s32 i = 0; i < 2; ++i) rails_[i].Draw(c, *sv_.covers, RailY(i), focus_ == i, tr("search.none_here"));
-    if(sv_.catalog->HasUnopenedFolders()) c.Text(48, 960, tr("search.folders"), kSmall, kText2);
+    if(!note.empty()) c.Text(48, 960, note, kSmall, kText2);
 }
 
 }

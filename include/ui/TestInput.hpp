@@ -2,7 +2,7 @@
 
 // Scripted input and screenshots for emulator tests. Empty unless the app is
 // built with DEFINES=-DPNX_TEST_INPUT, which releases never use. Commands are
-// read from sdmc:/switch/PortNX/teste.txt; see contexto.md, section 11.
+// read from sdmc:/switch/NewBrew/teste.txt; see contexto.md, section 11.
 #ifdef PNX_TEST_INPUT
 
 #include <cstdio>
@@ -20,7 +20,7 @@ namespace pinx::ui {
 class TestInput {
     public:
         // Runs at the very end of a clean exit: proof that nothing hung or crashed.
-        ~TestInput() { std::ofstream("sdmc:/switch/PortNX/teste_fim.txt", std::ios::app) << "saida limpa\n"; }
+        ~TestInput() { std::ofstream("sdmc:/switch/NewBrew/teste_fim.txt", std::ios::app) << "saida limpa\n"; }
         static TestInput &Get() { static TestInput t; return t; }
 
         void Next(u64 &kd, u64 &kh, pu::ui::TouchPoint &tp) {
@@ -69,7 +69,7 @@ class TestInput {
                 const SDL_Rect strip{x, 0, 480, 1080};
                 ok = SDL_RenderReadPixels(r, &strip, SDL_PIXELFORMAT_RGBA32, static_cast<Uint8 *>(s->pixels) + x * 4, s->pitch) == 0 && ok;
             }
-            if(ok) SDL_SaveBMP(s, ("sdmc:/switch/PortNX/teste_" + shot_ + ".bmp").c_str());
+            if(ok) SDL_SaveBMP(s, ("sdmc:/switch/NewBrew/teste_" + shot_ + ".bmp").c_str());
             SDL_FreeSurface(s);
             shot_.clear();
             last_ = 0;
@@ -84,7 +84,7 @@ class TestInput {
         std::string shot_;
 
         TestInput() {
-            std::ifstream in("sdmc:/switch/PortNX/teste.txt");
+            std::ifstream in("sdmc:/switch/NewBrew/teste.txt");
             for(std::string t; in >> t;) cmd_.push_back(t);
         }
         void Hold(u64 &kh, pu::ui::TouchPoint &tp) {
@@ -99,7 +99,7 @@ class TestInput {
             tx0_ = x0; ty0_ = y0; tx1_ = x1; ty1_ = y1; tlen_ = wait_ = n; touching_ = true;
         }
         void End() {
-            std::ofstream out("sdmc:/switch/PortNX/teste_fim.txt");
+            std::ofstream out("sdmc:/switch/NewBrew/teste_fim.txt");
             out << "quadros=" << frames_ << " lentos(>25ms)=" << slow_ << " pior_ms=" << worst_ / 1000000 << "\n";
         }
         static u64 Button(const std::string &n) {

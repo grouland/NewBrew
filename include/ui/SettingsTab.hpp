@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -8,13 +9,13 @@
 
 namespace pinx::ui {
 
-// The settings; one step in, the list of catalogs of each tab; and, from there,
-// the form of a store or catalog.
+// Sections on the left, what each one has on the right. From Stores, one step in is
+// the list of catalogs of each tab and, from there, the form of a store or catalog.
 class SettingsTab : public Screen {
     public:
         explicit SettingsTab(const Services &sv) : Screen(sv) {}
 
-        void OnEnter() override { list_.reset(); draft_.reset(); ask_.Close(); removing_ = false; shown_at_ = motion::Now(); }
+        void OnEnter() override;
         void Draw(Canvas &c) override;
         bool HasOverlay() const override { return removing_ || ask_.Open(); }
         void DrawOverlay(Canvas &c) override;
@@ -24,15 +25,37 @@ class SettingsTab : public Screen {
         Hints GetHints() const override;
 
     private:
-        enum Row : s32 { Language, GamesUrl, PortsUrl, Destination, DeleteAfter, About, Count };
+        using Updater = pinx::app::Updater;
+        enum Section : s32 { Stores, Downloads, Language, Update, About, SectionCount };
+        static constexpr Box SectionBox(s32 i) { return {48, 200 + 100 * i, 420, 88}; }
+        static constexpr s32 kPanelX = 516;
+        static constexpr Box OptionBox(s32 i) { return {kPanelX, 312 + 124 * i, 1356, 112}; }
+        static constexpr Box kUpdateButton{kPanelX, 416, 560, 72};
+
+        // A line of the panel: something to choose, to turn on or to open.
+        struct Option {
+            enum class Kind { Choice, Switch, Link } kind = Kind::Link;
+            std::string name, help, value;
+            bool on = false;
+            std::function<void()> act;  // empty: nothing to do here
+        };
+
+        // List of catalogs
         static constexpr Box RowBox(s32 i) { return {48, 200 + 124 * i, 1824, 112}; }
         static constexpr s32 kListRows = 6;
         static constexpr Box RenameBox(s32 i) { return {1376, 224 + 124 * i, 232, 64}; }
         static constexpr Box RemoveBox(s32 i) { return {1624, 224 + 124 * i, 224, 64}; }
+        static constexpr Box FieldBox(s32 i) { return {48, 192 + 92 * i, 1824, 84}; }
+        static constexpr Box kSave{1640, 108, 232, 64};
         static constexpr Box kDialog{560, 380, 800, 320};
         static constexpr Box kYes{608, 596, 336, 72}, kNo{976, 596, 336, 72};
 
-        s32    sel_ = 0;
+        s32    section_ = Stores, option_ = 0;
+        bool   inside_ = false;  // the focus is on the panel
+        double panel_at_ = 0;    // when the section appeared
+        SpaceInfo space_[2];     // SD card and console, read on the way in
+        // Text of the release, made once per version.
+        std::string notes_, notes_of_;
         double shown_at_ = 0;  // when this list appeared
 
         // List of catalogs: the default server (Ports only), the ones added by
@@ -42,8 +65,10 @@ class SettingsTab : public Screen {
         bool removing_ = false, remove_yes_ = false;
 
         // Form. The draft only reaches the settings when saved.
-        enum Field : s32 { Address, Name, User, Password, Store, FieldCount };
+        // The fields and their order are those of Tinfoil.
+        enum Field : s32 { Protocol, Host, Port, Path, User, Password, Title, Enabled, FieldCount };
         std::optional<pinx::app::CatalogSource> draft_;
+        pinx::app::StoreAddress address_;  // of the draft, in parts
         s32    editing_ = -1;  // index in Sources(), -1 for a new one
         s32    field_ = 0;
         Dialog ask_;
@@ -55,23 +80,37 @@ class SettingsTab : public Screen {
         s32  Items() const { return Fixed() + static_cast<s32>(Sources().size()) + 1; }
         bool IsSource(s32 i) const { return i >= Fixed() && i < Items() - 1; }
 
-        void Change(s32 row);
+        std::vector<Option> Options();
+        bool HasOptions() const { return section_ != About; }
+        void SelectSection(s32 i);
+        void Act();
+        void SetLanguage(const std::string &lang);
+        void AskWhichTab();
+        void ActUpdate();
+        std::string UpdateLabel(const Updater::Snapshot &u) const;  // of its button
+        const std::string &Notes(const Updater::Snapshot &u);
+        void DrawPanel(Canvas &c);
+        void DrawUpdate(Canvas &c, s32 y);
+        void DrawAbout(Canvas &c, s32 y);
         void Save();
         void OpenList(Source s);
         void SelectItem(s32 i);
         void ActivateItem();
         void OpenForm(s32 i);  // the row of an existing catalog, or the last one to add
         void EditField(s32 f);
+        void TypeAddress(const std::string &text);  // a host, or a whole address
         void SaveForm();
         void LeaveForm();      // asks first when something changed
         void CloseForm() { draft_.reset(); shown_at_ = motion::Now(); }
         bool Changed() const;
         void Rename();
+        void Move(s32 d);  // the catalog in focus, up or down
         void AskRemove() { removing_ = true; remove_yes_ = false; }
         void Remove();
         void DrawList(Canvas &c);
         void DrawForm(Canvas &c);
-        std::string Summary(Source s) const;
+        std::string Summary(Source s) const;    // names of the stores in use
+        std::string Situation(Source s) const;  // "519 itens"
 };
 
 }

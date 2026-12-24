@@ -63,6 +63,25 @@ void LibraryTab::Select(s32 i) {
     top_ = std::clamp(top_, std::max(0, row - kRows + 1), row);
 }
 
+void LibraryTab::Play() {
+    const EntryRef e = view_[sel_].entry;
+    if(sv_.library->Removing()) { sv_.shell->Toast(tr("library.wait")); return; }
+    if(sv_.queue->Installing(e->title_id)) { sv_.shell->Toast(tr("library.installing")); return; }
+    sv_.shell->Launch(e);
+}
+
+void LibraryTab::ShowOptions() {
+    const Title t = view_[sel_];
+    dialog_.Ask(t.entry->name, JoinDot({t.entry->publisher, t.entry->version, t.entry->size ? HumanSize(t.entry->size) : ""}),
+                {tr("library.play"), tr("library.remove"), tr("hints.cancel")}, [this, id = t.entry->title_id](s32 i) {
+                    // The list may have changed while the panel was open.
+                    const auto it = std::find_if(view_.begin(), view_.end(), [id](const Title &o) { return o.entry->title_id == id; });
+                    if(it == view_.end()) return;
+                    Select(static_cast<s32>(it - view_.begin()));
+                    if(i == 0) Play(); else AskRemove();
+                });
+}
+
 void LibraryTab::AskRemove() {
     const Title t = view_[sel_];
     const std::string name = t.entry->name;
@@ -94,7 +113,8 @@ void LibraryTab::OnButton(u64 k) {
         return;
     }
     if(view_.empty()) return;
-    if(k & key::A) { AskRemove(); return; }
+    if(k & key::A) { Play(); return; }
+    if(k & key::X) { ShowOptions(); return; }
     if(k & key::Y) { Sort(); return; }
 
     const s32 n = static_cast<s32>(view_.size()), last_row = (n - 1) / kCols, row = sel_ / kCols;
@@ -121,7 +141,7 @@ void LibraryTab::OnTap(s32 x, s32 y) {
     const s32 col = (x - kMargin) / kStepX, i = (top_ + (y - kGridY) / kStepY) * kCols + col;
     if(col >= kCols || (x - kMargin) % kStepX >= kCell || i >= static_cast<s32>(view_.size())) return;
     Select(i);
-    AskRemove();
+    ShowOptions();  // a stray touch must not close the app
 }
 
 void LibraryTab::OnDrag(s32, s32 dy) {
@@ -135,7 +155,7 @@ Hints LibraryTab::GetHints() const {
     Hints h;
     if(ShowsMessage()) h.push_back({glyph::A, tr("hints.select_ok")});
     else if(!view_.empty())
-        h = {{glyph::A, tr("library.remove")}, {glyph::Y, tr("hints.sort")}, {std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.jump")}};
+        h = {{glyph::A, tr("library.play")}, {glyph::X, tr("library.options")}, {glyph::Y, tr("hints.sort")}, {std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.jump")}};
     h.push_back({glyph::B, tr("hints.back")});
     return h;
 }

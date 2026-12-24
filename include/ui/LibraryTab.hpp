@@ -8,7 +8,7 @@
 
 namespace pinx::ui {
 
-// The My games tab: what is installed on the console, to be uninstalled.
+// The My games tab: what is installed on the console, to be started or uninstalled.
 class LibraryTab : public Screen {
     public:
         explicit LibraryTab(const Services &sv) : Screen(sv) {}
@@ -43,6 +43,8 @@ class LibraryTab : public Screen {
         void Rebuild();
         void Sort();
         void Select(s32 i);
+        void Play();
+        void ShowOptions();
         void AskRemove();
         bool ShowsMessage() const { return sv_.library->GetState() != LibraryStore::State::Loading && view_.empty(); }
 };

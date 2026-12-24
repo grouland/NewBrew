@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -12,7 +13,9 @@ struct HttpResponse {
     long        status_code = 0;
     std::string body;
     std::string error;   // human-readable failure reason when !success
+    std::string effective_url;  // final address after redirects
     bool        no_host = false;  // the name was not found: no internet or a wrong address
+    bool        bad_tls = false;  // no secure connection, or not to who it should be
 };
 
 // User and password of a store.
@@ -35,6 +38,7 @@ struct HttpOptions {
     long timeout_ms         = 30000;
     long connect_timeout_ms = 15000;
     long stall_timeout_s    = 0;       // Get(): gives up after this long without data; 0 = off
+    std::size_t body_limit  = 0;       // Get(): maximum unpacked bytes; 0 = no limit
 
     std::vector<std::string> extra_headers;  // e.g. "Accept: application/json"
 
@@ -55,6 +59,7 @@ struct DownloadResult {
     long          status_code = 0;
     std::uint64_t bytes       = 0;
     std::string   error;
+    bool          bad_tls     = false;
 };
 
 // Streams an HTTP(S) GET to |dest_path|. If the file already exists with bytes,

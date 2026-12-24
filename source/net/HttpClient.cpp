@@ -13,13 +13,14 @@
 namespace pinx::net {
 namespace {
 
+struct StringSink { std::string body; std::size_t limit; };
+
 size_t WriteToString(char *ptr, size_t size, size_t nmemb, void *userdata) {
-    auto *out = reinterpret_cast<std::string *>(userdata);
-    if(out == nullptr) {
-        return 0;
-    }
-    out->append(ptr, size * nmemb);
-    return size * nmemb;
+    auto &out = *static_cast<StringSink *>(userdata);
+    const auto bytes = size * nmemb;
+    if(out.limit && bytes > out.limit - out.body.size()) return 0;
+    out.body.append(ptr, bytes);
+    return bytes;
 }
 
 struct CancelControl {
@@ -63,6 +64,10 @@ size_t RangeHeaderCallback(char *buffer, size_t size, size_t nitems, void *userd
         return 0;
     }
     return total;
+}
+
+bool IsTlsError(CURLcode rc) {
+    return rc == CURLE_SSL_CONNECT_ERROR || rc == CURLE_PEER_FAILED_VERIFICATION || rc == CURLE_SSL_CACERT_BADFILE;
 }
 
 std::mutex         g_logins_mtx;
@@ -165,7 +170,7 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
         return res;
     }
 
-    std::string body;
+    StringSink sink{{}, opts.body_limit};
     struct curl_slist *headers = nullptr;
     for(const auto &h : opts.extra_headers) {
         headers = curl_slist_append(headers, h.c_str());
@@ -174,7 +179,7 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "PortNX");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "NewBrew/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, opts.timeout_ms);
     if(opts.stall_timeout_s > 0) {
@@ -207,14 +212,19 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &cancel_ctrl);
     }
 
-    const CURLcode rc = Perform(curl, url, opts, WriteToString, &body);
+    const CURLcode rc = Perform(curl, url, opts, WriteToString, &sink);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &res.status_code);
+    char *effective_url = nullptr;
+    if(curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effective_url) == CURLE_OK && effective_url != nullptr) {
+        res.effective_url = effective_url;
+    }
 
     res.no_host = rc == CURLE_COULDNT_RESOLVE_HOST;
+    res.bad_tls = IsTlsError(rc);
 
     if((rc == CURLE_OK) && (res.status_code >= 200) && (res.status_code < 400)) {
         res.success = true;
-        res.body = std::move(body);
+        res.body = std::move(sink.body);
     }
     else {
         std::ostringstream err;
@@ -228,7 +238,7 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
             err << "HTTP " << res.status_code;
         }
         res.error = err.str();
-        res.body = std::move(body);
+        res.body = std::move(sink.body);
     }
 
     if(headers != nullptr) {
@@ -298,7 +308,7 @@ DownloadResult Download(const std::string &url,
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "PortNX");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "NewBrew/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, opts.connect_timeout_ms);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
@@ -334,6 +344,7 @@ DownloadResult Download(const std::string &url,
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctrl);
 
     const CURLcode rc = Perform(curl, url, opts, WriteToFile, fp);
+    res.bad_tls = IsTlsError(rc);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &res.status_code);
     std::fclose(fp);
 
@@ -439,7 +450,7 @@ StreamResult HttpStreamRange(const std::string &url,
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "PortNX");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "NewBrew/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
     if(header_ctrl.require_partial) {
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, RangeHeaderCallback);

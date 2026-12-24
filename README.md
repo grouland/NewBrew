@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>O PortNX com cara de loja.</b><br>
+  <b>Sua loja de homebrew no Switch.</b><br>
   Homebrew de Nintendo Switch para navegar, buscar e instalar a partir do <b>seu próprio</b> catálogo.
 </p>
 
@@ -24,8 +24,10 @@
 
 > [!NOTE]
 > Este projeto não hospeda jogos. A aba Portados já vem com o catálogo público do autor do
-> PortNX, que pode ser desligado em Ajustes; a aba Jogos vem vazia, e você informa o
-> endereço do seu catálogo ou loja. Use só conteúdo que você tem direito de usar.
+> PortNX, que pode ser desligado em Ajustes. Na aba Jogos, a
+> [Homebrew App Store](https://hb-app.store/switch), de programas gratuitos feitos pela
+> comunidade, já vem cadastrada, mas desativada: você decide se quer ligá-la. Também dá para
+> acrescentar o endereço da sua loja. Use só conteúdo que você tem direito de usar.
 
 ## Telas
 
@@ -50,7 +52,7 @@
 ## Recursos
 
 - **Visual de vidro fosco**, com o fundo iluminado pela capa do item escolhido e transições suaves
-- **Descobrir:** destaques que se alternam sozinhos e fileiras montadas com os dados do seu catálogo
+- **Descobrir:** destaques que se alternam sozinhos e fileiras montadas com os dados do seu catálogo; mostre tudo, só jogos ou só portados
 - **Jogos e Portados** em abas separadas, cada uma com um ou mais catálogos
 - **Sem repetidos:** um item que está em vários catálogos aparece uma vez, e você escolhe de qual baixar
 - **Busca** por nome, editora, gênero ou origem, sem se importar com acentos
@@ -59,8 +61,11 @@
 - **Instala direto** NSP, NSZ, XCI e XCZ no cartão SD ou na memória do console, sem arquivo intermediário
 - **Descompacta e instala sozinho:** um `.zip`, `.rar` ou `.7z` é conferido, aberto e instalado, e um `.nro` vai para a pasta certa
 - **Sem lixo no cartão:** o arquivo baixado é excluído depois de instalado; dá para desligar em Ajustes
+- **A fila não se perde:** feche o app e, ao abrir de novo, os downloads continuam
 - **Cancele quando quiser**, mantendo o que já baixou ou excluindo o arquivo
-- **Meus jogos:** veja o que está instalado no console, quanto ocupa, e desinstale
+- **Meus jogos:** veja o que está instalado no console, quanto ocupa, inicie um jogo direto da loja ou desinstale
+- **Atualiza a si mesmo:** em Ajustes → Atualização, o app verifica a última versão no GitHub, baixa, confere e troca o arquivo
+- **Ajustes em seções:** Lojas, Downloads, Idioma, Atualização e Sobre
 - **Controle e toque**, em português (Brasil) e inglês
 
 ## Instalação em quatro passos
@@ -107,14 +112,14 @@ app tem menos memória.
 <td width="64" align="center" valign="top"><img src=".github/readme/passo-4.svg" alt="4" width="40"></td>
 <td>
 
-**Informe os catálogos.** A aba Portados já abre com o catálogo padrão. Para acrescentar
-outros, vá até **Ajustes** (último ícone do topo), escolha
-**Catálogos de Jogos** ou **Catálogos de Portados** e adicione um ou mais endereços.
+**Escolha as lojas.** Para ligar a Homebrew App Store, vá até **Ajustes** (último ícone
+do topo) → **Lojas** → **Lojas da aba Jogos**, abra a loja, mude **Ativada** para **Sim** e
+salve. Para acrescentar outra, use **Adicionar loja ou catálogo**, diga em qual aba os itens devem aparecer e informe o endereço.
 Um jogo que está em vários catálogos aparece uma vez só, e você escolhe de qual
 baixar, comparando versão e tamanho.
 
 <p align="center">
-  <img src=".github/readme/ajustes.jpg" alt="Ajustes: idioma, catálogos de cada aba e destino da instalação" width="49%">
+  <img src=".github/readme/ajustes.jpg" alt="Ajustes: seções à esquerda e, à direita, as lojas de cada aba" width="49%">
   <img src=".github/readme/catalogos.jpg" alt="Escolha de onde baixar: versão, tamanho e formato do item em cada catálogo" width="49%">
 </p>
 
@@ -125,8 +130,11 @@ baixar, comparando versão e tamanho.
 Pronto: escolha um item, aperte **A** para ver os detalhes e **A** de novo para
 instalar. Acompanhe em **Downloads**.
 
-**Para atualizar**, troque o `.nro` pelo novo. Os ajustes ficam em
-`switch/PortNX/config.json`, a mesma pasta do PortNX original.
+**Para atualizar**, vá até **Ajustes** → **Atualização** (a partir da versão 1.4.6) ou troque o
+`.nro` pelo novo. Pacotes de módulos do sistema (pasta `atmosphere`) são baixados, mas o app não
+escreve nessa pasta: copie-os à mão, se quiser. Os ajustes ficam em
+`switch/NewBrew/config.json`. Quem vem da versão 1.3.1 ou anterior não precisa fazer nada: na primeira
+abertura, o app traz ajustes, capas e downloads de `switch/PortNX`.
 
 ## Controles
 
@@ -134,9 +142,9 @@ instalar. Acompanhe em **Downloads**.
 |---|---|
 | **L** / **R** | Troca de aba |
 | Direcional ou analógicos | Move a seleção |
-| **A** | Abre ou confirma; em Meus jogos, desinstala |
+| **A** | Abre ou confirma; em Meus jogos, inicia o jogo e fecha o app |
 | **B** | Volta |
-| **X** | Filtros; em Downloads, cancela |
+| **X** | Filtros; em Descobrir, alterna entre todos, jogos e portados; em Meus jogos, opções (iniciar, desinstalar); em Downloads, cancela |
 | **Y** | Ordena; em Detalhes, lê a descrição inteira; em Downloads, tira da espera ou exclui o arquivo |
 | **ZL** / **ZR** | Avança mais rápido na grade |
 | **−** | Abre Downloads |
@@ -150,10 +158,22 @@ Na tela de toque, um toque abre e arrastar rola.
 
 ## Adicionar uma loja
 
-Em **Ajustes → Catálogos de Jogos** (ou **de Portados**), escolha **Adicionar loja ou
-catálogo** e informe o endereço. Valem lojas no formato de índice do Tinfoil e catálogos em
-JSON. Se a loja pedir login, preencha usuário e senha antes de salvar.
+Em **Ajustes → Lojas**, escolha **Adicionar loja ou catálogo** e a aba em que os itens devem
+aparecer. Os campos são os mesmos do Tinfoil; preencha e aperte **X** para salvar. Valem lojas no
+formato de índice do Tinfoil e catálogos em JSON.
 
+| Campo | O que informar |
+|---|---|
+| Protocolo | `https` ou `http` |
+| Host | O servidor, como `loja.exemplo.com`. Se colar o endereço inteiro, os outros campos se preenchem |
+| Porta | Só se for diferente da usual |
+| Caminho | Pasta ou arquivo do índice, como `/tinfoil.json` |
+| Usuário e Senha | Só se a loja pedir login |
+| Título | O nome que aparece no app; opcional |
+| Ativada | "Não" mantém a loja na lista sem carregá-la |
+
+- Com vários catálogos, **ZL** e **ZR** mudam a ordem: num item repetido, valem os dados do primeiro.
+- A busca entra sozinha nas pastas do catálogo, desde que estejam no mesmo servidor.
 - Um JSON no GitHub pode ser informado pelo link comum da página do arquivo.
 - O NewBrew não traz lojas de jogos. Use só conteúdo que você tem o direito de instalar.
 - A senha fica em texto puro no cartão SD e o app não confere o certificado HTTPS: use uma
@@ -205,7 +225,7 @@ O que acontece com cada formato:
 | `.zip`, `.rar` ou `.7z` com um desses dentro | Baixa, descompacta, instala e exclui o download |
 | `.zip`, `.rar` ou `.7z` de homebrew | Baixa e descompacta em `switch/`, na pasta que o arquivo já traz ou em uma com o nome dele |
 | `.nro` | Baixa e coloca em uma pasta própria dentro de `switch/` |
-| Outros | Só baixa, para `switch/PortNX/downloads/` |
+| Outros | Só baixa, para `switch/NewBrew/downloads/` |
 
 Arquivos com senha ou divididos em partes não são abertos. Um compactado nunca escreve nas pastas do sistema e do Atmosphère. Se trouxer algo para elas, o
 resto é instalado, o app avisa e o arquivo fica no cartão.
@@ -218,7 +238,7 @@ Para criptografar um catálogo, veja [`tools/`](tools/README.md).
 <summary><b>"Não foi possível carregar"</b></summary>
 <br>
 
-Confira em Ajustes se o endereço está completo, com `http://` ou `https://`, e se o
+Confira em Ajustes o protocolo, o host e o caminho da loja, e se o
 console está na internet. A tela mostra o motivo; `HTTP 404` quer dizer que o arquivo
 não existe naquele endereço.
 
@@ -280,7 +300,7 @@ Switch. No terminal do devkitPro:
 git clone --recursive https://github.com/grouland/NewBrew.git
 cd NewBrew
 echo '""' > source/catalog/TinfoilPrivateKey.inc   # sem chave: só catálogos em JSON comum
-make -j$(nproc) TARGET=NewBrew
+make -j$(nproc)
 ```
 
 O resultado é o `NewBrew.nro`. Os portlibs se instalam uma vez, no terminal MSYS2 do devkitPro:

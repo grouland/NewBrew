@@ -7,6 +7,9 @@
 #include <memory>
 #include <sstream>
 
+// From libnx. 1: the end of the app closes its process, instead of going back to hbmenu.
+extern "C" u32 __nx_applet_exit_mode;
+
 namespace pinx::ui {
 namespace {
 
@@ -26,7 +29,7 @@ static_assert(sizeof(Occupied) * 4 == sizeof(NsApplicationOccupiedSize));
 // The emulator has no |ns|. Tests list the titles in a file, one per line:
 // id|name|publisher|version|bytes on the card|bytes in the console|icon.
 // An ID ending in F refuses to be removed.
-constexpr const char *kTestTitles = "sdmc:/switch/PortNX/teste_titulos.txt";
+constexpr const char *kTestTitles = "sdmc:/switch/NewBrew/teste_titulos.txt";
 
 std::vector<std::string> TestLines() {
     std::vector<std::string> out;
@@ -41,6 +44,19 @@ std::vector<std::string> TestLines() {
 bool LibraryStore::IsRunning(const Entry &title) {
     u64 id = 0;
     return R_SUCCEEDED(svcGetInfo(&id, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0)) && id == title.title_id;
+}
+
+Result LibraryStore::Launch(const Entry &title) {
+#ifdef PNX_TEST_INPUT
+    // An ID ending in E refuses to start.
+    if((title.title_id & 0xF) == 0xE) return MAKERESULT(16, 998);
+    std::ofstream("sdmc:/switch/NewBrew/teste_inicio.txt") << "iniciou " << Hex(title.title_id) << "\n";
+    return 0;
+#else
+    const Result rc = appletRequestLaunchApplication(title.title_id, nullptr);
+    if(R_SUCCEEDED(rc)) __nx_applet_exit_mode = 1;
+    return rc;
+#endif
 }
 
 void LibraryStore::Reload() {

@@ -1,10 +1,12 @@
 #include <switch.h>
+#include <app/Updater.hpp>
 #include <install/es_ipc.h>
 #include <install/NcmWrapper.hpp>
 #include <install/ns_ext_ipc.h>
 #include <ui/MainApplication.hpp>
 
-int main(int, char *[]) {
+int main(int argc, char *argv[]) {
+    pinx::app::Updater::SetSelf(argc > 0 ? argv[0] : nullptr);
     socketInitializeDefault();
     splInitialize();
     splCryptoInitialize();
@@ -45,5 +47,7 @@ int main(int, char *[]) {
     splExit();
     socketExit();
 
+    // Here because the window, now closed, reads its images from the file of the app.
+    pinx::app::Updater::Finish();
     return 0;
 }

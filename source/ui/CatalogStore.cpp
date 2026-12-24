@@ -2,20 +2,25 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
+#include <fstream>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
 #include <app/I18n.hpp>
 #include <catalog/IndexParser.hpp>
+#include <catalog/GameMetadata.hpp>
 #include <catalog/TinfoilDecryptor.hpp>
 #include <net/HttpClient.hpp>
+#include <ui/Motion.hpp>
 
 namespace pinx::ui {
 namespace {
 
 constexpr std::size_t kStack = 2 * 1024 * 1024;
 constexpr std::size_t kMaxRunning = 2;  // the console has few network sessions
+constexpr std::size_t kMaxScan    = 80; // folders of each tab the search opens by itself
 
 std::string PrettyFolder(const std::string &raw) {
     std::string s = Unescape(raw);
@@ -44,10 +49,35 @@ std::vector<std::string> SplitGenres(const std::string &genre) {
     return out;
 }
 
-EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const std::string &catalog) {
+std::string GameTdbCover(std::uint64_t id) {
+    static const auto codes = [] {
+        std::unordered_map<std::uint64_t, std::string> out;
+        std::ifstream file(pinx::app::Config::Dir() + "/gametdb.tsv");
+        for(std::string line; std::getline(file, line);) {
+            if(line.ends_with('\r')) line.pop_back();
+            if(line.size() != 22 || line[16] != '\t') continue;
+            std::uint64_t key = 0;
+            const char *end = line.data() + 16;
+            const auto parsed = std::from_chars(line.data(), end, key, 16);
+            if(parsed.ec != std::errc{} || parsed.ptr != end || (key >> 56) != 1) continue;
+            const auto valid = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); };
+            if(std::all_of(line.begin() + 17, line.end(), valid)) out.emplace(key, line.substr(17));
+        }
+        return out;
+    }();
+    const auto found = codes.find(id);
+    return found == codes.end() ? "" : "https://art.gametdb.com/switch/coverHQ/US/" + found->second + ".jpg";
+}
+
+std::string_view ReleaseRegion(const Entry &e);
+
+EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const std::string &catalog, bool portuguese) {
     auto e = std::make_shared<Entry>();
     e->is_directory = item.kind == pinx::catalog::EntryKind::Directory;
-    e->name         = e->is_directory ? PrettyFolder(item.name) : item.name == item.filename ? Unescape(item.name) : item.name;
+    e->name_from_filename = item.name_from_filename;
+    const std::string original_name = e->is_directory ? PrettyFolder(item.name) : item.name_from_filename ? Unescape(item.filename) : item.name;
+    e->name = item.name_from_filename ? pinx::catalog::PackageTitle(original_name, item.format) : original_name;
+    if(e->name != original_name) e->storage_title = original_name;
     e->url          = item.url;
     e->icon_url     = item.icon_url;
     e->filename     = item.filename.empty() ? item.name : item.filename;
@@ -68,12 +98,34 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
     e->source       = source;
     e->is_installable = !e->is_directory &&
         (e->format == "nsp" || e->format == "nsz" || e->format == "xci" || e->format == "xcz");
+    if(e->is_installable && (e->title_id >> 56) == 1) {
+        const auto id = e->title_id;
+        const auto exact = pinx::catalog::OfflineGameMetadata(id, portuguese);
+        const auto suffix = id & 0xFFF;
+        const auto base = suffix == 0x800 ? id ^ 0x800 : suffix > 0 && suffix < 0x800 ? (id ^ 0x1000) & ~0xFFFULL : id;
+        const auto base_meta = base != id ? pinx::catalog::OfflineGameMetadata(base, portuguese) : nullptr;
+        const auto metadata = exact && !exact->genre.empty() ? exact : base_meta;
+        if(exact && e->name_from_filename && !exact->name.empty() && !(id & 0x1FFF)) e->name = exact->name;
+        if(metadata && e->genre.empty() && !metadata->genre.empty()) {
+            e->genre = metadata->genre;
+            e->genre_is_fallback = true;
+        }
+        if(e->icon_url.empty()) {
+            if(exact) e->icon_url = exact->icon;
+            if(e->icon_url.empty() && base_meta) e->icon_url = base_meta->icon;
+            if(e->icon_url.empty()) e->icon_url = pinx::catalog::GameCoverUrl(id);
+            e->icon_is_fallback = !e->icon_url.empty();
+            e->alternate_icon_url = GameTdbCover(base);
+        }
+        if(e->name != original_name) e->storage_title = original_name;
+        if(e->region.empty()) e->region = ReleaseRegion(*e);
+    }
     e->genres = SplitGenres(e->genre);
     e->key    = Fold(e->name);
     e->hay    = Fold(e->publisher + "\n" + e->genre + "\n" + e->ported_from);
     e->catalog    = catalog;
     e->match_id   = e->title_id ? e->title_id : pinx::catalog::FindTitleId(Unescape(e->filename));
-    e->match_name = e->key;
+    e->match_name = e->storage_title.empty() ? e->key : Fold(e->storage_title);
     const std::string ext = "." + e->format;
     if(ext.size() > 1 && e->match_name.size() > ext.size() && e->match_name.ends_with(ext))
         e->match_name.erase(e->match_name.size() - ext.size());
@@ -85,11 +137,25 @@ EntryRef MergeGroup(const std::vector<EntryRef> &group) {
     auto m = std::make_shared<Entry>(*group.front());
     bool changed = false;
     for(const auto &o : group) {
-        // Without a name in the catalog, the entry shows the file name.
-        if(m->name == Unescape(m->filename) && o->name != Unescape(o->filename)) { m->name = o->name; changed = true; }
-        for(const auto field : {&Entry::publisher, &Entry::ported_from, &Entry::genre})
+        if(m->name_from_filename && !o->name_from_filename && !o->name.empty()) {
+            m->name = o->name;
+            m->name_from_filename = false;
+            m->storage_title.clear();
+            changed = true;
+        }
+        for(const auto field : {&Entry::publisher, &Entry::ported_from})
             if(((*m).*field).empty() && !((*o).*field).empty()) { (*m).*field = (*o).*field; changed = true; }
-        for(const auto field : {&Entry::icon_url, &Entry::description, &Entry::notes, &Entry::region})
+        if(!o->genre.empty() && (m->genre.empty() || (m->genre_is_fallback && !o->genre_is_fallback))) {
+            m->genre = o->genre;
+            m->genre_is_fallback = o->genre_is_fallback;
+            changed = true;
+        }
+        if(!o->icon_url.empty() && (m->icon_url.empty() || (m->icon_is_fallback && !o->icon_is_fallback))) {
+            m->icon_url = o->icon_url;
+            m->icon_is_fallback = o->icon_is_fallback;
+            m->alternate_icon_url = o->alternate_icon_url;
+        }
+        for(const auto field : {&Entry::description, &Entry::notes, &Entry::region})
             if(((*m).*field).empty()) (*m).*field = (*o).*field;
         if(m->size == 0) m->size = o->size;
         if(m->release_date == 0) m->release_date = o->release_date;
@@ -105,7 +171,7 @@ EntryRef MergeGroup(const std::vector<EntryRef> &group) {
 
 // Joins the files that are the same item: same title ID or, for a file without
 // one, same name. The options keep the order of |raw|.
-std::vector<EntryRef> MergeFiles(const std::vector<EntryRef> &raw) {
+std::vector<EntryRef> MergeExactFiles(const std::vector<EntryRef> &raw) {
     constexpr std::size_t kSeveral = static_cast<std::size_t>(-1);
     std::vector<std::vector<EntryRef>> groups;
     std::unordered_set<std::string_view> urls;
@@ -137,6 +203,180 @@ std::vector<EntryRef> MergeFiles(const std::vector<EntryRef> &raw) {
     std::vector<EntryRef> out;
     out.reserve(groups.size());
     for(const auto &g : groups) out.push_back(MergeGroup(g));
+    return out;
+}
+
+enum class Content { Other, Base, Dlc, Update };
+
+Content ContentType(const Entry &e) {
+    if(!e.is_installable || (e.match_id >> 56) != 1) return Content::Other;
+    const auto suffix = e.match_id & 0x1FFF;
+    if(suffix == 0) return Content::Base;
+    if(suffix == 0x800) return Content::Update;
+    if(suffix > 0x1000) return Content::Dlc;
+    return Content::Other;
+}
+
+bool LocaleTag(std::string_view tag) {
+    for(const std::string_view code : {"us", "usa", "eu", "eur", "jp", "jpn", "world", "asia", "as", "kr", "kor", "br",
+                                      "en", "eng", "en-us", "en-gb", "ja", "japanese", "english", "es", "esp", "pt", "pt-br",
+                                      "fr", "fra", "de", "ger", "it", "ita", "zh", "zh-hant", "zh-hans", "korean", "multi"})
+        if(tag == code) return true;
+    return false;
+}
+
+std::string_view RegionTag(std::string_view tag) {
+    if(tag == "us" || tag == "usa" || tag == "north america") return "US";
+    if(tag == "eu" || tag == "eur" || tag == "europe") return "EU";
+    if(tag == "jp" || tag == "jpn" || tag == "japan") return "JP";
+    if(tag == "kr" || tag == "kor" || tag == "korea") return "KR";
+    if(tag == "as" || tag == "asia") return "AS";
+    if(tag == "br" || tag == "bra" || tag == "brazil") return "BR";
+    if(tag == "world" || tag == "global") return "World";
+    return "";
+}
+
+std::string_view ReleaseRegion(const Entry &e) {
+    if(const auto region = RegionTag(Fold(e.region)); !region.empty()) return region;
+    for(const auto &original : {Fold(e.name), Fold(e.storage_title.empty() ? Unescape(e.filename) : e.storage_title)}) {
+        for(std::size_t i = 0; i < original.size(); ++i) {
+            const char close = original[i] == '[' ? ']' : original[i] == '(' ? ')' : '\0';
+            if(!close) continue;
+            const auto end = original.find(close, i + 1);
+            if(end == std::string::npos) continue;
+            if(const auto region = RegionTag(std::string_view(original).substr(i + 1, end - i - 1)); !region.empty()) return region;
+            i = end;
+        }
+    }
+    return "";
+}
+
+std::string FamilyName(const std::string &title) {
+    const std::string folded = Fold(title);
+    std::string name;
+    name.reserve(folded.size());
+    std::size_t i = 0;
+    while(i < folded.size()) {
+        const auto c = static_cast<unsigned char>(folded[i]);
+        if(const auto mark = std::string_view(folded).substr(i); mark.starts_with("™") || mark.starts_with("®") || mark.starts_with("©")) {
+            i += mark.starts_with("™") ? 3 : 2;
+            continue;
+        }
+        if(std::isspace(c)) {
+            if(!name.empty() && name.back() != ' ') name += ' ';
+        } else name += static_cast<char>(c);
+        ++i;
+    }
+
+    while(!name.empty()) {
+        if(name.back() == ' ') { name.pop_back(); continue; }
+        char open = name.back() == ']' ? '[' : name.back() == ')' ? '(' : '\0';
+        if(!open) break;
+        const auto start = name.find_last_of(open);
+        if(start == std::string::npos) break;
+        const auto tag = std::string_view(name).substr(start + 1, name.size() - start - 2);
+        if(!LocaleTag(tag) && RegionTag(tag).empty()) break;
+        name.erase(start);
+    }
+    return name;
+}
+
+// A metadata service can give a demo or special edition the same name as the
+// standard game. Keep recognizable edition terms from the actual package.
+unsigned Edition(const Entry &e) {
+    const auto original = Fold(e.storage_title.empty() ? e.name : e.storage_title);
+    unsigned bits = 0, position = 0;
+    for(const std::string_view modifier : {"demo", "trial", "deluxe", "ultimate", "remaster", "remake", "definitive",
+                                          "complete", "collection", "bundle", "gold edition", "premium edition",
+                                          "enhanced edition", "special edition", "anniversary edition", "体験版"}) {
+        const auto pos = original.find(modifier);
+        if(pos != std::string::npos) {
+            const auto letter = [](unsigned char c) { return c < 0x80 && std::isalnum(c); };
+            const bool left = pos == 0 || !letter(original[pos - 1]);
+            const bool right = pos + modifier.size() == original.size() || !letter(original[pos + modifier.size()]);
+            if(left && (right || modifier == "remaster")) bits |= 1u << position;
+        }
+        ++position;
+    }
+    return bits;
+}
+
+std::vector<EntryRef> MergeFiles(const std::vector<EntryRef> &raw) {
+    const auto items = MergeExactFiles(raw);
+    struct Family {
+        std::vector<EntryRef> bases, dlcs, updates;
+        std::vector<std::string_view> regions;
+        std::string publisher;
+        unsigned edition = 0;
+    };
+    std::vector<Family> families;
+    std::unordered_map<std::string, std::vector<std::size_t>> by_name;
+    std::unordered_map<std::uint64_t, std::size_t> by_base_id;
+    families.reserve(items.size());
+    for(const auto &e : items) {
+        const auto type = ContentType(*e);
+        if(type == Content::Dlc || type == Content::Update) continue;
+        if(type == Content::Other) {
+            families.push_back({{e}, {}, {}, {}, "", 0});
+            continue;
+        }
+
+        auto title = FamilyName(e->name);
+        const auto publisher = Fold(e->publisher);
+        const auto edition = Edition(*e);
+        const auto region = ReleaseRegion(*e);
+        std::size_t group = families.size();
+        auto &candidates = by_name[title];
+        if(title.size() > 2 && !region.empty()) {
+            for(const auto candidate : candidates) {
+                const auto &f = families[candidate];
+                if(edition != f.edition || (!publisher.empty() && !f.publisher.empty() && publisher != f.publisher))
+                    continue;
+                if(f.regions.empty() || std::find(f.regions.begin(), f.regions.end(), region) != f.regions.end()) continue;
+                // No publisher cannot disambiguate two compatible homonyms.
+                if(group != families.size()) { group = families.size(); break; }
+                group = candidate;
+            }
+        }
+        if(group == families.size()) {
+            families.push_back({{}, {}, {}, {}, publisher, edition});
+            candidates.push_back(group);
+        }
+        auto &family = families[group];
+        if(family.publisher.empty()) family.publisher = publisher;
+        if(!region.empty()) family.regions.push_back(region);
+        family.bases.push_back(e);
+        by_base_id.emplace(e->match_id, group);
+    }
+
+    for(const auto &e : items) {
+        const auto type = ContentType(*e);
+        if(type != Content::Dlc && type != Content::Update) continue;
+        const auto it = by_base_id.find(e->match_id & ~0x1FFFULL);
+        if(it == by_base_id.end()) continue;
+        auto &family = families[it->second];
+        (type == Content::Dlc ? family.dlcs : family.updates).push_back(e);
+    }
+
+    std::vector<EntryRef> out;
+    out.reserve(families.size());
+    for(auto &family : families) {
+        if(family.bases.size() == 1 && family.dlcs.empty() && family.updates.empty()) {
+            out.push_back(family.bases.front());
+            continue;
+        }
+        auto game = std::make_shared<Entry>(*MergeGroup(family.bases));
+        if(family.bases.size() > 1) {
+            game->options.clear();
+            for(const auto &base : family.bases) {
+                if(base->options.empty()) game->options.push_back(base);
+                else game->options.insert(game->options.end(), base->options.begin(), base->options.end());
+            }
+        }
+        game->dlcs = std::move(family.dlcs);
+        game->updates = std::move(family.updates);
+        out.push_back(std::move(game));
+    }
     return out;
 }
 
@@ -185,11 +425,17 @@ EntryRef WithOption(const Entry &item, const Entry &option) {
     e->sha256         = option.sha256;
     e->size           = option.size;
     e->title_id       = option.title_id;
+    e->match_id       = option.match_id;
+    e->match_name     = option.match_name;
+    e->storage_title  = option.storage_title.empty() && item.name != option.name ? option.name : option.storage_title;
+    e->region         = option.region;
     e->catalog        = option.catalog;
     e->headers        = option.headers;
     e->is_installable = option.is_installable;
     e->size_authoritative = option.size_authoritative;
     e->options.clear();
+    e->dlcs.clear();
+    e->updates.clear();
     return e;
 }
 
@@ -221,6 +467,8 @@ struct CatalogStore::Job {
     PartRef                  target;
     std::string              url, catalog;
     HeaderList               headers;
+    pinx::catalog::GenreNames genres;  // translated here: the thread cannot call tr()
+    bool                     portuguese = false;
     std::atomic<bool>        cancel{false};
     std::atomic<bool>        done{false};
 
@@ -247,15 +495,17 @@ void CatalogStore::Worker(void *arg) {
 
         pinx::net::HttpResponse res = pinx::net::Get(job.url, opts);
         if(job.cancel.load()) return;
+        const std::string &base_url = res.effective_url.empty() ? job.url : res.effective_url;
         if(!res.success) {
-            const bool refused = res.status_code == 401 || res.status_code == 403;
-            job.error      = refused ? Error::Login : res.no_host ? Error::NoHost : Error::Network;
+            if(res.status_code == 401) job.error = Error::Login;
+            else if(res.status_code == 403) job.error = Error::Forbidden;
+            else job.error = res.no_host ? Error::NoHost : Error::Network;
             job.error_text = res.error;
             // The store may say why, in the index format.
             const auto start = res.body.find_first_not_of(" \t\r\n");
-            if(refused && start != std::string::npos && res.body[start] == '{') {
-                const auto said = pinx::catalog::ParseIndex(res.body, job.url);
-                if(!said.ok) job.error_text = said.error;
+            if((job.error == Error::Login || job.error == Error::Forbidden) && start != std::string::npos && res.body[start] == '{') {
+                const auto said = pinx::catalog::ParseIndex(res.body, base_url);
+                if(!said.ok) job.error_text += " · " + said.error;
             }
             return;
         }
@@ -271,7 +521,7 @@ void CatalogStore::Worker(void *arg) {
             job.error = Error::Page;
             return;
         }
-        const auto parsed = pinx::catalog::ParseIndex(res.body, job.url);
+        const auto parsed = pinx::catalog::ParseIndex(res.body, base_url, job.genres);
         if(!parsed.ok) {
             job.error      = Error::Invalid;
             job.error_text = parsed.error;
@@ -280,7 +530,7 @@ void CatalogStore::Worker(void *arg) {
         job.message = parsed.message;
         for(const auto &item : parsed.items) {
             if(job.cancel.load()) return;
-            EntryRef e = MakeEntry(item, job.source, job.catalog);
+            EntryRef e = MakeEntry(item, job.source, job.catalog, job.portuguese);
             (e->is_directory ? job.folders : job.files).push_back(std::move(e));
         }
     }();
@@ -295,9 +545,12 @@ void CatalogStore::Fetch(Source s, const PartRef &target, bool first) {
     auto job = std::make_unique<Job>();
     job->source  = s;
     job->target  = target;
-    job->url     = pinx::catalog::DirectUrl(target->url);
+    job->url     = pinx::catalog::EscapeUrl(pinx::catalog::DirectUrl(target->url));
     job->catalog = target->catalog;
     job->headers = target->headers;
+    job->portuguese = config_->language == "pt-BR";
+    for(const char *g : {"game", "tool", "emu", "advanced", "theme", "concept", "legacy", "demo"}) job->genres[g] = pinx::i18n::tr(std::string("genre.") + g);
+    for(const char *g : {"_misc", "misc", "n/a", ""}) job->genres[g] = pinx::i18n::tr("genre.other");
     jobs_.insert(first ? jobs_.begin() : jobs_.end(), std::move(job));
 }
 
@@ -345,7 +598,65 @@ void CatalogStore::Tick() {
         }
         it = jobs_.erase(it);
     }
+    for(const Source s : {Source::Games, Source::Ports}) {
+        SourceData &d = At(s);
+        if(d.scan_more) { d.scan_more = false; Scan(s); }
+        // Joining everything is heavy: not for each folder.
+        if(d.dirty && (d.scanning.empty() || motion::Now() - d.rebuilt > 1)) {
+            d.dirty = false;
+            RebuildAll(s);
+            d.rebuilt = motion::Now();
+            ++d.revision;
+        }
+    }
     StartJobs();
+}
+
+void CatalogStore::ScanFolders() {
+    for(const Source s : {Source::Games, Source::Ports}) At(s).scan = At(s).scan_more = true;
+}
+
+std::size_t CatalogStore::ScanLeft() const {
+    std::size_t n = 0;
+    for(const auto &d : data_) n += d.scanning.size();
+    return n;
+}
+
+void CatalogStore::Scan(Source s) {
+    SourceData &d = At(s);
+    if(!d.scan || d.stack.empty()) return;
+    auto visit = [&](const Part &p) {
+        if(p.state != State::Ready) return;
+        const std::string host = HostOf(p.catalog.empty() ? pinx::app::Config::DefaultPortsUrl() : p.catalog);
+        for(const auto &f : p.folders) {
+            if(d.scanned.size() >= kMaxScan) return;
+            if(d.loaded.count(f->url) || HostOf(f->url) != host || !d.scanned.insert(f->url).second) continue;
+            auto part = std::make_shared<Part>();
+            part->catalog = f->catalog;
+            part->url     = f->url;
+            part->headers = f->headers;
+            d.scanning.insert(part);
+            Fetch(s, part);
+        }
+    };
+    for(const auto &p : d.stack.front()->parts) visit(*p);
+    for(const auto &[url, p] : d.loaded) visit(*p);
+}
+
+void CatalogStore::Reorder(Source s) {
+    SourceData &d = At(s);
+    if(d.stack.empty()) return;
+    const auto &list = s == Source::Ports ? config_->ports : config_->games;
+    const auto place = [&](const PartRef &p) {  // the default server, "", comes first
+        if(p->catalog.empty()) return std::ptrdiff_t{-1};
+        return std::find_if(list.begin(), list.end(), [&](const auto &c) { return c.url == p->catalog; }) - list.begin();
+    };
+    for(const auto &l : d.stack) {
+        std::stable_sort(l->parts.begin(), l->parts.end(), [&](const PartRef &a, const PartRef &b) { return place(a) < place(b); });
+        Combine(*l);
+    }
+    RebuildAll(s);
+    ++d.revision;
 }
 
 void CatalogStore::Stop() {
@@ -385,6 +696,12 @@ void CatalogStore::Combine(Listing &l) {
 
 void CatalogStore::Update(Source s, const PartRef &changed) {
     SourceData &d = At(s);
+    if(changed->state == State::Ready) d.scan_more = true;
+    if(d.scanning.erase(changed)) {
+        if(changed->state == State::Ready) d.loaded.try_emplace(changed->url, changed);
+        d.dirty = true;
+        return;
+    }
     for(std::size_t i = 0; i < d.stack.size(); ++i) {
         Listing &l = *d.stack[i];
         if(std::find(l.parts.begin(), l.parts.end(), changed) == l.parts.end()) continue;
@@ -398,13 +715,16 @@ void CatalogStore::Update(Source s, const PartRef &changed) {
 void CatalogStore::Reload(Source s) {
     std::vector<pinx::net::Login> logins;
     for(const auto *list : {&config_->games, &config_->ports})
-        for(const auto &c : *list) if(!c.username.empty() || !c.password.empty()) logins.push_back({c.url, c.username, c.password});
+        for(const auto &c : *list) if(c.enabled && (!c.username.empty() || !c.password.empty())) logins.push_back({pinx::catalog::EscapeUrl(c.url), c.username, c.password});
     pinx::net::SetLogins(std::move(logins));
 
     for(auto &job : jobs_) if(job->source == s) job->cancel.store(true);
     SourceData &d = At(s);
     d.stack.clear();
     d.loaded.clear();
+    d.scanned.clear();
+    d.scanning.clear();
+    d.dirty = false;
     d.all.clear();
     ++d.revision;
 
@@ -418,7 +738,7 @@ void CatalogStore::Reload(Source s) {
         Fetch(s, p);
     };
     if(s == Source::Ports && config_->default_ports) add("", pinx::app::Config::DefaultPortsUrl());
-    for(const auto &c : s == Source::Ports ? config_->ports : config_->games) add(c.url, c.url);
+    for(const auto &c : s == Source::Ports ? config_->ports : config_->games) if(c.enabled) add(c.url, c.url);
     Combine(*root);
     d.stack.push_back(root);
     StartJobs();

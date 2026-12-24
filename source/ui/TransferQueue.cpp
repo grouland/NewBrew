@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sys/stat.h>
 
+#include <nlohmann/json.hpp>
+
 #include <install/NcmWrapper.hpp>
 
 namespace pinx::ui {
@@ -16,7 +18,9 @@ using DState = pinx::download::DownloadManager::State;
 using AState = pinx::install::ArchiveInstaller::State;
 using Stage  = Transfer::Stage;
 
-const std::string kFolder = "sdmc:/switch/PortNX/downloads/";
+const std::string kFolder = "sdmc:/switch/NewBrew/downloads/";
+const std::string kKept   = "sdmc:/switch/NewBrew/queue.json";
+constexpr double  kSettle = 15;  // seconds before the first save: see Restore()
 
 double Now() {
     return static_cast<double>(armTicksToNs(armGetSystemTick())) / 1e9;
@@ -53,10 +57,11 @@ pinx::install::InstallConfig ConfigFor(const Transfer &t) {
     c.folder = pinx::install::kGamesFolder;
     // Named after the game: the file of a catalog is often only its ID.
     const Entry &e = *t.entry;
-    std::size_t cut = std::min<std::size_t>(e.name.size(), 120);
-    while(cut > 0 && cut < e.name.size() && (static_cast<unsigned char>(e.name[cut]) & 0xC0) == 0x80) --cut;  // whole letters
-    std::string name = e.name.substr(0, cut);
-    if(e.match_id != 0 && e.name.find('[') == std::string::npos) {
+    const std::string &original_name = e.storage_title.empty() ? e.name : e.storage_title;
+    std::size_t cut = std::min<std::size_t>(original_name.size(), 120);
+    while(cut > 0 && cut < original_name.size() && (static_cast<unsigned char>(original_name[cut]) & 0xC0) == 0x80) --cut;  // whole letters
+    std::string name = original_name.substr(0, cut);
+    if(e.match_id != 0 && original_name.find('[') == std::string::npos) {
         char id[24];
         std::snprintf(id, sizeof(id), " [%016llX]", static_cast<unsigned long long>(e.match_id));
         name += id;
@@ -188,6 +193,84 @@ void TransferQueue::Tick() {
         if(lanes_[i].item) install ? PollInstall(lanes_[i]) : PollDownload(lanes_[i]);
         if(!lanes_[i].item) StartNext(lanes_[i], install);
     }
+    if(leaving_ || Now() - opened_ < kSettle) return;
+    if(std::string now = PendingUrls(); now != kept_) {
+        Write();
+        kept_ = std::move(now);
+    }
+}
+
+// ---- Between sessions -----------------------------------------------------------
+
+std::string TransferQueue::PendingUrls() const {
+    std::string out;
+    for(const auto &t : items_) if(t->Pending()) out += t->entry->url + "\n";
+    return out;
+}
+
+void TransferQueue::Write() const {
+    using json = nlohmann::json;
+    json list = json::array();
+    for(const auto &t : items_) {
+        if(!t->Pending()) continue;
+        const Entry &e = *t->entry;
+        json o = {{"url", e.url}, {"name", e.name}, {"filename", e.filename}, {"format", e.format}, {"version", e.version},
+                  {"sha256", e.sha256}, {"icon", e.icon_url}, {"publisher", e.publisher}, {"catalog", e.catalog},
+                  {"size", e.size}, {"exact", e.size_authoritative}, {"title_id", e.title_id}, {"match_id", e.match_id},
+                  {"ports", e.source == Source::Ports}, {"install", t->install}, {"nand", t->to_nand}};
+        if(e.headers) o["headers"] = *e.headers;
+        if(!e.storage_title.empty()) o["storage_title"] = e.storage_title;
+        list.push_back(std::move(o));
+    }
+    if(list.empty()) { std::remove(kKept.c_str()); return; }
+    std::ofstream(kKept, std::ios::trunc) << list.dump(1, ' ', false, json::error_handler_t::replace);
+}
+
+std::size_t TransferQueue::Restore() {
+    opened_ = Now();
+    std::ifstream in(kKept);
+    if(!in.is_open()) return 0;
+    const auto list = nlohmann::json::parse(in, nullptr, false);
+    in.close();
+    // It is only written again after a while: an item that brings the app down
+    // right away does not come back every time.
+    std::remove(kKept.c_str());
+    if(!list.is_array()) return 0;
+    std::size_t n = 0;
+    for(const auto &o : list) {
+        try {
+            auto e = std::make_shared<Entry>();
+            e->url       = o.at("url").get<std::string>();
+            e->name      = o.at("name").get<std::string>();
+            e->storage_title = o.value("storage_title", "");
+            e->filename  = o.at("filename").get<std::string>();
+            if(e->url.empty() || e->filename.empty() || e->filename.find_first_of("/\\") != std::string::npos || Find(e->url)) continue;
+            e->format    = o.value("format", "");
+            e->version   = o.value("version", "");
+            e->sha256    = o.value("sha256", "");
+            e->icon_url  = o.value("icon", "");
+            e->publisher = o.value("publisher", "");
+            e->catalog   = o.value("catalog", "");
+            e->size      = o.value("size", std::uint64_t{0});
+            e->title_id  = o.value("title_id", std::uint64_t{0});
+            e->match_id  = o.value("match_id", std::uint64_t{0});
+            e->size_authoritative = o.value("exact", false);
+            e->source    = o.value("ports", true) ? Source::Ports : Source::Games;
+            e->is_installable = o.value("install", false);
+            e->key = e->match_name = Fold(e->name);
+            if(o.contains("headers")) e->headers = std::make_shared<const std::vector<std::string>>(o["headers"].get<std::vector<std::string>>());
+            Add(e);
+            items_.back()->to_nand = o.value("nand", false) && pinx::install::CanInstall();
+            ++n;
+        }
+        catch(const std::exception &) {}  // written by hand or cut short
+    }
+    return n;
+}
+
+void TransferQueue::Keep() {
+    Write();
+    leaving_ = true;
 }
 
 void TransferQueue::StartNext(Lane &lane, bool install) {
