@@ -32,8 +32,6 @@ struct Config {
     bool install_to_nand  = false;  // false = SD card (default)
     bool delete_after_install = true;  // the downloaded file, once installed
 
-    bool notice_seen = false;  // the notice about third-party stores, shown once
-
     std::string discover;  // what Discover shows: "" = everything, "games", "ports"
 
     static Config Load();

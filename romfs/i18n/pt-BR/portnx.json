@@ -265,9 +265,7 @@
         "version": "Versão {0}"
     },
     "notice": {
-        "title": "Antes de começar",
         "text": "O NewBrew não apoia a pirataria e não hospeda jogos: é só um launcher. Ele não traz nenhuma loja. As que você cadastrar são de terceiros, e usá-las é decisão e responsabilidade sua.",
-        "ok": "Entendi",
         "short": "As lojas são de terceiros, e o NewBrew não confere o que oferecem. Cadastrar e usar cada uma é decisão sua. O app não traz lojas, não hospeda jogos e não apoia a pirataria."
     },
     "exit": {

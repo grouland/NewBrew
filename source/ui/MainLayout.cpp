@@ -139,13 +139,9 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
         const std::string update = pinx::app::Updater::TakeResult();
         if(update == "ok") notice_ = trf("update.done", {APP_VERSION});
         else if(!update.empty()) notice_ = tr(update == "failed" ? "update.not_replaced" : "update.elsewhere");
-        if(!app_->GetConfig()->notice_seen) {
-            about_stores_.Ask(tr("notice.title"), tr("notice.text"), {tr("notice.ok")}, {});
-            overlay_start_ = motion::Now();
-        }
     }
     // The first frames are slow: a notice would be over before anyone saw it.
-    if(!notice_.empty() && !about_stores_.Open() && ++frames_ > 30) { Toast(notice_); notice_.clear(); }
+    if(!notice_.empty() && ++frames_ > 30) { Toast(notice_); notice_.clear(); }
 #ifdef PNX_TEST_INPUT
     TestInput::Get().Next(kd, kh, tp);
 #endif
@@ -186,7 +182,6 @@ void MainLayout::WatchUpdate() {
 
 void MainLayout::OnButtons(u64 k) {
     if(k & key::A) canvas_->Press();
-    if(about_stores_.Open()) { about_stores_.OnButton(k); NoticeRead(); return; }
     if(exit_open_) {
         if(k & (key::Left | key::Right)) exit_yes_ = (k & key::Left) != 0;
         else if(k & (key::B | HidNpadButton_Plus)) exit_open_ = false;
@@ -219,7 +214,7 @@ void MainLayout::OnTouch(const pu::ui::TouchPoint &tp) {
         touch_y_ = tp.y;
         const s32 dx = touch_x0_ - tp.x, dy = touch_y0_ - tp.y;
         if(std::abs(dx) >= kTapSlack || std::abs(dy) >= kTapSlack) dragged_ = true;
-        if(!dragged_ || exit_open_ || about_stores_.Open()) return;
+        if(!dragged_ || exit_open_) return;
         const s32 sx = dx / kDragStep, sy = dy / kDragStep;
         if(sx != step_x_) { Current().OnDrag(sx - step_x_, 0); step_x_ = sx; }
         if(sy != step_y_) { Current().OnDrag(0, sy - step_y_); step_y_ = sy; }
@@ -231,7 +226,6 @@ void MainLayout::OnTouch(const pu::ui::TouchPoint &tp) {
 }
 
 void MainLayout::OnTap(s32 x, s32 y) {
-    if(about_stores_.Open()) { about_stores_.OnTap(x, y); NoticeRead(); return; }
     if(exit_open_) {
         if(kExitYes.Has(x, y)) { exit_open_ = false; ExitOrLaunch(); }
         else if(kExitNo.Has(x, y) || !kDialog.Has(x, y)) exit_open_ = false;
@@ -241,12 +235,6 @@ void MainLayout::OnTap(s32 x, s32 y) {
         for(s32 i = 0; i < kTabCount; ++i) if(tab_box_[i].Has(x, y)) { GoTo(static_cast<Tab>(i)); return; }
     }
     Current().OnTap(x, y);
-}
-
-void MainLayout::NoticeRead() {
-    if(about_stores_.Open()) return;
-    app_->GetConfig()->notice_seen = true;
-    if(!app_->GetConfig()->Save()) Toast(tr("settings.save_failed"));
 }
 
 // ---- Exit ---------------------------------------------------------------------
@@ -333,7 +321,6 @@ void MainLayout::Draw(Canvas &c) {
         screen.DrawOverlay(c);
     }
     overlay_shown_ = screen.HasOverlay();
-    if(about_stores_.Open()) DrawNotice(c);
     if(exit_open_) DrawExit(c);
     DrawToast(c);
     covers_.SetLight(queue_.PendingCount() > 0);
@@ -412,13 +399,6 @@ void MainLayout::DrawFooter(Canvas &c) {
     s32 right = kRight;
     for(auto it = hints.rbegin(); it != hints.rend(); ++it)
         right -= c.TextRight(right, 1030, it->first + "  " + it->second, kSmall, kText2) + 36;
-}
-
-void MainLayout::DrawNotice(Canvas &c) {
-    const float t = motion::EaseOut(motion::Progress(overlay_start_, 0.32));
-    c.SetEnter(t);
-    c.Veil(t);
-    about_stores_.Draw(c);
 }
 
 void MainLayout::DrawExit(Canvas &c) {

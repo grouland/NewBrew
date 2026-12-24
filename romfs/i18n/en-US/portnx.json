@@ -265,9 +265,7 @@
         "version": "Version {0}"
     },
     "notice": {
-        "title": "Before you start",
         "text": "NewBrew does not support piracy and hosts no games: it is only a launcher. It comes with no stores. Those you add belong to third parties, and using them is your decision and responsibility.",
-        "ok": "Got it",
         "short": "The stores belong to third parties, and NewBrew does not check what they offer. Adding and using each one is your decision. The app comes with no stores, hosts no games and does not support piracy."
     },
     "exit": {

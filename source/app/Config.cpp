@@ -158,8 +158,6 @@ Config Config::Load() {
             c.install_to_nand = j["install_to_nand"].get<bool>();
         if(j.contains("delete_after_install") && j["delete_after_install"].is_boolean())
             c.delete_after_install = j["delete_after_install"].get<bool>();
-        if(j.contains("notice_seen") && j["notice_seen"].is_boolean())
-            c.notice_seen = j["notice_seen"].get<bool>();
         c.discover = TextField(j, "discover");
         if(j.contains("language") && j["language"].is_string())
             c.language = j["language"].get<std::string>();
@@ -182,7 +180,6 @@ bool Config::Save() const {
     j["install_to_nand"] = install_to_nand;
     j["delete_after_install"] = delete_after_install;
     j["language"]        = language;
-    j["notice_seen"]     = notice_seen;
     if(!discover.empty()) j["discover"] = discover;
 
     std::ofstream out(Path(), std::ios::trunc);

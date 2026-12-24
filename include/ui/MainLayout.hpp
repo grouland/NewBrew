@@ -45,7 +45,6 @@ private:
     Tab  tab_ = Tab::Discover, previous_ = Tab::Discover;
     bool in_details_ = false;
     bool exit_open_ = false, exit_yes_ = false, closing_ = false, restored_ = false;
-    Dialog about_stores_;  // on the first opening, over everything
     EntryRef launch_;  // the exit dialog is about starting this game
     bool update_ = false;  // or about changing the version of the app
 
@@ -89,7 +88,6 @@ private:
     u64  Repeated(u64 kd, u64 kh);
     Services Shared();
     void WatchUpdate();
-    void NoticeRead();
     void AskExit();
     void Exit();
     void ExitOrLaunch();
@@ -102,7 +100,6 @@ private:
     void DrawHeader(Canvas &c);
     void DrawFooter(Canvas &c);
     void DrawExit(Canvas &c);
-    void DrawNotice(Canvas &c);
 };
 
 } // namespace pinx::ui
