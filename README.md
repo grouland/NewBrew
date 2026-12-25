@@ -19,6 +19,13 @@
 
 <p align="center"><sub>Títulos e capas fictícios, de um catálogo de teste.</sub></p>
 
+<p align="center">
+  <a href="#instalação">Instalação</a> ·
+  <a href="#controles">Controles</a> ·
+  <a href="#cadastrar-uma-loja">Cadastrar uma loja</a> ·
+  <a href="#mais-informações">Mais informações</a>
+</p>
+
 ## O que ele faz
 
 - **Homebrews prontos para baixar:** a [Homebrew App Store](https://hb-app.store/switch), de programas gratuitos da comunidade, já vem ativada
@@ -31,11 +38,60 @@
 
 ## Instalação
 
-Você precisa de um Switch com Atmosphère e do hbmenu.
+### O que você precisa
 
-1. Baixe o `NewBrew.nro` em [Releases](https://github.com/grouland/NewBrew/releases/latest).
-2. Copie para `switch/NewBrew/NewBrew.nro` no cartão SD.
-3. Abra pelo hbmenu, de preferência segurando **R** ao iniciar um jogo: pelo Álbum, há menos memória.
+- Um Nintendo Switch com **Atmosphère** e o **hbmenu**, o menu de homebrews que vem com ele
+- Internet no console
+- Um jeito de copiar arquivos para o cartão SD: um leitor no computador ou o cabo USB
+
+### Passo a passo
+
+**1. Baixe o app.** Abra a [última versão](https://github.com/grouland/NewBrew/releases/latest) e, em
+**Assets**, baixe o arquivo `NewBrew.nro`. Os arquivos *Source code* não servem para instalar.
+
+**2. Copie para o cartão SD.** Desligue o console, ponha o cartão no computador e crie a pasta `NewBrew`
+dentro de `switch`. O arquivo precisa ficar assim:
+
+```text
+Cartão SD
+├── atmosphere
+├── Nintendo
+└── switch
+    └── NewBrew
+        └── NewBrew.nro
+```
+
+**3. Abra o hbmenu.** Ponha o cartão de volta e ligue o console no Atmosphère. Segure **R** e abra qualquer
+jogo instalado, sem soltar o botão até o menu aparecer. Pelo Álbum também funciona, mas o app tem menos
+memória.
+
+**4. Abra o NewBrew,** o app com a caneca de cerveja. O idioma segue o do console e pode ser trocado em
+**Ajustes → Idioma**.
+
+### Seu primeiro download
+
+A aba **Homebrews** já vem com a [Homebrew App Store](https://hb-app.store/switch), então dá para testar
+sem cadastrar nada:
+
+1. Aperte **R** até chegar em **Homebrews**, ou toque na aba.
+2. Escolha um item e aperte **A** para ver os detalhes.
+3. Aperte **A** em **Baixar**. O app baixa, extrai e instala sozinho.
+4. Acompanhe em **Downloads**, com o botão **−**. No fim, o item aparece em **Instalados**, pronto para iniciar.
+
+<p align="center">
+  <img src=".github/readme/instalar-1-homebrews.jpg" alt="Aba Homebrews com a grade de itens e um deles escolhido" width="49%">
+  <img src=".github/readme/instalar-2-detalhes.jpg" alt="Detalhes do item, com o botão Baixar, o destino e o espaço livre" width="49%">
+</p>
+
+### Atualizar
+
+O app avisa quando há uma versão nova. Vá até **Ajustes → Atualização** e aperte **A** em **Baixar a versão**.
+Se preferir, ligue a **Atualização automática**: a versão nova é baixada sozinha e já abre na próxima vez.
+Suas lojas, a fila e os ajustes são mantidos.
+
+<p align="center">
+  <img src=".github/readme/instalar-3-atualizacao.jpg" alt="Ajustes, seção Atualização: a chave da atualização automática e o botão de verificar" width="70%">
+</p>
 
 ## Controles
 
@@ -51,9 +107,78 @@ Tudo também funciona por toque, inclusive as dicas do rodapé.
 
 ## Cadastrar uma loja
 
-Em **Ajustes → Lojas → Adicionar loja ou catálogo**, escolha a aba, digite o endereço inteiro em
-**Host** e salve com **X**. Se a loja pedir login, preencha usuário e senha: eles ficam no cartão SD, sem
-criptografia.
+As abas **Jogos** e **Portados** começam vazias. Para enchê-las, você precisa só do endereço de uma loja no
+formato do Tinfoil ou de um catálogo em JSON. Neste exemplo, o endereço fictício é
+`https://loja.exemplo.com/catalogo.json`.
+
+**1. Abra as lojas.** Vá até **Ajustes**, o último ícone do topo. Em **Lojas**, escolha **Adicionar loja ou
+catálogo**.
+
+<p align="center">
+  <img src=".github/readme/loja-1-ajustes.jpg" alt="Ajustes, seção Lojas, com Adicionar loja ou catálogo selecionado" width="70%">
+</p>
+
+**2. Escolha a aba** em que os itens vão aparecer: Jogos, Portados ou Homebrews.
+
+<p align="center">
+  <img src=".github/readme/loja-2-aba.jpg" alt="Pergunta Em qual aba?, com Jogos selecionado" width="70%">
+</p>
+
+**3. Preencha o formulário.** Em **Host**, aperte **A** e digite o endereço inteiro. O app separa sozinho o
+protocolo, a porta e o caminho. Em **Título**, dê o nome que quiser.
+
+<p align="center">
+  <img src=".github/readme/loja-3-formulario.jpg" alt="Formulário preenchido: https, loja.exemplo.com, /catalogo.json e o título Minha loja" width="70%">
+</p>
+
+**4. Salve com X,** ou toque em **Salvar**. O app carrega a loja e mostra quantos itens encontrou.
+
+<p align="center">
+  <img src=".github/readme/loja-4-pronta.jpg" alt="Lojas da aba Jogos com Minha loja e 12 itens" width="49%">
+  <img src=".github/readme/loja-5-aba.jpg" alt="Aba Jogos com os itens da loja cadastrada" width="49%">
+</p>
+
+### Exemplos de endereço
+
+Digite sempre o endereço inteiro em **Host**. Todos estes são fictícios, menos o primeiro:
+
+| O que você tem | O que digitar em Host |
+|---|---|
+| Homebrew App Store, que já vem no app | `https://switch.cdn.fortheusers.org/repo.json` |
+| Loja em um site | `https://loja.exemplo.com` |
+| Loja em uma pasta do site | `https://exemplo.com/switch/` |
+| Loja em outra porta | `http://loja.exemplo.com:8080` |
+| Catálogo em JSON no GitHub | `https://github.com/usuario/repositorio/blob/main/catalogo.json` |
+| Catálogo no seu computador | `http://192.168.0.10:8080/catalogo.json` |
+
+**A loja pede login?** Preencha também **Usuário** e **Senha**. Eles ficam gravados no cartão SD sem
+criptografia, então use uma senha que não sirva para mais nada.
+
+### Alterar, desativar ou remover
+
+Em **Ajustes → Lojas**, abra a lista da aba e escolha a loja:
+
+- **A** altera os dados. Para desativar sem apagar, mude **Ativada** para **Não** e salve com **X**.
+- **Y** abre as opções **Renomear** e **Remover**.
+- **ZL** e **ZR** mudam a ordem. Quando um item existe em duas lojas, valem os dados da primeira.
+
+<p align="center">
+  <img src=".github/readme/loja-6-lista.jpg" alt="Lista de lojas da aba Homebrews, com o endereço, a quantidade de itens e o botão Opções" width="49%">
+  <img src=".github/readme/loja-7-opcoes.jpg" alt="Opções da loja: Renomear, Remover e Cancelar" width="49%">
+</p>
+
+### A loja não abriu?
+
+| Mensagem no app | O que fazer |
+|---|---|
+| Servidor não encontrado | Confira o endereço e se o console está na internet |
+| Autenticação exigida | Confira o usuário e a senha |
+| O servidor negou acesso ao índice | A loja recusou o app. Fale com quem a mantém |
+| O endereço abriu uma página da web | Falta o caminho do catálogo, como `/catalogo.json` |
+| Índice inválido | O endereço responde, mas não é um catálogo que o app entenda |
+| Não conseguiu abrir o índice criptografado | A loja só funciona no Tinfoil |
+
+## Mais informações
 
 <details>
 <summary><b>Criar o seu próprio catálogo</b></summary>
