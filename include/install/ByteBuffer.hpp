@@ -27,7 +27,6 @@ class ByteBuffer {
         std::uint8_t       *GetData()       { return data_.data(); }
         const std::uint8_t *GetData() const { return data_.data(); }
         std::size_t          GetSize() const { return data_.size(); }
-        bool                 IsEmpty() const { return data_.empty(); }
 
         void Clear() { data_.clear(); }
 

@@ -5,6 +5,7 @@
 #include <utility>
 
 #include <app/I18n.hpp>
+#include <catalog/GameMetadata.hpp>
 #include <ui/BrowseTab.hpp>
 #include <ui/DiscoverTab.hpp>
 #include <ui/LibraryTab.hpp>
@@ -121,6 +122,7 @@ void MainLayout::Toast(const std::string &text) {
 
 void MainLayout::LanguageChanged() {
     pinx::i18n::Init(app_->GetConfig()->language);
+    pinx::catalog::SetMetadataLanguage(app_->GetConfig()->language == "pt-BR");
     // Discover and Search keep translated row titles.
     const Services sv = Shared();
     At(Tab::Discover) = std::make_unique<DiscoverTab>(sv);
@@ -143,7 +145,9 @@ u64 MainLayout::Repeated(u64 kd, u64 kh) {
 }
 
 void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
-    if(closing_) return;
+    // Not while the window still appears: leaving then would break the fade of Plutonium,
+    // which never ends if another one runs inside it.
+    if(closing_ || !app_->IsShown()) return;
     if(!restored_) {
         restored_ = true;
         if(const std::size_t n = queue_.Restore()) notices_.push_back(n == 1 ? tr("dl.restored_one") : trf("dl.restored", {std::to_string(n)}));
@@ -193,6 +197,8 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
 void MainLayout::WatchUpdate() {
     using Updater = pinx::app::Updater;
     using State   = Updater::State;
+    // The rest, with the notes of the release, only when there is something to see.
+    if(const State now = updater_.GetState(); now == update_seen_ && now != State::Available && now != State::Ready) return;
     const auto u = updater_.Get();
     const State before = std::exchange(update_seen_, u.state);
     const bool automatic = app_->GetConfig()->auto_update && Updater::CanReplace() && !update_stays_;
@@ -326,7 +332,7 @@ void MainLayout::Exit() {
     app_->FadeOut();
     canvas_->Release();
     covers_.Release();
-    app_->Close();
+    app_->Leave();
 }
 
 // ---- Drawing ------------------------------------------------------------------

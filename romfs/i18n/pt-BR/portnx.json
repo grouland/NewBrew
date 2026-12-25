@@ -4,7 +4,6 @@
         "games": "Jogos",
         "ports": "Portados",
         "homebrew": "Homebrews",
-        "search": "Buscar",
         "library": "Instalados",
         "downloads": "Downloads",
         "settings": "Ajustes"
@@ -196,7 +195,6 @@
         "dequeue": "Tirar da fila"
     },
     "settings": {
-        "language": "Idioma",
         "language_help": "Muda os textos do app na hora.",
         "lang_en": "English",
         "lang_ptbr": "Português (BR)",
@@ -208,7 +206,6 @@
         "games_folder": "Pasta de jogos",
         "games_folder_help": "Salva os jogos em .nsp na pasta games do cartão",
         "nand": "Memória do console",
-        "about": "Sobre",
         "about_help": "Baseado no PortNX 2.2.0, de CostelaCNX",
         "save_failed": "Não foi possível salvar os ajustes.",
         "add_catalog": "Adicionar loja ou catálogo",

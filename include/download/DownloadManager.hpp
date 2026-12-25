@@ -13,9 +13,6 @@ namespace pinx::download {
 // download to a .part file with progress/cancel, integrity check (sha256 or
 // size), then atomic rename to the final path. The UI polls snapshot() from
 // its frame loop — all cross-thread state is atomic or mutex-guarded.
-//
-// A single worker per download is fine for M3 (one at a time); a persistent
-// worker + queue (reusing one curl handle) is the M5 refactor.
 class DownloadManager {
     public:
         enum class State { Idle, Running, Verifying, Done, Failed, Canceled };
@@ -23,12 +20,9 @@ class DownloadManager {
         struct Request {
             std::string   url;
             std::string   dest_path;        // final path; ".part" is appended while downloading
-            std::string   name;             // display name
             std::string   expected_sha256;  // optional integrity hash (lowercase hex)
             std::uint64_t expected_size = 0;
             bool          verify_tls = false;
-            std::string   username;
-            std::string   password;
             std::vector<std::string> headers;  // "Name: value"
         };
 
@@ -36,10 +30,7 @@ class DownloadManager {
             State         state = State::Idle;
             std::uint64_t done  = 0;
             std::uint64_t total = 0;
-            std::string   name;
             std::string   error;
-            std::string   result_path;
-            std::string   active_url;
         };
 
         DownloadManager() = default;
@@ -61,10 +52,7 @@ class DownloadManager {
         std::atomic<std::uint64_t>  total{0};
 
         mutable std::mutex str_mtx;
-        std::string        name;
         std::string        error;
-        std::string        result_path;
-        std::string        active_url_;
 };
 
 }

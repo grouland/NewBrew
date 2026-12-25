@@ -293,19 +293,17 @@ void TransferQueue::StartNext(Lane &lane, bool install) {
     std::uint64_t ready = 0;
 
     if(install) {
-        pinx::install::InstallManager::StreamRequest req;
+        pinx::install::InstallManager::Request req;
         req.url                            = e.url;
-        req.display_name                   = e.name;
         req.http_opts.verify_tls           = false;
         req.http_opts.connect_timeout_ms   = 8000;
         if(e.headers) req.http_opts.extra_headers = *e.headers;
         req.install_config                 = ConfigFor(*t);
-        installer_->enqueueStream(req);
+        if(!installer_->start(req)) return;  // still closing: tried again next frame
     } else if((ready = ReadyArchive(e)) == 0) {
         mkdir(kFolder.c_str(), 0777);
         pinx::download::DownloadManager::Request req;
         req.url             = e.url;
-        req.name            = e.name;
         req.dest_path       = kFolder + e.filename;
         req.expected_size   = e.size_authoritative ? e.size : 0;
         req.expected_sha256 = e.sha256;
@@ -343,9 +341,7 @@ void TransferQueue::PollInstall(Lane &lane) {
     const auto s = installer_->snapshot();
     t.done  = s.bytes_done;
     t.total = s.bytes_total;
-    // Done/Failed is published before the worker lets go of the job;
-    // |active_url| empties last.
-    if((s.state == IState::Done || s.state == IState::Failed) && s.active_url.empty()) {
+    if((s.state == IState::Done || s.state == IState::Failed) && !s.busy) {
         t.warning = s.warning;
         t.error   = s.state == IState::Failed ? s.error : std::string();
         Finish(lane, s.state == IState::Done ? Transfer::State::Done

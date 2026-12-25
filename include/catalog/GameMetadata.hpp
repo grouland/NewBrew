@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -11,9 +12,11 @@ struct GameMetadata {
     std::vector<std::string> screenshots;
 };
 
-// A local match for the exact ID. The first call for each language reads the
-// bundled data and, in Portuguese, the optional catalog on the SD card.
-// Call from a worker. The returned record stays valid while the app runs.
-const GameMetadata *OfflineGameMetadata(std::uint64_t id, bool portuguese);
+// The language of the app, for all of it: the table of only one is kept.
+void SetMetadataLanguage(bool portuguese);
+
+// A local match for the exact ID. The first call after a change of language reads the
+// bundled data and, in Portuguese, the optional catalog on the SD card. Call from a worker.
+std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id);
 
 }

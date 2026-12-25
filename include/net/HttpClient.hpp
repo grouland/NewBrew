@@ -23,7 +23,7 @@ struct Login {
     std::string url, username, password;
 };
 
-// The logins every request looks up when it brings none of its own. Each is only
+// The logins every request looks up. Each is only
 // sent to the scheme, host and port of its address, also after a redirect.
 void SetLogins(std::vector<Login> logins);
 
@@ -31,9 +31,6 @@ struct HttpOptions {
     // TLS verification is off by default: the console clock is often wrong
     // and there is no system CA store. Enable to use romfs:/certs/cacert.pem.
     bool verify_tls = false;
-
-    std::string username;   // optional HTTP Basic auth
-    std::string password;
 
     long timeout_ms         = 30000;
     long connect_timeout_ms = 15000;

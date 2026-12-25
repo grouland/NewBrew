@@ -128,9 +128,9 @@ void DetailsMetadata::Run() {
         };
         const auto base = Base(request.id);
         DetailMetadataResult data;
-        if(const auto *meta = pinx::catalog::OfflineGameMetadata(request.id, request.portuguese)) data.offline = *meta;
+        if(const auto meta = pinx::catalog::OfflineGameMetadata(request.id)) data.offline = *meta;
         if(base != request.id)
-            if(const auto *meta = pinx::catalog::OfflineGameMetadata(base, request.portuguese)) Fill(data.offline, *meta);
+            if(const auto meta = pinx::catalog::OfflineGameMetadata(base)) Fill(data.offline, *meta);
         if(canceled()) continue;
         const auto existing = std::find_if(cache.begin(), cache.end(), [&](const Cached &item) {
             return item.id == base && item.portuguese == request.portuguese;

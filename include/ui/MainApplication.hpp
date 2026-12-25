@@ -15,6 +15,9 @@ public:
     explicit MainApplication(pu::ui::render::Renderer::Ref renderer);
 
     void OnLoad() override;
+    // Ends the loop after this frame. Close(), which destroys the window, is up to main():
+    // Plutonium still draws with it after the code of a screen returns.
+    void Leave() { is_shown = false; }
 
     pinx::app::Config               *GetConfig()     { return &config_;     }
     pinx::download::DownloadManager *GetDownloader() { return &downloader_; }

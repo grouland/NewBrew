@@ -104,13 +104,11 @@ std::string OriginOf(const std::string &url) {
     return out;
 }
 
-// |first|: the address asked for, not one a redirect led to.
-void ApplyLogin(CURL *curl, const std::string &url, const HttpOptions &opts, bool first) {
+void ApplyLogin(CURL *curl, const std::string &url) {
     curl_easy_setopt(curl, CURLOPT_USERNAME, nullptr);
     curl_easy_setopt(curl, CURLOPT_PASSWORD, nullptr);
     Login login;
-    if(first) login = {"", opts.username, opts.password};
-    if(login.username.empty() && login.password.empty()) {
+    {
         std::lock_guard<std::mutex> lk(g_logins_mtx);
         if(g_logins.empty()) return;
         const std::string origin = OriginOf(url);
@@ -178,7 +176,7 @@ CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_writ
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         struct curl_slist *headers = HeadersFor(opts.extra_headers, hop == 0 || origin.empty() || SameServer(origin, OriginOf(url)));
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-        ApplyLogin(curl, url, opts, hop == 0);
+        ApplyLogin(curl, url);
         // Over HTTPS the emulator does not report what it has already deciphered: a
         // read that leaves some behind waits forever, so each one takes all it can.
         // Over plain HTTP large reads return nothing there; 16 KB is curl's own size.

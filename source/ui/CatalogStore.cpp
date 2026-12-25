@@ -72,7 +72,7 @@ std::string GameTdbCover(std::uint64_t id) {
 std::string_view ReleaseRegion(const Entry &e);
 void FillFamily(Entry &e);
 
-EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const std::string &catalog, bool portuguese) {
+EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const std::string &catalog) {
     auto e = std::make_shared<Entry>();
     e->is_directory = item.kind == pinx::catalog::EntryKind::Directory;
     e->name_from_filename = item.name_from_filename;
@@ -101,10 +101,10 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
         (e->format == "nsp" || e->format == "nsz" || e->format == "xci" || e->format == "xcz");
     if(e->is_installable && (e->title_id >> 56) == 1) {
         const auto id = e->title_id;
-        const auto exact = pinx::catalog::OfflineGameMetadata(id, portuguese);
+        const auto exact = pinx::catalog::OfflineGameMetadata(id);
         const auto suffix = id & 0xFFF;
         const auto base = suffix == 0x800 ? id ^ 0x800 : suffix > 0 && suffix < 0x800 ? (id ^ 0x1000) & ~0xFFFULL : id;
-        const auto base_meta = base != id ? pinx::catalog::OfflineGameMetadata(base, portuguese) : nullptr;
+        const auto base_meta = base != id ? pinx::catalog::OfflineGameMetadata(base) : nullptr;
         const auto metadata = exact && !exact->genre.empty() ? exact : base_meta;
         if(exact && e->name_from_filename && !exact->name.empty() && !(id & 0x1FFF)) e->name = exact->name;
         if(metadata && e->genre.empty() && !metadata->genre.empty()) {
@@ -490,7 +490,6 @@ struct CatalogStore::Job {
     std::string              url, catalog;
     HeaderList               headers;
     pinx::catalog::GenreNames genres;  // translated here: the thread cannot call tr()
-    bool                     portuguese = false;
     std::atomic<bool>        cancel{false};
     std::atomic<bool>        done{false};
 
@@ -554,7 +553,7 @@ void CatalogStore::Worker(void *arg) {
         job.message = parsed.message;
         for(const auto &item : parsed.items) {
             if(job.cancel.load()) return;
-            EntryRef e = MakeEntry(item, job.source, job.catalog, job.portuguese);
+            EntryRef e = MakeEntry(item, job.source, job.catalog);
             (e->is_directory ? job.folders : job.files).push_back(std::move(e));
         }
     };
@@ -580,7 +579,6 @@ void CatalogStore::Fetch(Source s, const PartRef &target, Turn turn) {
     job->url     = pinx::catalog::EscapeUrl(pinx::catalog::DirectUrl(target->url));
     job->catalog = target->catalog;
     job->headers = target->headers;
-    job->portuguese = config_->language == "pt-BR";
     for(const char *g : {"game", "tool", "emu", "advanced", "theme", "concept", "legacy", "demo"}) job->genres[g] = pinx::i18n::tr(std::string("genre.") + g);
     for(const char *g : {"_misc", "misc", "n/a", ""}) job->genres[g] = pinx::i18n::tr("genre.other");
     job->turn = turn;

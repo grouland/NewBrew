@@ -33,6 +33,6 @@ Result nsPushApplicationRecord(u64 application_id,
     );
 }
 
-Result nsDeleteApplicationRecord(u64 application_id) {
-    return serviceDispatchIn(&g_nsAppManSrv, 27, application_id);
+Result nsInvalidateApplicationControlCache(u64 application_id) {
+    return serviceDispatchIn(&g_nsAppManSrv, 404, application_id);
 }

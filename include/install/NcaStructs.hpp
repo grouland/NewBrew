@@ -60,8 +60,6 @@ static_assert(sizeof(Hfs0FileEntry) == 0x40, "Hfs0FileEntry must be 0x40");
 // -- XCI header (first 0x200 bytes of a cartridge image) ---------------------
 
 static constexpr std::uint32_t kMagicXci   = 0x44414548; // "HEAD"
-static constexpr std::uint32_t kXciMagicOff = 0x100;     // byte offset of magic within XCI
-static constexpr std::uint32_t kXciHfs0Off  = 0x130;     // byte offset of root HFS0 offset field
 
 // Only the fields we actually read; the full XCI header is 0x200 bytes.
 struct XciHeaderFields {

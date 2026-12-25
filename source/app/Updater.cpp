@@ -109,6 +109,11 @@ Updater::Snapshot Updater::Get() const {
     return now_;
 }
 
+Updater::State Updater::GetState() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return now_.state;
+}
+
 void Updater::Set(State s) {
     std::lock_guard<std::mutex> lk(mtx_);
     now_.state   = s;

@@ -10,6 +10,7 @@
 #include <install/NcmWrapper.hpp>
 #include <install/NszDecompressor.hpp>
 #include <install/PortUnpacker.hpp>
+#include <install/ns_ext_ipc.h>
 #include <download/FsGuard.hpp>
 #include <net/HttpClient.hpp>
 
@@ -365,10 +366,7 @@ bool StreamPlainNcaToStorage(const StreamInstallRequest &req,
                               ContentStorage &storage,
                               const NcmContentId &nca_id,
                               const HeaderKey *header_key,
-                              ProgressCallback &progress,
-                              std::uint32_t nca_index,
-                              std::uint32_t nca_count,
-                              const std::string &nca_name) {
+                              const ProgressCallback &progress) {
     if(nca_file_size < kNcaHeaderSize) return false;
 
     // An NCA's content ID is the first 16 bytes of the SHA-256 of the original
@@ -412,7 +410,7 @@ bool StreamPlainNcaToStorage(const StreamInstallRequest &req,
         if(!storage.WritePlaceholder(nca_id, written, block.data(), block.size())) return false;
         written += block.size();
         block.clear();
-        if(progress) progress(InstallProgress{written, nca_size, nca_name, nca_index, nca_count, false});
+        if(progress) progress(InstallProgress{written, nca_size});
         return true;
     };
     // One request for all of it, which goes on from where it stopped if the connection drops.
@@ -456,7 +454,7 @@ bool StreamPlainNcaToStorage(const StreamInstallRequest &req,
         return false;
     }
     storage.DeletePlaceholder(nca_id);
-    if(progress) progress(InstallProgress{nca_size, nca_size, nca_name, nca_index, nca_count, false});
+    if(progress) progress(InstallProgress{nca_size, nca_size});
     return true;
 }
 
@@ -561,18 +559,18 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         NcmContentId cnmt_id{};
         if(!is_cnmt || !ParseNcaId(e.name, cnmt_id)) continue;
         current = e.size;
-        if(!storage.Has(cnmt_id) || req.install_config.reinstall_ncas) {
+        if(!storage.Has(cnmt_id)) {
             bool ok = false;
             if(IsNczName(e.name) && hk) {
                 ok = DecompressNczFromRangeReaderToStorage(
                     MakeHttpRangeReader(req, stop_callback), e.offset, e.size,
                     storage, cnmt_id, *hk,
                     [&](std::uint64_t done, std::uint64_t total) {
-                        if(progress) progress(InstallProgress{done, total, e.name, 0, 0, true});
+                        if(progress) progress(InstallProgress{done, total});
                     }, stop_callback);
             } else {
                 ok = StreamPlainNcaToStorage(req, stop_callback, e.offset, e.size,
-                                              storage, cnmt_id, hk, progress, 0, 0, e.name);
+                                              storage, cnmt_id, hk, progress);
             }
             if(!ok) { result.error_message = "Failed to install CNMT NCA: " + e.name; return result; }
             registered_ids.push_back(cnmt_id);
@@ -606,15 +604,11 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
     for(const auto &info : all_infos) {
         std::uint64_t size = 0;
         ncmContentInfoSizeToU64(&info, &size);
-        if(!storage.Has(info.content_id) || req.install_config.reinstall_ncas) missing += size;
+        if(!storage.Has(info.content_id)) missing += size;
     }
     if(!HasFreeSpaceFor(req.install_config.dest_storage_id, missing, result)) return result;
 
-    const std::uint32_t total_ncas = static_cast<std::uint32_t>(all_infos.size());
-    std::uint32_t nca_index = 0;
-
     for(const auto &info : all_infos) {
-        nca_index++;
         const std::string id_hex = NcaIdToString(info.content_id);
         const RemoteEntry *entry = nullptr;
         for(const auto &e : entries) {
@@ -624,7 +618,7 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
                 break;
             }
         }
-        if(storage.Has(info.content_id) && !req.install_config.reinstall_ncas) {
+        if(storage.Has(info.content_id)) {
             if(entry) finished += entry->size;
             continue;
         }
@@ -638,13 +632,11 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
                 MakeHttpRangeReader(req, stop_callback), entry->offset, entry->size,
                 storage, info.content_id, *hk,
                 [&](std::uint64_t done, std::uint64_t total) {
-                    if(progress) progress(InstallProgress{done, total, entry->name,
-                                                           nca_index, total_ncas, true});
+                    if(progress) progress(InstallProgress{done, total});
                 }, stop_callback);
         } else {
             ok = StreamPlainNcaToStorage(req, stop_callback, entry->offset, entry->size,
-                                          storage, info.content_id, hk,
-                                          progress, nca_index, total_ncas, entry->name);
+                                          storage, info.content_id, hk, progress);
         }
         if(!ok) { result.error_message = "Failed to install NCA: " + entry->name; return result; }
         registered_ids.push_back(info.content_id);
@@ -672,7 +664,6 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         }
         if(!known) committed_keys.push_back(key);  // one that was there stays if this fails
         deferred_pushes.push_back({ rec.meta.GetApplicationId(), key });
-        result.title_id = key.id;
     }
 
     for(const auto &dp : deferred_pushes) {
@@ -683,6 +674,16 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
 
     result.success = true;
     cleanup.armed = false;
+
+    // Only now that the new one is whole. What fails here only leaves space taken.
+    std::vector<NcmContentId> keep;
+    for(const auto &rec : cnmt_records) keep.push_back(rec.cnmt_info.content_id);
+    for(const auto &info : all_infos) keep.push_back(info.content_id);
+    for(const auto &dp : deferred_pushes) {
+        RemoveOlderVersions(dp.base_title_id, dp.key, req.install_config.dest_storage_id, keep);
+        // The console keeps the name and the icon of a title; they may be others now.
+        nsInvalidateApplicationControlCache(dp.base_title_id);
+    }
     return result;
 }
 
@@ -761,7 +762,7 @@ InstallResult SaveEntries(const StreamInstallRequest &req, const std::vector<Rem
             return from(offset, size, [&](const void *d, std::size_t n) {
                 if(!fn(d, n)) return false;
                 taken = std::min(taken + n, before + e.size);
-                if(progress) progress(InstallProgress{taken, source, e.name, static_cast<std::uint32_t>(i + 1), static_cast<std::uint32_t>(entries.size()), packed});
+                if(progress) progress(InstallProgress{taken, source});
                 return true;
             });
         };

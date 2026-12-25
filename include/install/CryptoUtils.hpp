@@ -5,7 +5,6 @@
 
 namespace pinx::install {
 
-extern const unsigned char kNcaHeaderSignatureModulus[0x100];
 extern const unsigned char kHeaderKekSource[0x10];
 extern const unsigned char kHeaderKeySource[0x20];
 

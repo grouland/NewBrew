@@ -29,10 +29,7 @@ bool DownloadManager::start(const Request &req) {
     total.store(req.expected_size);
     {
         std::lock_guard<std::mutex> lock(str_mtx);
-        name = req.name;
-        active_url_ = req.url;
         error.clear();
-        result_path.clear();
     }
 
     worker = std::thread(&DownloadManager::run, this, req);
@@ -56,10 +53,7 @@ DownloadManager::Snapshot DownloadManager::snapshot() const {
     s.done  = done.load();
     s.total = total.load();
     std::lock_guard<std::mutex> lock(str_mtx);
-    s.name        = name;
-    s.error       = error;
-    s.result_path = result_path;
-    s.active_url  = active_url_;
+    s.error = error;
     return s;
 }
 
@@ -106,8 +100,6 @@ void DownloadManager::run(Request req) {
 
     net::HttpOptions opts;
     opts.verify_tls         = req.verify_tls;
-    opts.username           = req.username;
-    opts.password           = req.password;
     opts.extra_headers      = req.headers;
     opts.connect_timeout_ms = 15000;
 
@@ -131,8 +123,6 @@ void DownloadManager::run(Request req) {
 
     // The part stays, to continue later.
     auto finish_canceled = [&] {
-        std::lock_guard<std::mutex> lock(str_mtx);
-        active_url_.clear();
         state.store(State::Canceled);
         busy.store(false);
     };
@@ -170,10 +160,6 @@ void DownloadManager::run(Request req) {
         return;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(str_mtx);
-        result_path = req.dest_path;
-    }
     state.store(State::Done);
     busy.store(false);
 }

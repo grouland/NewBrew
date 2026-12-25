@@ -4,7 +4,6 @@
         "games": "Games",
         "ports": "Ports",
         "homebrew": "Homebrew",
-        "search": "Search",
         "library": "Installed",
         "downloads": "Downloads",
         "settings": "Settings"
@@ -196,7 +195,6 @@
         "dequeue": "Take out of the queue"
     },
     "settings": {
-        "language": "Language",
         "language_help": "Changes the texts of the app right away.",
         "lang_en": "English",
         "lang_ptbr": "Português (BR)",
@@ -208,7 +206,6 @@
         "games_folder": "Games folder",
         "games_folder_help": "Saves games as .nsp in the card's games folder",
         "nand": "System memory",
-        "about": "About",
         "about_help": "Based on PortNX 2.2.0, by CostelaCNX",
         "save_failed": "Could not save the settings.",
         "add_catalog": "Add store or catalog",

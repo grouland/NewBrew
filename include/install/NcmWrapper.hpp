@@ -46,8 +46,6 @@ class ContentMetaDatabase {
         bool Set(const NcmContentMetaKey &key, const void *data, std::size_t size);
         bool Remove(const NcmContentMetaKey &key);
         bool Commit();
-        // List all keys of a given type (NcmContentMetaType_Unknown = all).
-        std::vector<NcmContentMetaKey> ListKeys(NcmContentMetaType type = NcmContentMetaType_Unknown);
 
     private:
         NcmContentMetaDatabase db_{};
@@ -59,7 +57,9 @@ class ContentMetaDatabase {
 bool CanInstall();
 inline constexpr const char *kGamesFolder = "sdmc:/games";
 
-bool IsTitleInstalled(std::uint64_t title_id);
+// After installing |installed| in |where|: the versions before it, in both storages,
+// except for what is in |keep| there.
+void RemoveOlderVersions(std::uint64_t application_id, const NcmContentMetaKey &installed, NcmStorageId where, const std::vector<NcmContentId> &keep);
 
 bool PushApplicationRecord(std::uint64_t base_title_id,
                            NcmStorageId storage_id,

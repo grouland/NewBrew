@@ -8,9 +8,7 @@ extern "C" {
 #endif
 
 typedef enum {
-    NsApplicationRecordType_Installed       = 0x3,
-    NsApplicationRecordType_GamecardMissing = 0x5,
-    NsApplicationRecordType_Archived        = 0xB,
+    NsApplicationRecordType_Installed = 0x3,
 } NsApplicationRecordType;
 
 typedef struct {
@@ -24,7 +22,7 @@ Result nsPushApplicationRecord(u64 application_id,
                                 NsApplicationRecordType last_modified_event,
                                 ContentStorageRecord *content_records,
                                 u32 count);
-Result nsDeleteApplicationRecord(u64 application_id);
+Result nsInvalidateApplicationControlCache(u64 application_id);
 
 #ifdef __cplusplus
 }

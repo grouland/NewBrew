@@ -1,6 +1,7 @@
 #include <ui/MainApplication.hpp>
 #include <ui/MainLayout.hpp>
 #include <app/I18n.hpp>
+#include <catalog/GameMetadata.hpp>
 
 #include <cstring>
 
@@ -31,6 +32,7 @@ void MainApplication::OnLoad() {
     if(config_.language.empty()) config_.language = SystemLanguage();
     if(!pinx::app::Config::Exists()) config_.Save();  // the data of PortNX is not looked for again
     pinx::i18n::Init(config_.language);
+    pinx::catalog::SetMetadataLanguage(config_.language == "pt-BR");
     layout_ = MainLayout::New(this);
     this->LoadLayout(layout_);
 }

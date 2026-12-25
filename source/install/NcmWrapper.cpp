@@ -1,5 +1,6 @@
 #include <install/NcmWrapper.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -146,24 +147,37 @@ bool ContentMetaDatabase::Commit() {
     return R_SUCCEEDED(rc);
 }
 
-std::vector<NcmContentMetaKey> ContentMetaDatabase::ListKeys(NcmContentMetaType type) {
-    std::vector<NcmContentMetaKey> result;
-    if(!open_) return result;
-
-    constexpr s32 kBatch = 64;
-    std::vector<NcmContentMetaKey> batch(kBatch);
-    s32 offset = 0;
-    while(true) {
-        s32 total = 0, written = 0;
-        Result rc = ncmContentMetaDatabaseList(&db_, &total, &written,
-            batch.data(), kBatch, type,
-            0, 0, UINT64_MAX, NcmContentInstallType_Full);
-        if(R_FAILED(rc)) break;
-        for(s32 i = 0; i < written; i++) result.push_back(batch[i]);
-        offset += written;
-        if(offset >= total) break;
+// The system does not do it: each update would leave the one before it on the storage,
+// where nothing uses it. Only the same title (an update has always the same ID), of the
+// same kind and of a lower version.
+void RemoveOlderVersions(std::uint64_t application_id, const NcmContentMetaKey &installed, NcmStorageId where, const std::vector<NcmContentId> &keep) {
+    for(const auto storage_id : {NcmStorageId_SdCard, NcmStorageId_BuiltInUser}) {
+        NcmContentMetaDatabase db{};
+        if(R_FAILED(ncmOpenContentMetaDatabase(&db, storage_id))) continue;
+        NcmContentMetaKey keys[16];
+        s32 total = 0, found = 0;
+        if(R_FAILED(ncmContentMetaDatabaseList(&db, &total, &found, keys, 16, static_cast<NcmContentMetaType>(installed.type),
+                                               application_id, installed.id, installed.id, NcmContentInstallType_Full))) found = 0;
+        ContentStorage storage(storage_id);
+        for(s32 i = 0; i < found && storage.IsOpen(); i++) {
+            const auto &key = keys[i];
+            if(key.id != installed.id || key.type != installed.type || key.version >= installed.version) continue;
+            NcmContentMetaHeader header{};
+            u64 size = 0;
+            if(R_FAILED(ncmContentMetaDatabaseGet(&db, &key, &size, &header, sizeof(header))) || size < sizeof(header) || header.content_count == 0) continue;
+            std::vector<NcmContentInfo> infos(header.content_count);
+            s32 count = 0;
+            if(R_FAILED(ncmContentMetaDatabaseListContentInfo(&db, &count, infos.data(), header.content_count, &key, 0)) || count <= 0) continue;
+            // The record first: without it nothing asks for the contents any more.
+            if(R_FAILED(ncmContentMetaDatabaseRemove(&db, &key)) || R_FAILED(ncmContentMetaDatabaseCommit(&db))) continue;
+            for(s32 n = 0; n < count; n++) {
+                const auto &id = infos[n].content_id;
+                const bool in_use = storage_id == where && std::any_of(keep.begin(), keep.end(), [&](const NcmContentId &k) { return std::memcmp(&k, &id, sizeof(k)) == 0; });
+                if(!in_use) storage.Delete(id);
+            }
+        }
+        ncmContentMetaDatabaseClose(&db);
     }
-    return result;
 }
 
 bool CanInstall() {
@@ -182,22 +196,6 @@ bool CanInstall() {
         return false;
     }();
     return can;
-}
-
-bool IsTitleInstalled(std::uint64_t title_id) {
-    const NcmStorageId storages[] = { NcmStorageId_SdCard, NcmStorageId_BuiltInUser };
-    for(auto storage_id : storages) {
-        NcmContentMetaDatabase db{};
-        if(R_FAILED(ncmOpenContentMetaDatabase(&db, storage_id))) continue;
-        NcmContentMetaKey key{};
-        s32 total = 0, written = 0;
-        Result rc = ncmContentMetaDatabaseList(&db, &total, &written, &key, 1,
-            NcmContentMetaType_Application, title_id, title_id, title_id,
-            NcmContentInstallType_Full);
-        ncmContentMetaDatabaseClose(&db);
-        if(R_SUCCEEDED(rc) && written > 0) return true;
-    }
-    return false;
 }
 
 bool PushApplicationRecord(std::uint64_t base_title_id,

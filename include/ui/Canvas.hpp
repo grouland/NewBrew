@@ -112,8 +112,6 @@ class Canvas : public pu::ui::elm::Element {
         void  SetEnter(float t) { enter_ = t; }
         float Enter() const { return enter_; }
 
-        std::uint32_t Frame() const { return frame_; }
-
     private:
         struct TextTex { SDL_Texture *tex = nullptr; s32 w = 0, h = 0; std::uint32_t used = 0; };
         struct FitItem { std::string text; std::uint32_t used = 0; };

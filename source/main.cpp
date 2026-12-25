@@ -36,6 +36,7 @@ int main(int argc, char *argv[]) {
     auto app = pinx::ui::MainApplication::New(renderer);
     app->Load();
     app->ShowWithFadeIn();
+    app->Close();
 
     app->GetInstaller()->shutdown();
     app->GetDownloader()->shutdown();

@@ -32,6 +32,7 @@ class Updater {
         void Cancel() { cancel_.store(true); }
         void Stop();      // cancels and joins; call before the sockets close
         Snapshot Get() const;
+        State GetState() const;  // without copying the rest
 
         // Where this app is on the card. |argv0| is not a file there in an emulator
         // or when sent by nxlink: the new version then goes to the usual folder.

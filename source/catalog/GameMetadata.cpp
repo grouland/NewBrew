@@ -1,6 +1,9 @@
 #include <catalog/GameMetadata.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <mutex>
 #include <array>
 #include <charconv>
 #include <fstream>
@@ -246,22 +249,34 @@ MetadataTable ReadPortuguese() {
     return result;
 }
 
-const MetadataTable &ForLanguage(bool portuguese) {
-    if(portuguese) {
-        static const auto records = ReadPortuguese();
-        return records;
+// One language at a time: each table takes some 25 MB.
+// Not chosen by who asks: work begun before a change would bring the other one back,
+// again and again.
+std::atomic<bool> g_portuguese{false};
+
+std::shared_ptr<const MetadataTable> CurrentTable() {
+    static std::mutex mtx;
+    static std::shared_ptr<const MetadataTable> table;
+    static bool is_portuguese = false;
+    std::lock_guard<std::mutex> lk(mtx);
+    const bool portuguese = g_portuguese.load();
+    if(!table || is_portuguese != portuguese) {
+        table.reset();  // before the other one is read
+        table = std::make_shared<const MetadataTable>(portuguese ? ReadPortuguese() : ReadSnapshot(false));
+        is_portuguese = portuguese;
     }
-    static const auto records = ReadSnapshot(false);
-    return records;
+    return table;
 }
 
 }
 
-const GameMetadata *OfflineGameMetadata(std::uint64_t id, bool portuguese) {
+void SetMetadataLanguage(bool portuguese) { g_portuguese.store(portuguese); }
+
+std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id) {
     if(id == 0) return nullptr;
-    const auto &records = ForLanguage(portuguese);
-    const auto result = records.find(id);
-    return result == records.end() ? nullptr : &result->second;
+    const auto records = CurrentTable();
+    const auto result = records->find(id);
+    return result == records->end() ? nullptr : std::shared_ptr<const GameMetadata>(records, &result->second);
 }
 
 }

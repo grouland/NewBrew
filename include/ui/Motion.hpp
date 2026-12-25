@@ -30,7 +30,6 @@ struct Glide {
     float  v = 0;
     double last = -1;
 
-    void Snap(float to) { v = to; last = Now(); }
     float To(float to, float speed = 14) {
         const double now = Now();
         // First use, or back on screen after a while: no travel to show.
