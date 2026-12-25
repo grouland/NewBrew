@@ -110,6 +110,7 @@ bool ZlibInflate(const std::uint8_t *compressed, std::size_t compressed_size,
         ret = inflate(&stream, Z_NO_FLUSH);
         const std::size_t produced = chunk.size() - stream.avail_out;
         if(produced > 0) result.append(chunk.data(), produced);
+        else if(stream.avail_in == 0) break;  // cut short: there is nothing left to give
         if(result.size() > kMaxJsonSize) { inflateEnd(&stream); return false; }
     }
     inflateEnd(&stream);

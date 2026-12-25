@@ -75,7 +75,7 @@ class TransferQueue {
 
         void Tick();                       // every frame, on any screen
 
-        void Add(const EntryRef &entry);   // ignored while the same URL is pending
+        bool Add(const EntryRef &entry);   // false: the same URL is pending, or it cannot be saved
         // Stops an active item or removes a waiting one. The downloaded part is
         // kept to continue later, unless |delete_file|.
         void Cancel(const TransferRef &t, bool delete_file = false);

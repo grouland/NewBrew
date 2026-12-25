@@ -14,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <app/Files.hpp>
 #include <app/Nro.hpp>
 #include <app/Updater.hpp>
 #include <install/ArchiveInstaller.hpp>
@@ -298,7 +299,10 @@ void LibraryStore::Tick() {
     worker_.join();
     if(removing_) {
         outcome_ = {removing_, remove_rc_};
-        if(R_SUCCEEDED(remove_rc_) && origins_.erase(OriginKey(*removing_))) SaveOrigins();
+        // Another app may still be in the same folder.
+        const std::string key = OriginKey(*removing_);
+        const bool last = std::none_of(read_.begin(), read_.end(), [&](const Title &t) { return OriginKey(*t.entry) == key; });
+        if(R_SUCCEEDED(remove_rc_) && last && origins_.erase(key)) SaveOrigins();
         removing_.reset();
     }
     if(!stop_.load()) {
@@ -319,9 +323,7 @@ void LibraryStore::Tick() {
 void LibraryStore::LoadOrigins() {
     if(origins_read_) return;
     origins_read_ = true;
-    std::ifstream in(kOrigins);
-    if(!in.is_open()) return;
-    const auto all = nlohmann::json::parse(in, nullptr, false);
+    const auto all = nlohmann::json::parse(pinx::app::ReadWhole(kOrigins), nullptr, false);
     if(!all.is_object()) return;
     for(const auto &[key, o] : all.items()) {
         try {
@@ -334,7 +336,7 @@ void LibraryStore::LoadOrigins() {
 void LibraryStore::SaveOrigins() const {
     auto all = nlohmann::json::object();
     for(const auto &[key, o] : origins_) all[key] = {{"source", SourceKey(o.source)}, {"when", o.when}};
-    std::ofstream(kOrigins, std::ios::trunc) << all.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
+    pinx::app::WriteWhole(kOrigins, all.dump(1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 
 const LibraryStore::Origin *LibraryStore::OriginOf(const Entry &title) {
@@ -344,11 +346,14 @@ const LibraryStore::Origin *LibraryStore::OriginOf(const Entry &title) {
 }
 
 void LibraryStore::Remember(const Entry &item, const std::string &where) {
-    // Not known: an archive with several apps, and a package without an ID.
-    const std::string key = where.empty() ? (item.match_id ? Hex(item.match_id & ~0x1FFFULL) : "") : where == "switch" ? "" : Fold(where);
-    if(key.empty()) return;
+    // Not known: an archive with several apps, and a package without an ID. One archive
+    // may bring both a homebrew and the package that opens it.
+    std::vector<std::string> keys;
+    if(!where.empty() && where != "switch") keys.push_back(Fold(where));
+    if(item.match_id) keys.push_back(Hex(item.match_id & ~0x1FFFULL));
+    if(keys.empty()) return;
     LoadOrigins();
-    origins_[key] = {item.source, static_cast<std::uint64_t>(std::max<std::time_t>(0, std::time(nullptr)))};
+    for(const auto &key : keys) origins_[key] = {item.source, static_cast<std::uint64_t>(std::max<std::time_t>(0, std::time(nullptr)))};
     SaveOrigins();
 }
 

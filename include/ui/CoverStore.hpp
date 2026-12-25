@@ -34,6 +34,7 @@ class CoverStore {
         // call order is the loading priority.
         SDL_Texture *Get(const std::string &url, Size size);
         bool Failed(const std::string &url, Size size) const;
+        SDL_Texture *Ready(const std::string &url, Size size);  // only if it is here: asks for nothing
         // 0..1 in the first moments of a cover on screen.
         float Fade(const std::string &url, Size size) const;
         void EndFrame();
@@ -75,7 +76,7 @@ class CoverStore {
         static void Worker(void *arg);
         void Run();
         bool Load(const Request &r, Decoded &out);
-        bool Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out);
+        bool Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out, bool *silent = nullptr);  // |silent|: no answer at all
         void Log(const std::string &url, const std::string &error);
 };
 

@@ -27,7 +27,8 @@ struct ParseResult {
 // has the name to show for each of its categories; one that is not there is
 // shown as it comes.
 using GenreNames = std::map<std::string, std::string>;
-ParseResult ParseIndex(const std::string &body, const std::string &base_url, const GenreNames &genres = {});
+// |base_url|: where it came from; |asked|: the address of the store, before redirects.
+ParseResult ParseIndex(const std::string &body, const std::string &base_url, const GenreNames &genres = {}, const std::string &asked = "");
 
 // The page GitHub shows for a file ("/blob/", or a gist) turned into the address
 // of the file itself; any other address comes back as it is.

@@ -124,7 +124,8 @@
         "screenshot_loading": "Loading screenshot…",
         "screenshot_unavailable": "Screenshot unavailable",
         "screenshot_source": "Images from {0}",
-        "screenshot_change": "Change screenshot"
+        "screenshot_change": "Change screenshot",
+        "bad_name": "The store does not give a valid file name."
     },
     "dl": {
         "active_one": "1 active",

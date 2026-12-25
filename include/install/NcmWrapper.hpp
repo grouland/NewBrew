@@ -25,10 +25,11 @@ class ContentStorage {
                               const void *data, std::size_t length);
         bool Register(const NcmContentId &placeholder_id, const NcmContentId &content_id);
         bool Delete(const NcmContentId &id);
-        void CleanupPlaceholders();
+        std::uint64_t GetSize(const NcmContentId &id);  // 0 when it is not there
 
     private:
         NcmContentStorage storage_{};
+        NcmStorageId id_;
         bool open_ = false;
 };
 
@@ -41,6 +42,7 @@ class ContentMetaDatabase {
         ContentMetaDatabase &operator=(const ContentMetaDatabase &) = delete;
 
         bool IsOpen() const;
+        bool Has(const NcmContentMetaKey &key);
         bool Set(const NcmContentMetaKey &key, const void *data, std::size_t size);
         bool Remove(const NcmContentMetaKey &key);
         bool Commit();
@@ -63,7 +65,8 @@ bool PushApplicationRecord(std::uint64_t base_title_id,
                            NcmStorageId storage_id,
                            const NcmContentMetaKey &key);
 
-// Drops placeholders left behind by installs that died before finishing.
+// Drops the placeholder of an install of this app that died before finishing. Those
+// of other installers, and of the eShop, are left alone.
 void CleanupStalePlaceholders();
 
 bool ImportTicket(const void *tik_data, std::size_t tik_size,

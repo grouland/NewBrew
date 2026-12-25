@@ -133,7 +133,10 @@ bool SplitRow(std::string_view text, std::array<std::string_view, 8> &row) {
 
 MetadataTable ReadSnapshot(bool portuguese) {
     MetadataTable records;
-    std::ifstream input(kSnapshot);
+    std::vector<char> buffer(256 * 1024);  // before |input|, which uses it until the end
+    std::ifstream input;
+    input.rdbuf()->pubsetbuf(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    input.open(kSnapshot);
     for(std::string line; std::getline(input, line);) {
         if(line.empty() || line.front() == '#') continue;
         if(line.ends_with('\r')) line.pop_back();

@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <app/Files.hpp>
 #include <install/NcmWrapper.hpp>
 
 namespace pinx::ui {
@@ -26,24 +27,28 @@ double Now() {
     return static_cast<double>(armTicksToNs(armGetSystemTick())) / 1e9;
 }
 
-// DownloadManager resumes whatever ".part" has the file name. Two catalogs may
-// use the same name for different files, so the address is kept beside it and a
-// part from another address is thrown away. It stays with a complete archive
-// until it is installed, so trying again does not download it again.
+// DownloadManager resumes whatever ".part" has the file name. Two catalogs may use the
+// same name for different files, and a store may put a new version at the same address:
+// both are kept beside it, and a part of something else is thrown away. They stay with a
+// complete archive until it is installed, so trying again does not download it again.
 std::string OriginPath(const std::string &filename) { return kFolder + filename + ".part.url"; }
 
-std::string OriginOf(const Entry &e) {
-    std::string from;
+std::string Edition(const Entry &e) { return e.sha256.empty() ? e.version : e.sha256; }
+
+bool SameOrigin(const Entry &e, bool &known) {
+    std::string url, edition;
     std::ifstream in(OriginPath(e.filename));
-    std::getline(in, from);
-    return from;
+    std::getline(in, url);
+    const bool told = static_cast<bool>(std::getline(in, edition));  // not up to 1.5.9
+    known = !url.empty();
+    return url == e.url && (!told || edition == Edition(e));
 }
 
 void KeepPartOf(const Entry &e) {
-    const std::string from = OriginOf(e);
-    if(from == e.url) return;
-    if(!from.empty()) std::remove((kFolder + e.filename + ".part").c_str());
-    std::ofstream(OriginPath(e.filename), std::ios::trunc) << e.url;
+    bool known = false;
+    if(SameOrigin(e, known)) return;
+    if(known) std::remove((kFolder + e.filename + ".part").c_str());
+    std::ofstream(OriginPath(e.filename), std::ios::trunc) << e.url << "\n" << Edition(e);
 }
 
 // Updates and DLC share the upper part of the ID with their game.
@@ -74,7 +79,8 @@ pinx::install::InstallConfig ConfigFor(const Transfer &t) {
 // Bytes of the complete file of |e|, when it is there and only needs installing.
 std::uint64_t ReadyArchive(const Entry &e) {
     struct stat st{};
-    if(!pinx::install::ArchiveInstaller::Handles(e.filename) || OriginOf(e) != e.url) return 0;
+    bool known = false;
+    if(!pinx::install::ArchiveInstaller::Handles(e.filename) || !SameOrigin(e, known)) return 0;
     if(stat((kFolder + e.filename).c_str(), &st) != 0 || st.st_size <= 0) return 0;
     const auto size = static_cast<std::uint64_t>(st.st_size);
     return e.size_authoritative && e.size > 0 && e.size != size ? 0 : size;
@@ -125,9 +131,11 @@ double Transfer::Overall() const {
     return kDownload + (end - kDownload) * (part + (installing ? 0.5 : 0.0) + ratio / 2) / parts;
 }
 
-void TransferQueue::Add(const EntryRef &entry) {
+bool TransferQueue::Add(const EntryRef &entry) {
+    // The name comes from the store, and may not lead out of the folder of downloads.
+    if(!entry->is_installable && (entry->filename.empty() || entry->filename.find_first_of("/\\") != std::string::npos)) return false;
     if(const TransferRef old = Find(entry->url)) {
-        if(old->Pending()) return;
+        if(old->Pending()) return false;
         items_.erase(std::find(items_.begin(), items_.end(), old));
     }
     auto t = std::make_shared<Transfer>();
@@ -136,6 +144,7 @@ void TransferQueue::Add(const EntryRef &entry) {
     t->to_nand = config_->install_to_nand && pinx::install::CanInstall();  // for what an archive may bring, too
     t->remove_after = config_->delete_after_install;
     items_.push_back(std::move(t));
+    return true;
 }
 
 void TransferQueue::Cancel(const TransferRef &t, bool delete_file) {
@@ -222,19 +231,17 @@ void TransferQueue::Write() const {
         if(!e.storage_title.empty()) o["storage_title"] = e.storage_title;
         list.push_back(std::move(o));
     }
-    if(list.empty()) { std::remove(kKept.c_str()); return; }
-    std::ofstream(kKept, std::ios::trunc) << list.dump(1, ' ', false, json::error_handler_t::replace);
+    if(list.empty()) { std::remove(kKept.c_str()); std::remove((kKept + ".bak").c_str()); return; }
+    pinx::app::WriteWhole(kKept, list.dump(1, ' ', false, json::error_handler_t::replace));
 }
 
 std::size_t TransferQueue::Restore() {
     opened_ = Now();
-    std::ifstream in(kKept);
-    if(!in.is_open()) return 0;
-    const auto list = nlohmann::json::parse(in, nullptr, false);
-    in.close();
+    const auto list = nlohmann::json::parse(pinx::app::ReadWhole(kKept), nullptr, false);
     // It is only written again after a while: an item that brings the app down
     // right away does not come back every time.
     std::remove(kKept.c_str());
+    std::remove((kKept + ".bak").c_str());
     if(!list.is_array()) return 0;
     std::size_t n = 0;
     for(const auto &o : list) {
@@ -260,7 +267,7 @@ std::size_t TransferQueue::Restore() {
             e->is_installable = o.value("install", false);
             e->key = e->match_name = Fold(e->name);
             if(o.contains("headers")) e->headers = std::make_shared<const std::vector<std::string>>(o["headers"].get<std::vector<std::string>>());
-            Add(e);
+            if(!Add(e)) continue;
             items_.back()->to_nand = o.value("nand", false) && pinx::install::CanInstall();
             ++n;
         }
@@ -465,14 +472,16 @@ bool TransferQueue::Installing(std::uint64_t title_id) const {
 void TransferQueue::Forget(std::uint64_t title_id) {
     std::erase_if(items_, [&](const TransferRef &t) {
         const std::uint64_t id = t->entry->match_id;
-        return t->state == Transfer::State::Done && t->Installed() && t->where.empty() &&
-               (id == 0 || BaseTitle(id) == BaseTitle(title_id));
+        // Without an ID it may be this one, unless it was only a homebrew.
+        return t->state == Transfer::State::Done && t->Installed() &&
+               (id == 0 ? t->where.empty() : BaseTitle(id) == BaseTitle(title_id));
     });
 }
 
 void TransferQueue::ForgetHomebrew(const std::string &path) {
     std::erase_if(items_, [&](const TransferRef &t) {
-        return t->state == Transfer::State::Done && !t->where.empty() && Fold(path.substr(0, path.find_last_of('/'))) == Fold("sdmc:/" + t->where);
+        // "switch": an archive with several apps, which does not say which are its.
+        return t->state == Transfer::State::Done && !t->where.empty() && (t->where == "switch" || Fold(path.substr(0, path.find_last_of('/'))) == Fold("sdmc:/" + t->where));
     });
 }
 

@@ -219,8 +219,7 @@ void DetailsTab::Act() {
 
 void DetailsTab::Queue(const EntryRef &e) {
     if(e->url.empty() || Locked(sv_.queue->Find(e->url))) return;
-    sv_.queue->Add(e);
-    sv_.shell->Toast(trf("dl.toast", {e->name}));
+    sv_.shell->Toast(sv_.queue->Add(e) ? trf("dl.toast", {e->name}) : tr("details.bad_name"));
 }
 
 bool DetailsTab::HasAddOns() const {
@@ -310,6 +309,12 @@ void DetailsTab::ClosePicker() {
     space_wait_ = 0;
 }
 
+// The selected row is shown, and the last page is full: the list may have shrunk.
+void DetailsTab::KeepInView(Picker &p) {
+    const s32 n = static_cast<s32>(p.rows.size());
+    p.top = std::clamp(p.top, std::max(0, p.selected - kPickRows + 1), std::min(p.selected, std::max(0, n - kPickRows)));
+}
+
 void DetailsTab::RefreshPickers() {
     const auto refresh = [&](Picker &picker, const Row *parent) {
         auto rows = MakeRows(picker.kind, parent);
@@ -325,7 +330,7 @@ void DetailsTab::RefreshPickers() {
         }
         picker.rows = std::move(rows);
         picker.selected = std::clamp(picker.selected, 0, std::max(0, static_cast<s32>(picker.rows.size()) - 1));
-        picker.top = std::clamp(picker.top, std::max(0, picker.selected - kPickRows + 1), picker.selected);
+        KeepInView(picker);
     };
     if(pickers_.empty()) return;
     auto &first = pickers_.front();
@@ -340,7 +345,7 @@ void DetailsTab::RefreshPickers() {
 void DetailsTab::MovePick(s32 d) {
     auto &picker = pickers_.back();
     picker.selected = std::clamp(picker.selected + d, 0, std::max(0, static_cast<s32>(picker.rows.size()) - 1));
-    picker.top = std::clamp(picker.top, std::max(0, picker.selected - kPickRows + 1), picker.selected);
+    KeepInView(picker);
     space_wait_ = 0;
 }
 

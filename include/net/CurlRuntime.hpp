@@ -1,36 +1,31 @@
 #pragma once
 
-#include <cstdint>
-
-// Opaque curl typedefs so this header does not pull in <curl/curl.h>.
-// These match libcurl's own defaults (no CURL_STRICTER), so including both
-// headers in a translation unit is a no-op redefinition.
+// Opaque curl typedef so this header does not pull in <curl/curl.h>. It matches
+// libcurl's own default (no CURL_STRICTER), so including both is harmless.
 typedef void CURL;
-typedef std::int32_t curl_socket_t;
 
 namespace pinx::net {
 
-// Initialize the global curl runtime exactly once. Returns false if it failed.
-bool EnsureCurlGlobalInit();
-
-// Returns a thread-local, reusable easy handle. The handle is reset on each
-// call (options cleared) but keeps its connection cache, so repeated requests
-// to the same host reuse the TCP/TLS connection. Returns nullptr if the global
-// runtime could not init. NEVER pass this handle to curl_easy_cleanup — it
-// lives until the thread terminates and is reclaimed at process exit.
+// An easy handle with its options cleared, for one request. It comes from a pool and
+// goes back to it: threads are created for each catalog, download and installation,
+// and a handle of their own, never freed, would keep up to 512 KB for each one.
 //
-// Every handle gets a default SOCKOPTFUNCTION that applies
-// SO_LINGER { l_onoff=1, l_linger=0 } so process exit cannot hang on dead
-// keep-alive peers when socketExit closes curl's leaked fds.
-CURL *AcquireThreadCurlHandle();
+// Handles are never passed to curl_easy_cleanup, which has been observed to segfault
+// on tainted ones: the pool only grows to the number of requests at the same time.
+//
+// Every handle has SO_LINGER { l_onoff=1, l_linger=0 }, so that the end of the app
+// cannot hang on dead peers when socketExit closes what curl left open.
+class CurlHandle {
+    public:
+        CurlHandle();
+        ~CurlHandle();
+        CurlHandle(const CurlHandle &) = delete;
+        CurlHandle &operator=(const CurlHandle &) = delete;
 
-// Apply the LINGER-0 socket option (the shutdown-safety baseline). Meant to be
-// called from a custom CURLOPT_SOCKOPTFUNCTION. Returns CURL_SOCKOPT_OK (0).
-int ApplyCurlLingerSockopt(curl_socket_t fd);
+        CURL *Get() const { return curl_; }  // nullptr when curl did not start
 
-// Release bookkeeping for all acquired handles WITHOUT curl_easy_cleanup (which
-// has been observed to segfault on tainted handles). Call on shutdown BEFORE
-// socketExit().
-void ShutdownCurl();
+    private:
+        CURL *curl_ = nullptr;
+};
 
 }

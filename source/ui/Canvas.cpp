@@ -521,6 +521,7 @@ s32 Canvas::TextFit(s32 x, s32 y, s32 w, const std::string &s, s32 size, Color c
 
 s32 Canvas::TextSlide(s32 x, s32 y, s32 w, const std::string &s, s32 size, Color c) {
     const s32 full = Width(s, size);
+    if(full <= 0) return TextFit(x, y, w, s, size, c);  // longer than a texture can be
     if(full <= w) return Text(x, y, s, size, c);
     if(slide_text_ != s || frame_ - slide_seen_ > 2) {
         slide_text_  = s;

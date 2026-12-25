@@ -124,7 +124,8 @@
         "screenshot_loading": "Carregando captura…",
         "screenshot_unavailable": "Captura indisponível",
         "screenshot_source": "Imagens de {0}",
-        "screenshot_change": "Trocar captura"
+        "screenshot_change": "Trocar captura",
+        "bad_name": "A loja não informa um nome de arquivo válido."
     },
     "dl": {
         "active_one": "1 ativo",

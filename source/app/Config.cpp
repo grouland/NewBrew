@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <app/Files.hpp>
 #include <catalog/IndexParser.hpp>
 
 namespace pinx::app {
@@ -81,6 +82,12 @@ void MoveHomebrewStore(Config &c) {
     }
 }
 
+// Not an object when the file is missing or cannot be read.
+json ReadObject(const std::string &path) {
+    std::ifstream in(path);
+    return in.is_open() ? json::parse(in, nullptr, false) : json();
+}
+
 json ToJson(const std::vector<CatalogSource> &list) {
     json out = json::array();
     for(const auto &s : list) {
@@ -145,17 +152,24 @@ std::string Config::Path() { return Dir() + "/config.json"; }
 
 bool Config::Exists() {
     std::error_code ec;
-    return std::filesystem::exists(Path(), ec);
+    return std::filesystem::exists(Path(), ec) || std::filesystem::exists(Path() + ".bak", ec);
 }
 
 Config Config::Load() {
     MoveOldData();
     Config c;
-    std::ifstream in(Path());
-    if(!in.is_open()) return c;
+    if(!Exists()) return c;
+    json j = ReadObject(Path());
+    if(!j.is_object()) {
+        // Cut short or edited by hand. The one before it has the stores; this one is kept
+        // aside, because the next Save() would erase what can still be read in it.
+        std::error_code ec;
+        std::filesystem::remove(Path() + ".bad", ec);
+        std::filesystem::rename(Path(), Path() + ".bad", ec);
+        j = ReadObject(Path() + ".bak");
+        if(!j.is_object()) j = json::object();
+    }
     try {
-        json j;
-        in >> j;
         if(!ReadSources(j, "games_sources", c.games)) AddSource(c.games, {"", TextField(j, "games_url")});
 
         if(!ReadSources(j, "ports_sources", c.ports)) {
@@ -200,10 +214,7 @@ bool Config::Save() const {
     j["language"]        = language;
     if(!discover.empty()) j["discover"] = discover;
 
-    std::ofstream out(Path(), std::ios::trunc);
-    if(!out.is_open()) return false;
-    out << j.dump(2, ' ', false, json::error_handler_t::replace);
-    return out.good();
+    return WriteWhole(Path(), j.dump(2, ' ', false, json::error_handler_t::replace));
 }
 
 }

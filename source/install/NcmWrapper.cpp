@@ -1,5 +1,6 @@
 #include <install/NcmWrapper.hpp>
 
+#include <cstdio>
 #include <cstring>
 
 #include <switch.h>
@@ -8,7 +9,15 @@
 
 namespace pinx::install {
 
-ContentStorage::ContentStorage(NcmStorageId storage_id) {
+namespace {
+
+// The only placeholder this app has at a time: one package is installed at once.
+constexpr const char *kPlaceholderNote = "sdmc:/switch/NewBrew/placeholder.bin";
+struct PlaceholderNote { std::uint8_t storage; NcmPlaceHolderId id; };
+
+}
+
+ContentStorage::ContentStorage(NcmStorageId storage_id) : id_(storage_id) {
     Result rc = ncmOpenContentStorage(&storage_, storage_id);
     open_ = R_SUCCEEDED(rc);
 }
@@ -40,12 +49,18 @@ void ContentStorage::DeletePlaceholder(const NcmContentId &id) {
     NcmPlaceHolderId ph_id;
     std::memcpy(&ph_id, &id, sizeof(ph_id));
     ncmContentStorageDeletePlaceHolder(&storage_, &ph_id);
+    std::remove(kPlaceholderNote);
 }
 
 bool ContentStorage::CreatePlaceholder(const NcmContentId &id, std::uint64_t size) {
     if(!open_) return false;
     NcmPlaceHolderId ph_id;
     std::memcpy(&ph_id, &id, sizeof(ph_id));
+    if(std::FILE *f = std::fopen(kPlaceholderNote, "wb")) {
+        const PlaceholderNote note{static_cast<std::uint8_t>(id_), ph_id};
+        std::fwrite(&note, sizeof(note), 1, f);
+        std::fclose(f);
+    }
     Result rc = ncmContentStorageCreatePlaceHolder(&storage_, &id, &ph_id,
                                                     static_cast<s64>(size));
     return R_SUCCEEDED(rc);
@@ -77,19 +92,23 @@ bool ContentStorage::Delete(const NcmContentId &id) {
     return R_SUCCEEDED(rc);
 }
 
-void CleanupStalePlaceholders() {
-    static constexpr NcmStorageId kStorages[] = {
-        NcmStorageId_SdCard, NcmStorageId_BuiltInUser
-    };
-    for(const auto storage_id : kStorages) {
-        ContentStorage storage(storage_id);
-        if(storage.IsOpen()) storage.CleanupPlaceholders();
-    }
+std::uint64_t ContentStorage::GetSize(const NcmContentId &id) {
+    s64 size = 0;
+    return open_ && R_SUCCEEDED(ncmContentStorageGetSizeFromContentId(&storage_, &size, &id)) && size > 0 ? static_cast<std::uint64_t>(size) : 0;
 }
 
-void ContentStorage::CleanupPlaceholders() {
-    if(!open_) return;
-    ncmContentStorageCleanupAllPlaceHolder(&storage_);
+void CleanupStalePlaceholders() {
+    PlaceholderNote note{};
+    std::FILE *f = std::fopen(kPlaceholderNote, "rb");
+    if(f == nullptr) return;
+    const bool ok = std::fread(&note, sizeof(note), 1, f) == 1;
+    std::fclose(f);
+    std::remove(kPlaceholderNote);
+    if(!ok) return;
+    NcmContentStorage storage{};
+    if(R_FAILED(ncmOpenContentStorage(&storage, static_cast<NcmStorageId>(note.storage)))) return;
+    ncmContentStorageDeletePlaceHolder(&storage, &note.id);
+    ncmContentStorageClose(&storage);
 }
 
 ContentMetaDatabase::ContentMetaDatabase(NcmStorageId storage_id) {
@@ -102,6 +121,11 @@ ContentMetaDatabase::~ContentMetaDatabase() {
 }
 
 bool ContentMetaDatabase::IsOpen() const { return open_; }
+
+bool ContentMetaDatabase::Has(const NcmContentMetaKey &key) {
+    bool has = false;
+    return open_ && R_SUCCEEDED(ncmContentMetaDatabaseHas(&db_, &has, &key)) && has;
+}
 
 bool ContentMetaDatabase::Set(const NcmContentMetaKey &key,
                                const void *data, std::size_t size) {

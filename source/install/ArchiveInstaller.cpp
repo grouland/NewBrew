@@ -360,8 +360,12 @@ bool PlaceFile(const std::string &path, std::uint64_t size, const std::function<
         ok = out.Close() && ok;
     }
     if(ok) {
-        std::remove(path.c_str());
+        // The one that was there only goes away once the new one is in its place.
+        const std::string old = path + ".nbold";
+        std::remove(old.c_str());
+        const bool had = std::rename(path.c_str(), old.c_str()) == 0;
         ok = std::rename(tmp.c_str(), path.c_str()) == 0;
+        if(had) ok ? std::remove(old.c_str()) : std::rename(old.c_str(), path.c_str());
     }
     if(!ok) std::remove(tmp.c_str());
     return ok;
@@ -453,7 +457,9 @@ void ArchiveInstaller::run(Request req) {
     std::error_code ec;
     std::filesystem::remove_all(kTempFolder, ec);  // of a run that died
     appletSetMediaPlaybackState(true);
-    const State end = ExtensionOf(req.path) == "nro" ? Homebrew(req) : Archive(req);
+    State end;
+    try { end = ExtensionOf(req.path) == "nro" ? Homebrew(req) : Archive(req); }
+    catch(const std::exception &e) { end = Fail(std::string("cannot unpack: ") + e.what()); }  // memory, for the most part
     appletSetMediaPlaybackState(false);
     std::filesystem::remove_all(kTempFolder, ec);
     state.store(end);
@@ -498,8 +504,10 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     std::vector<Item> files;
     if(!in->List(files, problem)) return Fail(problem);
 
-    const std::uint64_t space = download::FreeBytes(kCard);
-    auto fits = [&](std::uint64_t bytes) { return space == 0 || space >= bytes + kMargin; };
+    auto fits = [&](std::uint64_t bytes) {  // measured each time: what is installed takes room
+        const std::uint64_t space = download::FreeBytes(kCard);
+        return space == 0 || space >= bytes + kMargin;
+    };
     // In the order of the list only: see Reader.
     auto unpack = [&](const Item &e, const std::string &path) {
         const bool ok = PlaceFile(path, e.size, [&](const Sink &write) {
@@ -513,14 +521,32 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         return ok;
     };
 
+    std::string top;  // folder that holds everything, with its slash
+    for(std::size_t i = 0; i < files.size(); ++i) {
+        const std::string t = files[i].name.substr(0, files[i].name.find('/') + 1);
+        if(i == 0) top = t;
+        else if(t != top) top.clear();
+        if(top.empty()) break;
+    }
+    // What belongs to a homebrew: a port may bring its files and the package that opens it.
+    auto loose = [&](const std::string &prefix) {
+        return std::any_of(files.begin(), files.end(), [&](const auto &e) { return !IsPackage(e.name) && Lower(e.name).rfind(Lower(prefix), 0) == 0; });
+    };
+    const auto nro = std::find_if(files.begin(), files.end(), [](const auto &e) { return ExtensionOf(e.name) == "nro" && !SystemFile(e.name); });
+    const bool homebrew = nro != files.end() || loose("switch/") || (!top.empty() && loose(top + "switch/"));
+
     // Packages: one at a time, so only the largest needs room to be unpacked.
     std::vector<const Item *> packages;
     for(const auto &e : files) if(IsPackage(e.name) && !SystemFile(e.name)) packages.push_back(&e);
+    std::string warnings;
     if(!packages.empty()) {
-        std::string warnings;
-        parts.store(static_cast<std::uint32_t>(packages.size()));
+        // Saved in a folder, the package and what comes out of it are both there for a while.
+        // An installation measures by itself what it still needs.
+        const bool twice = !req.install_config.folder.empty();
+        parts.store(static_cast<std::uint32_t>(packages.size() + (homebrew ? 1 : 0)));
         for(const Item *e : packages) {
-            if(!fits(e->size)) return Fail("not enough free space on the SD card to unpack", true);
+            appletSetMediaPlaybackState(true);  // the end of an installation turns it off
+            if(!fits(e->size * (twice ? 2 : 1))) return Fail("not enough free space on the SD card to unpack", true);
             // Before the state: whoever reads in between sees the bar stand still.
             done.store(0);
             total.store(e->size);
@@ -541,34 +567,39 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
                 [this](const InstallProgress &p) { done.store(p.bytes_done); total.store(p.bytes_total); },
                 [this] { return cancel_flag.load(); });
             std::remove(temp.c_str());
-            if(!r.success) return Fail(r.error_message);
+            if(!r.success) return Fail(r.error_message, r.no_space);
             if(!r.warning.empty() && warnings.find(r.warning) == std::string::npos) warnings += (warnings.empty() ? "" : " ") + r.warning;
         }
-        in->Close();
-        {
-            std::lock_guard<std::mutex> lk(str_mtx);
-            installed = true;
-            warning   = warnings;
+        if(!homebrew) {
+            in->Close();
+            {
+                std::lock_guard<std::mutex> lk(str_mtx);
+                installed = true;
+                warning   = warnings;
+            }
+            if(req.remove_after) Remove(req);
+            return State::Done;
         }
-        if(req.remove_after) Remove(req);
-        return State::Done;
+        appletSetMediaPlaybackState(true);
+        done.store(0);
+        total.store(0);
+        part.store(static_cast<std::uint32_t>(packages.size()));
+        state.store(State::Unpacking);
     }
 
-    // Homebrew. |strip| leaves the names, |base| comes before them.
-    std::string top;  // folder that holds everything, with its slash
-    for(std::size_t i = 0; i < files.size(); ++i) {
-        const std::string t = files[i].name.substr(0, files[i].name.find('/') + 1);
-        if(i == 0) top = t;
-        else if(t != top) top.clear();
-        if(top.empty()) break;
-    }
-    auto any = [&](const std::string &prefix) {
-        return std::any_of(files.begin(), files.end(), [&](const auto &e) { return Lower(e.name).rfind(Lower(prefix), 0) == 0; });
+    // With the packages already in place, the item is done; the file stays for the rest.
+    auto give_up = [&](const std::string &msg, bool room = false) {
+        if(packages.empty() || cancel_flag.load()) return Fail(msg, room);
+        std::lock_guard<std::mutex> lk(str_mtx);
+        installed = true;
+        warning   = warnings + (warnings.empty() ? "" : " ") + "the packages were installed, but not the other files: " + msg;
+        return State::Done;
     };
-    const auto nro = std::find_if(files.begin(), files.end(), [](const auto &e) { return ExtensionOf(e.name) == "nro" && !SystemFile(e.name); });
+
+    // Homebrew. |strip| leaves the names, |base| comes before them.
     std::string strip, base, folder;
-    if(any("switch/")) folder = "switch";
-    else if(!top.empty() && any(top + "switch/")) { strip = top; folder = "switch"; }
+    if(loose("switch/")) folder = "switch";
+    else if(!top.empty() && loose(top + "switch/")) { strip = top; folder = "switch"; }
     else if(nro == files.end()) {  // nothing to install
         if(std::any_of(files.begin(), files.end(), [](const auto &e) { return SystemFile(e.name); })) {
             std::lock_guard<std::mutex> lk(str_mtx);
@@ -584,14 +615,15 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     std::uint64_t bytes = 0;
     bool skipped = false;
     for(const auto &e : files) {
+        if(!packages.empty() && IsPackage(e.name)) continue;  // already installed
         const std::string path = base + e.name.substr(strip.size());
-        if(!SafePath(path)) return Fail("unsafe path in the archive: " + e.name);
+        if(!SafePath(path)) return give_up("unsafe path in the archive: " + e.name);
         if(path.find('/') == std::string::npos) continue;  // notes beside the folders
         if(ProtectedPath(path) || SystemFile(e.name)) { skipped = true; continue; }
         jobs.push_back({&e, path});
         bytes += e.size;
     }
-    if(!fits(bytes)) return Fail("not enough free space on the SD card to unpack", true);
+    if(!fits(bytes)) return give_up("not enough free space on the SD card to unpack", true);
     total.store(bytes);
     std::vector<std::string> fresh;  // files that were not there before
     for(const Job &j : jobs) {
@@ -608,7 +640,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         for(const auto &f : fresh)
             for(auto dir = std::filesystem::path(f).parent_path(); dir.string().size() > std::strlen(kCard) + 7; dir = dir.parent_path())
                 if(rmdir(dir.c_str()) != 0) break;
-        return Fail(problem);
+        return give_up(problem);
     }
     in->Close();
     // It came with its own "switch": the folder of its app, when it is only one.
@@ -626,7 +658,8 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         std::lock_guard<std::mutex> lk(str_mtx);
         installed = true;
         where     = folder;
-        if(skipped) warning = "system folders in the archive were not unpacked; the file was kept";
+        warning   = warnings;
+        if(skipped) warning += std::string(warning.empty() ? "" : " ") + "system folders in the archive were not unpacked; the file was kept";
     }
     if(req.remove_after && !skipped) Remove(req);
     return State::Done;

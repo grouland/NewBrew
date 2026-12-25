@@ -75,10 +75,10 @@ void QueueTab::Tick() {
     // An item ended by itself: a press aimed at it must not hit the next one.
     if(active != active_ || row != FocusedRow()) hold_ = 30;
     else if(hold_ > 0) --hold_;
-    if(active != active_) space_wait_ = 0;  // a file came or went
+    // Reading the folder takes time: only when a file came or went.
+    if(active != active_) { space_wait_ = 0; LoadFiles(); }
     if(--space_wait_ > 0) return;
     space_wait_ = 300;
-    LoadFiles();
     sd_   = ReadSpace(false);
     nand_ = ReadSpace(true);
 }

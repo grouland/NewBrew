@@ -170,7 +170,7 @@ inline std::uint64_t GetBaseTitleId(std::uint64_t title_id, std::uint8_t content
         case 0x80: return title_id;
         case 0x81: return title_id ^ 0x800;
         case 0x82: return (title_id ^ 0x1000) & ~static_cast<std::uint64_t>(0xFFF);
-        default:   return title_id;
+        default:   return title_id;  // a DataPatch says it: see ContentMeta::GetApplicationId
     }
 }
 

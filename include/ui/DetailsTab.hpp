@@ -103,6 +103,7 @@ class DetailsTab : public Screen {
         void OpenPicker(Choice kind, const Row *parent = nullptr);
         void ClosePicker();
         void RefreshPickers();
+        static void KeepInView(Picker &p);
         TransferRef TransferFor(const Row &row) const;
         void MovePick(s32 d);
         void Choose();

@@ -32,16 +32,20 @@ constexpr int           kMaxRetries      = 3;
 constexpr int           kRetryBaseMs     = 1500;
 constexpr std::uint64_t kFreeSpaceMargin = 64ull * 1024 * 1024;
 
-// NAND free space cannot be queried through statvfs, so the guard only applies
-// to SD installs. A zero reading means the query failed and is not treated as
-// a full card.
-bool HasFreeSpaceFor(NcmStorageId storage_id, std::uint64_t bytes, std::string &out_error) {
-    if(storage_id != NcmStorageId_SdCard) return true;
+// What a package may say about itself, so that a broken one cannot ask for all the memory.
+constexpr std::uint64_t kMaxTableSize  = 32ull * 1024 * 1024;
+constexpr std::uint64_t kMaxTicketSize = 256 * 1024;
 
-    const std::uint64_t freeb = download::FreeBytes("sdmc:/");
+// A zero reading means the query failed and is not treated as a full storage.
+bool HasFreeSpaceFor(NcmStorageId storage_id, std::uint64_t bytes, InstallResult &result) {
+    const bool card = storage_id == NcmStorageId_SdCard;
+    s64 console = 0;
+    if(!card && R_FAILED(nsGetFreeSpaceSize(storage_id, &console))) console = 0;
+    const std::uint64_t freeb = card ? download::FreeBytes("sdmc:/") : static_cast<std::uint64_t>(std::max<s64>(0, console));
     if(freeb == 0 || freeb >= bytes + kFreeSpaceMargin) return true;
 
-    out_error = "Not enough free space on the SD card (need " +
+    result.no_space = true;
+    result.error_message = std::string("Not enough free space ") + (card ? "on the SD card" : "in the system memory") + " (need " +
                 std::to_string((bytes + kFreeSpaceMargin) / (1024 * 1024)) + " MB, have " +
                 std::to_string(freeb / (1024 * 1024)) + " MB)";
     return false;
@@ -51,6 +55,11 @@ bool HasFreeSpaceFor(NcmStorageId storage_id, std::uint64_t bytes, std::string &
 net::StreamResult StreamRange(const std::string &url, std::uint64_t offset, std::uint64_t size,
                               const std::function<bool(const void *, std::size_t)> &write_fn,
                               const net::HttpOptions &opts) {
+    if(size == 0) {  // for HttpStreamRange it would be everything from there on
+        net::StreamResult nothing;
+        nothing.success = true;
+        return nothing;
+    }
     if(url.rfind("sdmc:/", 0) != 0) return net::HttpStreamRange(url, offset, size, write_fn, opts);
 
     net::StreamResult r;
@@ -71,6 +80,12 @@ net::StreamResult StreamRange(const std::string &url, std::uint64_t offset, std:
     return r;
 }
 
+// Between tries. The user may cancel, or close the app, in the meantime.
+void WaitRetry(int attempt, const std::function<bool()> &stop_cb) {
+    for(int ms = kRetryBaseMs * (1 << attempt); ms > 0 && !(stop_cb && stop_cb()); ms -= 100)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+}
+
 struct RemoteEntry {
     std::string   name;
     std::uint64_t offset;
@@ -85,8 +100,7 @@ net::StreamResult WithRetry(Fn fn, std::function<bool()> stop_cb) {
         r = fn();
         if(r.success) return r;
         if(attempt < kMaxRetries) {
-            const int delay_ms = kRetryBaseMs * (1 << attempt);
-            std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+            WaitRetry(attempt, stop_cb);
         }
     }
     return r;
@@ -114,7 +128,7 @@ NczRangeReader MakeHttpRangeReader(const StreamInstallRequest &req,
             if(refused) return false;
             if(got > before) attempt = 0;  // it moved: this is a new problem
             if(attempt < kMaxRetries) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(kRetryBaseMs * (1 << attempt)));
+                WaitRetry(attempt, stop_cb);
             }
         }
         return false;
@@ -139,16 +153,20 @@ bool RangeRead(const StreamInstallRequest &req, std::uint64_t offset, std::uint6
             sr.error   = "short read";
         }
         return sr;
-    }, {});
+    }, req.http_opts.cancel);
     if(!r.success && out_error) *out_error = r.error;
     return r.success;
 }
 
 // Packages name their NCAs after the content ID in hex, but nothing fixes the
 // case: repacks use upper, lower or mixed. Parsing to the binary ID makes every
-// lookup case-agnostic by construction instead of relying on string compares.
+// lookup case-agnostic by construction instead of relying on string compares. The
+// tickets and the notes (.tik, .cert, .xml) may also begin with 32 digits.
 bool ParseNcaId(const std::string &name, NcmContentId &out) {
-    if(name.size() < 32) return false;
+    if(name.size() < 36) return false;
+    std::string ext = name.substr(name.size() - 4);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
+    if(ext != ".nca" && ext != ".ncz") return false;
     for(std::size_t i = 0; i < 32; i++) {
         if(!std::isxdigit(static_cast<unsigned char>(name[i]))) return false;
     }
@@ -162,6 +180,13 @@ bool IsNczName(const std::string &name) {
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
     return ext == ".ncz";
+}
+
+// A name of the table of a package, which may point anywhere.
+bool TableName(const char *table, std::size_t size, std::size_t at, std::string &out) {
+    if(at >= size) return false;
+    out.assign(table + at, strnlen(table + at, size - at));
+    return true;
 }
 
 bool ResolvePfs0Entries(const StreamInstallRequest &req,
@@ -183,7 +208,9 @@ bool ResolvePfs0Entries(const StreamInstallRequest &req,
 
     if(recv < sizeof(Pfs0Header)) { out_error = "File too small to be a valid NSP"; return false; }
 
-    const auto *hdr = reinterpret_cast<const Pfs0Header *>(buf.data());
+    Pfs0Header header;  // a copy: |buf| may move below
+    std::memcpy(&header, buf.data(), sizeof(header));
+    const auto *hdr = &header;
     if(hdr->magic != kMagicPfs0 || hdr->file_count == 0) {
         out_error = "Not a valid NSP (bad PFS0 magic)";
         return false;
@@ -192,6 +219,8 @@ bool ResolvePfs0Entries(const StreamInstallRequest &req,
     const std::size_t entry_bytes  = static_cast<std::size_t>(hdr->file_count) * sizeof(Pfs0FileEntry);
     const std::size_t string_bytes = hdr->string_table_size;
     const std::size_t header_total = sizeof(Pfs0Header) + entry_bytes + string_bytes;
+
+    if(header_total > kMaxTableSize) { out_error = "Not a valid NSP (its table is too large)"; return false; }
 
     if(header_total > recv) {
         buf.resize(header_total);
@@ -214,7 +243,10 @@ bool ResolvePfs0Entries(const StreamInstallRequest &req,
     out_entries.reserve(hdr->file_count);
     for(std::uint32_t i = 0; i < hdr->file_count; i++) {
         RemoteEntry e;
-        e.name   = str_tbl + entries[i].string_table_offset;
+        if(!TableName(str_tbl, string_bytes, entries[i].string_table_offset, e.name)) {
+            out_error = "damaged file table";
+            return false;
+        }
         e.offset = data_start + entries[i].data_offset;
         e.size   = entries[i].file_size;
         out_entries.push_back(std::move(e));
@@ -242,7 +274,10 @@ bool ParseHfs0Block(const std::uint8_t *data, std::size_t data_size,
     out_entries.reserve(hdr->file_count);
     for(std::uint32_t i = 0; i < hdr->file_count; i++) {
         RemoteEntry e;
-        e.name   = str_tbl + entries[i].string_table_offset;
+        if(!TableName(str_tbl, string_bytes, entries[i].string_table_offset, e.name)) {
+            out_error = "damaged file table";
+            return false;
+        }
         e.offset = data_region + entries[i].data_offset;
         e.size   = entries[i].file_size;
         out_entries.push_back(std::move(e));
@@ -304,6 +339,7 @@ bool ResolveXciEntries(const StreamInstallRequest &req,
             const std::size_t need = sizeof(Hfs0Header)
                 + static_cast<std::size_t>(shdr->file_count) * sizeof(Hfs0FileEntry)
                 + shdr->string_table_size;
+            if(need > kMaxTableSize) { out_error = "Not a valid XCI (its table is too large)"; return false; }
             if(need > sec_hdr_buf.size()) {
                 if(!RangeRead(req, secure_entry->offset, need, sec_hdr_buf, &out_error)) {
                     out_error = "Failed to fetch complete XCI secure HFS0 table: " + out_error;
@@ -335,124 +371,72 @@ bool StreamPlainNcaToStorage(const StreamInstallRequest &req,
                               const std::string &nca_name) {
     if(nca_file_size < kNcaHeaderSize) return false;
 
-    std::vector<std::uint8_t> hdr_buf(kNcaHeaderSize, 0);
-    {
-        const std::uint64_t fetch = std::min<std::uint64_t>(kNcaHeaderSize, nca_file_size);
-        std::size_t recv = 0;
-        net::HttpOptions opts = req.http_opts; opts.cancel = stop_cb;
-        const net::StreamResult r = StreamRange(req.url, nca_offset, fetch,
-            [&](const void *d, std::size_t n) -> bool {
-                n = std::min(n, static_cast<std::size_t>(fetch) - recv);
-                std::memcpy(hdr_buf.data() + recv, d, n); recv += n; return true;
-            }, opts);
-        if(!r.success || recv < static_cast<std::size_t>(fetch)) return false;
-    }
-
     // An NCA's content ID is the first 16 bytes of the SHA-256 of the original
     // file, so hash the bytes as they stream in and confirm the match before
     // registering. This is fed from the unmodified header and body, not from
     // what lands in the placeholder (the header may be normalized below).
     Sha256Context sha{};
     sha256ContextCreate(&sha);
-    sha256ContextUpdate(&sha, hdr_buf.data(), hdr_buf.size());
 
-    std::uint64_t nca_size = nca_file_size;
-    if(header_key && nca_file_size >= kNcaHeaderSize) {
-        NcaHeader dec{};
-        std::memcpy(&dec, hdr_buf.data(), sizeof(dec));
-        DecryptNcaHeader(&dec, kNcaHeaderSize, *header_key);
-        if(dec.magic == kMagicNca3 && dec.nca_size >= kNcaHeaderSize &&
-           dec.nca_size <= nca_file_size) {
-            nca_size = dec.nca_size;
-        }
-        if(dec.distribution != 0) {
-            dec.distribution = 0;
-            EncryptNcaHeader(&dec, kNcaHeaderSize, *header_key);
-            std::memcpy(hdr_buf.data(), &dec, kNcaHeaderSize);
-        }
-    }
+    std::vector<std::uint8_t> head, block;
+    head.reserve(kNcaHeaderSize);
+    block.reserve(kNcmWriteSize);
+    std::uint64_t nca_size = nca_file_size, written = 0;
 
-    // Delete() first, not just DeletePlaceholder(): if this content ID was
-    // already fully registered by an earlier attempt (possibly corrupt or
-    // incomplete), leaving it registered makes Register() below a silent no-op
-    // against stale data instead of writing the fresh bytes.
-    storage.Delete(nca_id);
-    storage.DeletePlaceholder(nca_id);
-    if(!storage.CreatePlaceholder(nca_id, nca_size)) return false;
-    if(!storage.WritePlaceholder(nca_id, 0, hdr_buf.data(), hdr_buf.size())) {
-        storage.DeletePlaceholder(nca_id); return false;
-    }
-    std::uint64_t written = hdr_buf.size();
-    if(progress) progress(InstallProgress{written, nca_size, nca_name, nca_index, nca_count, false});
-
-    const std::uint64_t body_offset = nca_offset + written;
-    const std::uint64_t body_size   = (nca_size > written) ? (nca_size - written) : 0;
-    bool ok = true;
-
-    if(body_size > 0) {
-        std::vector<std::uint8_t> wbuf;
-        wbuf.reserve(kNcmWriteSize);
-        std::uint64_t body_written = 0;
-        bool storage_failed = false;
-
-        net::HttpOptions opts = req.http_opts;
-        opts.cancel = stop_cb;
-
-        auto flush = [&]() -> bool {
-            if(wbuf.empty()) return true;
-            sha256ContextUpdate(&sha, wbuf.data(), wbuf.size());
-            if(!storage.WritePlaceholder(nca_id, written + body_written,
-                                          wbuf.data(), wbuf.size())) {
-                storage_failed = true;
-                return false;
-            }
-            body_written += wbuf.size();
-            wbuf.clear();
-            if(progress) progress(InstallProgress{written + body_written, nca_size,
-                                                   nca_name, nca_index, nca_count, false});
-            return true;
-        };
-
-        ok = false;
-        for(int attempt = 0; attempt <= kMaxRetries; attempt++) {
-            if(stop_cb && stop_cb()) break;
-            if(body_written >= body_size) { ok = true; break; }
-
-            // Bytes buffered but not yet committed to the placeholder are dropped:
-            // the retry re-requests the range starting at the last committed offset.
-            wbuf.clear();
-
-            const net::StreamResult r = StreamRange(
-                req.url, body_offset + body_written, body_size - body_written,
-                [&](const void *d, std::size_t n) -> bool {
-                    if(stop_cb && stop_cb()) return false;
-                    const auto *src = static_cast<const std::uint8_t *>(d);
-                    std::size_t left = n;
-                    while(left > 0) {
-                        const std::size_t space = kNcmWriteSize - wbuf.size();
-                        const std::size_t take  = std::min(space, left);
-                        wbuf.insert(wbuf.end(), src, src + take);
-                        src += take; left -= take;
-                        if(wbuf.size() >= kNcmWriteSize && !flush()) return false;
-                    }
-                    return true;
-                }, opts);
-
-            if(r.success && !flush()) break;
-            if(storage_failed) break;
-
-            // A transfer that reports success but delivers a short body is
-            // retried from the last committed offset, same as a hard failure.
-            if(body_written >= body_size) { ok = true; break; }
-
-            if(attempt < kMaxRetries) {
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds(kRetryBaseMs * (1 << attempt)));
+    auto start = [&]() -> bool {
+        sha256ContextUpdate(&sha, head.data(), head.size());
+        if(header_key) {
+            NcaHeader dec{};
+            std::memcpy(&dec, head.data(), sizeof(dec));
+            DecryptNcaHeader(&dec, kNcaHeaderSize, *header_key);
+            if(dec.magic == kMagicNca3 && dec.nca_size >= kNcaHeaderSize && dec.nca_size <= nca_file_size) nca_size = dec.nca_size;
+            if(dec.distribution != 0) {
+                dec.distribution = 0;
+                EncryptNcaHeader(&dec, kNcaHeaderSize, *header_key);
+                std::memcpy(head.data(), &dec, kNcaHeaderSize);
             }
         }
-
-        if(ok) written += body_written;
-    }
+        // Delete() first, not just DeletePlaceholder(): if this content ID was
+        // already fully registered by an earlier attempt (possibly corrupt or
+        // incomplete), leaving it registered makes Register() below a silent no-op
+        // against stale data instead of writing the fresh bytes.
+        storage.Delete(nca_id);
+        storage.DeletePlaceholder(nca_id);
+        if(!storage.CreatePlaceholder(nca_id, nca_size) || !storage.WritePlaceholder(nca_id, 0, head.data(), head.size())) return false;
+        written = head.size();
+        return true;
+    };
+    auto flush = [&]() -> bool {
+        if(block.empty()) return true;
+        sha256ContextUpdate(&sha, block.data(), block.size());
+        if(!storage.WritePlaceholder(nca_id, written, block.data(), block.size())) return false;
+        written += block.size();
+        block.clear();
+        if(progress) progress(InstallProgress{written, nca_size, nca_name, nca_index, nca_count, false});
+        return true;
+    };
+    // One request for all of it, which goes on from where it stopped if the connection drops.
+    const bool ok = MakeHttpRangeReader(req, stop_cb)(nca_offset, nca_file_size, [&](const void *d, std::size_t n) -> bool {
+        const auto *src = static_cast<const std::uint8_t *>(d);
+        if(head.size() < kNcaHeaderSize) {
+            const std::size_t take = std::min<std::size_t>(kNcaHeaderSize - head.size(), n);
+            head.insert(head.end(), src, src + take);
+            src += take;
+            n -= take;
+            if(head.size() < kNcaHeaderSize) return true;
+            if(!start()) return false;
+        }
+        // Past the size in its header there may be padding of the package.
+        n = static_cast<std::size_t>(std::min<std::uint64_t>(n, nca_size - written - block.size()));
+        while(n > 0) {
+            const std::size_t take = std::min(kNcmWriteSize - block.size(), n);
+            block.insert(block.end(), src, src + take);
+            src += take;
+            n -= take;
+            if(block.size() == kNcmWriteSize && !flush()) return false;
+        }
+        return true;
+    }) && flush();
 
     if(!ok || written != nca_size) { storage.DeletePlaceholder(nca_id); return false; }
 
@@ -486,6 +470,7 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
     const bool have_hk = DeriveHeaderKey(header_key);
     const HeaderKey *hk = have_hk ? &header_key : nullptr;
 
+    CleanupStalePlaceholders();  // of one that ran out of memory in this session
     ContentStorage storage(req.install_config.dest_storage_id);
     if(!storage.IsOpen()) { result.error_message = "Failed to open content storage"; return result; }
 
@@ -546,6 +531,7 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         else if(!cert_vec.empty())     cert_e = cert_vec.front();
 
         std::vector<std::uint8_t> tik_buf, cert_buf;
+        if(tik_vec[i]->size > kMaxTicketSize || (cert_e && cert_e->size > kMaxTicketSize)) { tickets_failed++; continue; }
         RangeRead(req, tik_vec[i]->offset, tik_vec[i]->size, tik_buf);
         if(cert_e) RangeRead(req, cert_e->offset, cert_e->size, cert_buf);
 
@@ -598,10 +584,11 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         if(!ReadCnmtFromInstalledNca(storage, cnmt_id, cnmt_data)) {
             result.error_message = "Failed to read CNMT: " + e.name; return result;
         }
-        CnmtRecord rec;
+        CnmtRecord rec{};
         rec.meta = ContentMeta(cnmt_data.data(), cnmt_data.size());
         rec.cnmt_info.content_id = cnmt_id;
-        ncmU64ToContentInfoSize(e.size & 0xFFFFFFFFFFFFULL, &rec.cnmt_info);
+        const std::uint64_t cnmt_size = storage.GetSize(cnmt_id);  // in the package it may be packed
+        ncmU64ToContentInfoSize((cnmt_size ? cnmt_size : e.size) & 0xFFFFFFFFFFFFULL, &rec.cnmt_info);
         rec.cnmt_info.content_type = NcmContentType_Meta;
         cnmt_records.push_back(std::move(rec));
     }
@@ -613,6 +600,15 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         auto infos = rec.meta.GetContentInfos();
         all_infos.insert(all_infos.end(), infos.begin(), infos.end());
     }
+
+    // For the whole package: running out in the last part would throw all of it away.
+    std::uint64_t missing = 0;
+    for(const auto &info : all_infos) {
+        std::uint64_t size = 0;
+        ncmContentInfoSizeToU64(&info, &size);
+        if(!storage.Has(info.content_id) || req.install_config.reinstall_ncas) missing += size;
+    }
+    if(!HasFreeSpaceFor(req.install_config.dest_storage_id, missing, result)) return result;
 
     const std::uint32_t total_ncas = static_cast<std::uint32_t>(all_infos.size());
     std::uint32_t nca_index = 0;
@@ -635,12 +631,6 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         if(stop_callback && stop_callback()) { result.error_message = "Canceled"; return result; }
         if(!entry) { result.error_message = "Missing NCA: " + id_hex; return result; }
         current = entry->size;
-
-        std::uint64_t nca_size = 0;
-        ncmContentInfoSizeToU64(&info, &nca_size);
-        if(!HasFreeSpaceFor(req.install_config.dest_storage_id, nca_size, result.error_message)) {
-            return result;
-        }
 
         bool ok = false;
         if(IsNczName(entry->name) && hk) {
@@ -673,14 +663,15 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
         if(!rec.meta.GetInstallContentMeta(install_buf, rec.cnmt_info, req.install_config.ignore_req_fw)) {
             result.error_message = "Failed to build install content meta"; return result;
         }
+        const bool known = meta_db.Has(key);
         if(!meta_db.Set(key, install_buf.GetData(), install_buf.GetSize())) {
             result.error_message = "Failed to set content meta"; return result;
         }
         if(!meta_db.Commit()) {
             result.error_message = "Failed to commit content meta database"; return result;
         }
-        committed_keys.push_back(key);
-        deferred_pushes.push_back({ GetBaseTitleId(key.id, static_cast<std::uint8_t>(key.type)), key });
+        if(!known) committed_keys.push_back(key);  // one that was there stays if this fails
+        deferred_pushes.push_back({ rec.meta.GetApplicationId(), key });
         result.title_id = key.id;
     }
 
@@ -722,7 +713,7 @@ InstallResult SaveEntries(const StreamInstallRequest &req, const std::vector<Rem
     names.resize(names.size() + (0x20 - bare % 0x20) % 0x20, '\0');
     const Pfs0Header header{kMagicPfs0, static_cast<std::uint32_t>(table.size()), static_cast<std::uint32_t>(names.size()), 0};
 
-    if(!HasFreeSpaceFor(NcmStorageId_SdCard, source, result.error_message)) return result;
+    if(!HasFreeSpaceFor(NcmStorageId_SdCard, source, result)) return result;
     mkdir(cfg.folder.c_str(), 0777);
     std::FILE *out = std::fopen(temp.c_str(), "wb");
     if(!out) { result.error_message = "could not write to the SD card"; return result; }
@@ -832,10 +823,10 @@ PkgFormat DetectFormat(const std::string &url) {
 
 } // anon
 
-InstallResult StreamInstallFromUrl(const StreamInstallRequest &req,
-                                    ProgressCallback progress,
-                                    std::function<bool()> stop_callback) {
+static InstallResult Install(const StreamInstallRequest &asked, ProgressCallback progress, std::function<bool()> stop_callback) {
     InstallResult result;
+    StreamInstallRequest req = asked;
+    if(!req.http_opts.cancel) req.http_opts.cancel = stop_callback;  // also while the tables are read
 
     std::vector<RemoteEntry> entries;
     std::string parse_error;
@@ -873,6 +864,21 @@ InstallResult StreamInstallFromUrl(const StreamInstallRequest &req,
         : SaveEntries(req, entries, progress, stop_callback);
     appletSetMediaPlaybackState(false);
     return result;
+}
+
+InstallResult StreamInstallFromUrl(const StreamInstallRequest &req,
+                                    ProgressCallback progress,
+                                    std::function<bool()> stop_callback) {
+    // It runs on threads, where an exception would end the app. The usual one is memory.
+    try {
+        return Install(req, std::move(progress), std::move(stop_callback));
+    }
+    catch(const std::exception &e) {
+        appletSetMediaPlaybackState(false);
+        InstallResult result;
+        result.error_message = std::string("Could not install: ") + e.what();
+        return result;
+    }
 }
 
 }

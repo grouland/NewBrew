@@ -10,19 +10,12 @@
 namespace pinx::net {
 namespace {
 
-std::once_flag g_curl_once;
-bool g_curl_initialized = false;
+std::mutex          g_pool_mtx;
+std::vector<CURL *> g_pool;  // not in use
 
-thread_local CURL *t_reusable_handle = nullptr;
-
-std::mutex &HandlesMutex() {
-    static std::mutex m;
-    return m;
-}
-
-std::vector<CURL *> &AllHandles() {
-    static std::vector<CURL *> v;
-    return v;
+bool Started() {
+    static const bool ok = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+    return ok;
 }
 
 extern "C" int BaseSockopts(void *, curl_socket_t fd, curlsocktype) {
@@ -35,47 +28,25 @@ extern "C" int BaseSockopts(void *, curl_socket_t fd, curlsocktype) {
 
 }
 
-bool EnsureCurlGlobalInit() {
-    std::call_once(g_curl_once, []() {
-        g_curl_initialized = (curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK);
-    });
-    return g_curl_initialized;
-}
-
-CURL *AcquireThreadCurlHandle() {
-    if(!EnsureCurlGlobalInit()) {
-        return nullptr;
-    }
-
-    if(t_reusable_handle == nullptr) {
-        t_reusable_handle = curl_easy_init();
-        if(t_reusable_handle != nullptr) {
-            std::lock_guard<std::mutex> lock(HandlesMutex());
-            AllHandles().push_back(t_reusable_handle);
-        }
-    }
-    else {
-        curl_easy_reset(t_reusable_handle);
-    }
-
-    if(t_reusable_handle != nullptr) {
-        curl_easy_setopt(t_reusable_handle, CURLOPT_SOCKOPTFUNCTION, BaseSockopts);
-        curl_easy_setopt(t_reusable_handle, CURLOPT_SOCKOPTDATA, nullptr);
-    }
-    return t_reusable_handle;
-}
-
-int ApplyCurlLingerSockopt(curl_socket_t fd) {
-    return BaseSockopts(nullptr, fd, CURLSOCKTYPE_IPCXN);
-}
-
-void ShutdownCurl() {
-    std::vector<CURL *> leaked;
+CurlHandle::CurlHandle() {
+    if(!Started()) return;
     {
-        std::lock_guard<std::mutex> lock(HandlesMutex());
-        leaked.swap(AllHandles());
+        std::lock_guard<std::mutex> lk(g_pool_mtx);
+        if(!g_pool.empty()) { curl_ = g_pool.back(); g_pool.pop_back(); }
     }
-    (void)leaked;
+    if(curl_ != nullptr) curl_easy_reset(curl_);
+    else curl_ = curl_easy_init();
+    if(curl_ == nullptr) return;
+    curl_easy_setopt(curl_, CURLOPT_SOCKOPTFUNCTION, BaseSockopts);
+    curl_easy_setopt(curl_, CURLOPT_SOCKOPTDATA, nullptr);
+}
+
+CurlHandle::~CurlHandle() {
+    if(curl_ == nullptr) return;
+    // Nothing of this request may be pointed to from here on.
+    curl_easy_reset(curl_);
+    std::lock_guard<std::mutex> lk(g_pool_mtx);
+    g_pool.push_back(curl_);
 }
 
 }

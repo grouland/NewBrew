@@ -22,6 +22,7 @@ using ProgressCallback = std::function<void(const InstallProgress &)>;
 struct InstallResult {
     bool          success = false;
     std::string   error_message;
+    bool          no_space = false;  // why it failed: trying again is of use once there is room
     // Set when the install completed but something needs the user's attention,
     // such as a ticket that could not be imported.
     std::string   warning;

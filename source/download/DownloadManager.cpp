@@ -99,7 +99,7 @@ void DownloadManager::run(Request req) {
             req.expected_size > existing_part_size ? req.expected_size - existing_part_size : 0;
         const std::uint64_t freeb = FreeBytes("sdmc:/");
         if(freeb > 0 && freeb < remaining) {
-            finish_fail("not enough free space on the SD card", true);
+            finish_fail("not enough free space on the SD card", false);  // goes on once there is room
             return;
         }
     }

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <string_view>
 #include <unordered_map>
@@ -109,6 +110,13 @@ std::string FileName(const std::string &url) {
     return SafeName(BaseName(url));
 }
 
+// "" when it is not one: comparing with something else would refuse every download.
+std::string Sha256Text(std::string s) {
+    s = ToLower(std::move(s));
+    const bool ok = s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+    return ok ? s : std::string();
+}
+
 // The "[v65536]" of a file name.
 std::string FindVersion(const std::string &name) {
     for(std::size_t i = name.find('['); i != std::string::npos; i = name.find('[', i + 1)) {
@@ -160,7 +168,10 @@ bool IsSiteTag(std::string_view tag) {
 
 std::unordered_map<std::uint64_t, std::string> ReadGameIcons() {
     std::unordered_map<std::uint64_t, std::string> icons;
-    std::ifstream in("romfs:/title-icons.tsv");
+    std::vector<char> buffer(256 * 1024);  // before |in|, which uses it until the end
+    std::ifstream in;
+    in.rdbuf()->pubsetbuf(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    in.open("romfs:/title-icons.tsv");
     for(std::string line; std::getline(in, line);) {
         constexpr std::size_t hex_id_length = 16, icon_length = 64;
         if(line.ends_with('\r')) line.pop_back();
@@ -212,7 +223,7 @@ std::uint64_t DateField(const json &v, const char *key) {
             if(std::isdigit(static_cast<unsigned char>(c))) digits += c;
         }
         if(digits.size() != 8) return 0;
-        try { return std::stoull(digits); } catch(...) { return 0; }
+        return std::strtoull(digits.c_str(), nullptr, 10);
     }
     const std::uint64_t day = AsUint(v[key]);
     return day > 99991231 ? 0 : day;  // a digit too many
@@ -254,8 +265,7 @@ void ParsePackages(const json &list, const std::string &base_url, const GenreNam
         it.name     = Lines(StringField(p, "title"));
         if(it.name.empty()) it.name = id;
         it.version  = StringField(p, "version");
-        it.sha256   = ToLower(StringField(p, "sha256"));
-        if(it.sha256.size() != 64) it.sha256.clear();
+        it.sha256   = Sha256Text(StringField(p, "sha256"));
         if(p.contains("filesize")) it.size = AsUint(p["filesize"]) * 1024;  // rounded down
         it.publisher   = StringField(p, "author");
         it.description = Lines(StringField(p, "description"));
@@ -407,15 +417,41 @@ std::string GameCoverUrl(std::uint64_t title_id) {
     return icon == icons.end() ? "" : std::string(kGameCoverCdn) + icon->second + ".jpg";
 }
 
-ParseResult ParseIndex(const std::string &body, const std::string &base_url, const GenreNames &genres) {
+namespace {
+
+// Reads again an index that did not open, only to say where it is wrong.
+struct WhyInvalid : json::json_sax_t {
+    std::string text = "unknown error";
+    bool null() override { return true; }
+    bool boolean(bool) override { return true; }
+    bool number_integer(json::number_integer_t) override { return true; }
+    bool number_unsigned(json::number_unsigned_t) override { return true; }
+    bool number_float(json::number_float_t, const std::string &) override { return true; }
+    bool string(std::string &) override { return true; }
+    bool binary(json::binary_t &) override { return true; }
+    bool start_object(std::size_t) override { return true; }
+    bool key(std::string &) override { return true; }
+    bool end_object() override { return true; }
+    bool start_array(std::size_t) override { return true; }
+    bool end_array() override { return true; }
+    bool parse_error(std::size_t, const std::string &, const nlohmann::detail::exception &e) override {
+        text = e.what();  // "[json.exception.parse_error.101] parse error at line 1..."
+        if(const auto end = text.find("] "); end != std::string::npos) text.erase(0, end + 2);
+        return false;
+    }
+};
+
+}
+
+ParseResult ParseIndex(const std::string &body, const std::string &base_url, const GenreNames &genres, const std::string &asked) {
     ParseResult r;
 
-    json j;
-    try {
-        j = json::parse(body, nullptr, true, true);  // stores written by hand have comments
-    }
-    catch(const std::exception &e) {
-        r.error = std::string("invalid JSON: ") + e.what();
+    // Without exceptions: Ryujinx ends the app when one is thrown.
+    const json j = json::parse(body, nullptr, false, true);  // stores written by hand have comments
+    if(j.is_discarded()) {
+        WhyInvalid why;
+        json::sax_parse(body, &why, json::input_format_t::json, true, true);
+        r.error = "invalid JSON: " + why.text;
         return r;
     }
 
@@ -436,7 +472,7 @@ ParseResult ParseIndex(const std::string &body, const std::string &base_url, con
     }
 
     // The store says where it may be opened from; a copy elsewhere is not it.
-    if(const std::string from = StringField(j, "referrer"); !from.empty() && HostOf(from) != HostOf(base_url)) {
+    if(const std::string from = StringField(j, "referrer"); !from.empty() && HostOf(from) != HostOf(base_url) && HostOf(from) != HostOf(asked)) {
         r.error = "this store can only be opened from " + HostOf(from);
         return r;
     }
@@ -512,8 +548,8 @@ ParseResult ParseIndex(const std::string &body, const std::string &base_url, con
                 }
                 for(const char *hk : {"sha256", "hash"}) {
                     if(f.contains(hk) && f[hk].is_string()) {
-                        it.sha256 = ToLower(f[hk].get<std::string>());
-                        break;
+                        it.sha256 = Sha256Text(f[hk].get<std::string>());
+                        if(!it.sha256.empty()) break;
                     }
                 }
             }
@@ -529,6 +565,8 @@ ParseResult ParseIndex(const std::string &body, const std::string &base_url, con
             it.url      = Resolve(clean, base_url);
             if(it.url.empty()) { ++skipped; continue; }
             it.filename = FileName(raw_url);
+            if(it.filename.empty()) it.filename = SafeName(it.name);  // ".../?id=5"
+            if(it.filename.empty()) { ++skipped; continue; }
             it.format   = ExtensionOf(it.filename);
             it.headers  = headers;
 
@@ -540,7 +578,8 @@ ParseResult ParseIndex(const std::string &body, const std::string &base_url, con
                 if(f.is_object() && f.contains(k)) {
                     const auto &tv = f[k];
                     if(tv.is_string()) {
-                        try { it.title_id = std::stoull(tv.get<std::string>(), nullptr, 16); } catch(...) {}
+                        const std::string text = tv.get<std::string>();
+                        if(const auto id = std::strtoull(text.c_str(), nullptr, 16); id != 0) it.title_id = id;
                     } else if(tv.is_number_unsigned()) {
                         it.title_id = tv.get<std::uint64_t>();
                     }

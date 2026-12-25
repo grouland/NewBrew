@@ -46,6 +46,15 @@ NcmContentMetaKey ContentMeta::GetContentMetaKey() const {
     return key;
 }
 
+std::uint64_t ContentMeta::GetApplicationId() const {
+    const auto header = GetHeader();
+    NcmDataPatchMetaExtendedHeader ext{};
+    if(header.type != NcmContentMetaType_DataPatch || header.extended_header_size < sizeof(ext) ||
+       bytes_.size() < sizeof(PackagedContentMetaHeader) + sizeof(ext)) return GetBaseTitleId(header.title_id, header.type);
+    std::memcpy(&ext, bytes_.data() + sizeof(PackagedContentMetaHeader), sizeof(ext));
+    return ext.application_id;
+}
+
 std::vector<NcmContentInfo> ContentMeta::GetContentInfos() const {
     const auto header = GetHeader();
     const std::size_t info_offset = sizeof(PackagedContentMetaHeader) + header.extended_header_size;
@@ -104,14 +113,20 @@ bool ContentMeta::GetInstallContentMeta(ByteBuffer &out,
         out.AppendValue(info);
     }
 
+    std::uint32_t extended_data = 0;
     if(header.type == NcmContentMetaType_Patch &&
        header.extended_header_size >= sizeof(NcmPatchMetaExtendedHeader)) {
         NcmPatchMetaExtendedHeader patch_ext{};
         std::memcpy(&patch_ext, bytes_.data() + ext_hdr_offset, sizeof(patch_ext));
-        if(patch_ext.extended_data_size > 0) {
-            out.Resize(out.GetSize() + patch_ext.extended_data_size);
-        }
+        extended_data = patch_ext.extended_data_size;
+    } else if(header.type == NcmContentMetaType_DataPatch &&
+              header.extended_header_size >= sizeof(NcmDataPatchMetaExtendedHeader)) {
+        NcmDataPatchMetaExtendedHeader patch_ext{};
+        std::memcpy(&patch_ext, bytes_.data() + ext_hdr_offset, sizeof(patch_ext));
+        extended_data = patch_ext.extended_data_size;
     }
+    if(extended_data > bytes_.size()) return false;  // it is a part of this same file
+    if(extended_data > 0) out.Resize(out.GetSize() + extended_data);
 
     return true;
 }

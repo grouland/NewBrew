@@ -70,6 +70,7 @@ std::string GameTdbCover(std::uint64_t id) {
 }
 
 std::string_view ReleaseRegion(const Entry &e);
+void FillFamily(Entry &e);
 
 EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const std::string &catalog, bool portuguese) {
     auto e = std::make_shared<Entry>();
@@ -135,6 +136,7 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
     const std::string ext = "." + e->format;
     if(ext.size() > 1 && e->match_name.size() > ext.size() && e->match_name.ends_with(ext))
         e->match_name.erase(e->match_name.size() - ext.size());
+    FillFamily(*e);
     return e;
 }
 
@@ -172,6 +174,7 @@ EntryRef MergeGroup(const std::vector<EntryRef> &group) {
         m->hay    = Fold(m->publisher + "\n" + m->genre + "\n" + m->ported_from);
     }
     m->options = group;
+    FillFamily(*m);
     return m;
 }
 
@@ -307,6 +310,14 @@ unsigned Edition(const Entry &e) {
     return bits;
 }
 
+void FillFamily(Entry &e) {
+    if(ContentType(e) != Content::Base) return;
+    e.family           = FamilyName(e.name);
+    e.family_publisher = Fold(e.publisher);
+    e.family_edition   = Edition(e);
+    e.family_region    = ReleaseRegion(e);
+}
+
 std::vector<EntryRef> MergeFiles(const std::vector<EntryRef> &raw) {
     const auto items = MergeExactFiles(raw);
     struct Family {
@@ -316,7 +327,7 @@ std::vector<EntryRef> MergeFiles(const std::vector<EntryRef> &raw) {
         unsigned edition = 0;
     };
     std::vector<Family> families;
-    std::unordered_map<std::string, std::vector<std::size_t>> by_name;
+    std::unordered_map<std::string_view, std::vector<std::size_t>> by_name;
     std::unordered_map<std::uint64_t, std::size_t> by_base_id;
     families.reserve(items.size());
     for(const auto &e : items) {
@@ -327,10 +338,9 @@ std::vector<EntryRef> MergeFiles(const std::vector<EntryRef> &raw) {
             continue;
         }
 
-        auto title = FamilyName(e->name);
-        const auto publisher = Fold(e->publisher);
-        const auto edition = Edition(*e);
-        const auto region = ReleaseRegion(*e);
+        const std::string_view title = e->family, region = e->family_region;
+        const std::string &publisher = e->family_publisher;
+        const auto edition = e->family_edition;
         std::size_t group = families.size();
         auto &candidates = by_name[title];
         if(title.size() > 2 && !region.empty()) {
@@ -474,6 +484,7 @@ std::string Fold(const std::string &s) {
 struct CatalogStore::Job {
     Thread                   thread{};
     bool                     started = false;
+    Turn                     turn = Turn::Normal;
     Source                   source;
     PartRef                  target;
     std::string              url, catalog;
@@ -494,11 +505,12 @@ CatalogStore::~CatalogStore() { Stop(); }
 
 void CatalogStore::Worker(void *arg) {
     auto &job = *static_cast<Job *>(arg);
-    [&] {
+    const auto run = [&] {
         pinx::net::HttpOptions opts;
         opts.verify_tls         = false;
         opts.timeout_ms         = 120000;  // a big index on a slow network
         opts.stall_timeout_s    = 20;
+        opts.body_limit         = 96 * 1024 * 1024;  // a few KB may unpack to more than there is
         opts.connect_timeout_ms = 8000;
         opts.extra_headers.push_back("Accept: application/json");
         if(job.headers) opts.extra_headers.insert(opts.extra_headers.end(), job.headers->begin(), job.headers->end());
@@ -532,7 +544,8 @@ void CatalogStore::Worker(void *arg) {
             job.error = Error::Page;
             return;
         }
-        const auto parsed = pinx::catalog::ParseIndex(res.body, base_url, job.genres);
+        const auto parsed = pinx::catalog::ParseIndex(res.body, base_url, job.genres, job.url);
+        std::string().swap(res.body);
         if(!parsed.ok) {
             job.error      = Error::Invalid;
             job.error_text = parsed.error;
@@ -544,11 +557,19 @@ void CatalogStore::Worker(void *arg) {
             EntryRef e = MakeEntry(item, job.source, job.catalog, job.portuguese);
             (e->is_directory ? job.folders : job.files).push_back(std::move(e));
         }
-    }();
+    };
+    // An exception would end the app, and again on every start: the store stays in the list.
+    try { run(); }
+    catch(const std::exception &e) {
+        job.folders.clear();
+        job.files.clear();
+        job.error      = Error::Invalid;
+        job.error_text = e.what();
+    }
     job.done.store(true);
 }
 
-void CatalogStore::Fetch(Source s, const PartRef &target, bool first) {
+void CatalogStore::Fetch(Source s, const PartRef &target, Turn turn) {
     target->state = State::Loading;
     target->error = Error::None;
     target->error_text.clear();
@@ -562,7 +583,9 @@ void CatalogStore::Fetch(Source s, const PartRef &target, bool first) {
     job->portuguese = config_->language == "pt-BR";
     for(const char *g : {"game", "tool", "emu", "advanced", "theme", "concept", "legacy", "demo"}) job->genres[g] = pinx::i18n::tr(std::string("genre.") + g);
     for(const char *g : {"_misc", "misc", "n/a", ""}) job->genres[g] = pinx::i18n::tr("genre.other");
-    jobs_.insert(first ? jobs_.begin() : jobs_.end(), std::move(job));
+    job->turn = turn;
+    const auto at = std::find_if(jobs_.begin(), jobs_.end(), [&](const auto &j) { return !j->started && j->turn < turn; });
+    jobs_.insert(at, std::move(job));
 }
 
 void CatalogStore::StartJobs() {
@@ -612,11 +635,13 @@ void CatalogStore::Tick() {
     for(const Source s : kSources) {
         SourceData &d = At(s);
         if(d.scan_more) { d.scan_more = false; Scan(s); }
-        // Joining everything is heavy: not for each folder.
-        if(d.dirty && (d.scanning.empty() || motion::Now() - d.rebuilt > 1)) {
+        // Joining everything is heavy: not for each folder, and less often the more there is.
+        if(d.dirty && (d.scanning.empty() || motion::Now() - d.rebuilt > std::max(1.0, d.cost * 30))) {
             d.dirty = false;
+            const double start = motion::Now();
             RebuildAll(s);
             d.rebuilt = motion::Now();
+            d.cost    = d.rebuilt - start;
             ++d.revision;
         }
     }
@@ -647,7 +672,7 @@ void CatalogStore::Scan(Source s) {
             part->url     = f->url;
             part->headers = f->headers;
             d.scanning.insert(part);
-            Fetch(s, part);
+            Fetch(s, part, Turn::Search);
         }
     };
     for(const auto &p : d.stack.front()->parts) visit(*p);
@@ -791,7 +816,7 @@ void CatalogStore::Open(Source s, const EntryRef &folder) {
         p->url     = e.url;
         p->headers = e.headers;
         l->parts.push_back(p);
-        Fetch(s, p, true);  // the user is waiting for this one
+        Fetch(s, p, Turn::First);
     };
     if(folder->options.empty()) add(*folder);
     else for(const auto &o : folder->options) add(*o);

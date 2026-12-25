@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <switch.h>
@@ -55,6 +56,12 @@ struct Entry {
     HeaderList    headers;            // what the store wants in its requests; may be null
     std::uint64_t match_id = 0;       // title ID, also when only the file name has it
     std::string   match_name;         // folded name without the extension
+
+    // To put the editions of a game together. Worked out on the thread that reads the
+    // catalog: joining thousands of items happens between two frames.
+    std::string      family, family_publisher;
+    unsigned         family_edition = 0;
+    std::string_view family_region;   // of a constant; "" = not known
 
     // Individual packages for this item; game families only put base games here.
     std::vector<EntryRef> options;
@@ -153,7 +160,7 @@ class CatalogStore {
             std::set<std::string> scanned;    // addresses already tried
             std::set<PartRef>     scanning;
             bool                  dirty = false;  // folders came in since the last RebuildAll
-            double                rebuilt = 0;
+            double                rebuilt = 0, cost = 0;  // when, and how long it took
         };
 
         const pinx::app::Config *config_;
@@ -162,7 +169,10 @@ class CatalogStore {
 
         SourceData       &At(Source s)       { return data_[static_cast<std::size_t>(s)]; }
         const SourceData &At(Source s) const { return data_[static_cast<std::size_t>(s)]; }
-        void Fetch(Source s, const PartRef &target, bool first = false);  // waits for its turn
+        // Waits for its turn. The search opens folders by itself, after all the rest;
+        // what the user is looking at goes before everything.
+        enum class Turn { Search, Normal, First };
+        void Fetch(Source s, const PartRef &target, Turn turn = Turn::Normal);
         void StartJobs();
         void Scan(Source s);
         void Update(Source s, const PartRef &changed);

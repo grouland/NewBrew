@@ -19,6 +19,7 @@ class ContentMeta {
 
         PackagedContentMetaHeader   GetHeader() const;
         NcmContentMetaKey           GetContentMetaKey() const;
+        std::uint64_t               GetApplicationId() const;  // the game it belongs to
         std::vector<NcmContentInfo> GetContentInfos() const;
 
         bool GetInstallContentMeta(ByteBuffer &out,

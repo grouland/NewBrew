@@ -61,6 +61,8 @@ void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 
     const std::string &url = alternate ? e.alternate_icon_url : e.icon_url;
     SDL_Texture *tex = covers.Get(url, size);
     float fade = covers.Fade(url, size);
+    // While the main one is tried again, the other stays.
+    if(!tex && !alternate && !e.alternate_icon_url.empty() && (tex = covers.Ready(e.alternate_icon_url, size))) fade = 1;
     if(!tex || fade < 1) {
         // Under the large one while it loads: the thumbnail, or the placeholder.
         SDL_Texture *thumb = size == CoverStore::Size::Large ? covers.Get(url, CoverStore::Size::Thumb) : nullptr;

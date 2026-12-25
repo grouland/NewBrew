@@ -22,7 +22,8 @@ bool PlaceFile(const std::string &path, std::uint64_t size, const std::function<
 // What happens to a file after it is downloaded, on a worker thread:
 //   .zip, .rar, .7z with packages (NSP, NSZ, XCI, XCZ): each one is unpacked and
 //   installed (or saved, see InstallConfig::folder);
-//   the same with homebrew: its files go to sdmc:/switch, or where the archive says;
+//   the same with homebrew: its files go to sdmc:/switch, or where the archive says
+//   (one with both has the packages installed first);
 //   .nro: goes to its own folder in sdmc:/switch.
 // Every file is checked (CRC-32 in archives, SHA-256 in packages). An archive
 // with none of that is left alone: Done, with |installed| false.

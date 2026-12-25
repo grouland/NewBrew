@@ -46,7 +46,7 @@ struct HttpOptions {
 };
 
 // Blocking HTTP(S) GET that accumulates the response body in memory.
-// Follows redirects. Reuses the calling thread's curl handle (see CurlRuntime).
+// Follows redirects. The body of an error is kept: the store may say why in it.
 HttpResponse Get(const std::string &url, const HttpOptions &opts = {});
 
 struct DownloadProgress {
@@ -63,7 +63,8 @@ struct DownloadResult {
 };
 
 // Streams an HTTP(S) GET to |dest_path|. If the file already exists with bytes,
-// the transfer resumes from its end via a Range request (append mode). Reports
+// the transfer resumes from its end via a Range request (append mode), or starts
+// over when the server cannot do that. Reports
 // progress and honors cancellation (return true from |on_cancel| to abort).
 // Meant to run on a worker thread — it blocks for the whole transfer.
 DownloadResult Download(const std::string &url,

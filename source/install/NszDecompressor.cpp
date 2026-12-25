@@ -40,6 +40,7 @@ static_assert(sizeof(NczSectionEntry) == 64, "NczSectionEntry must be 64 bytes")
 static_assert(sizeof(NczBlockHeader)  == 24, "NczBlockHeader must be 24 bytes");
 
 static constexpr std::uint64_t kMaxNczSections = 200'000;
+static constexpr std::uint64_t kReadAhead      = 64 * 1024;
 
 using SequentialWriteCallback = std::function<bool(const std::uint8_t *, std::size_t)>;
 
@@ -82,7 +83,11 @@ static bool ReEncryptAndWrite(const SequentialWriteCallback &write_cb,
         std::size_t chunk = size - pos;
         if(crypto.current) {
             const std::uint64_t rem = crypto.current_end - nca_offset;
-            chunk = std::min<std::size_t>(chunk, static_cast<std::size_t>(rem));
+            chunk = static_cast<std::size_t>(std::min<std::uint64_t>(chunk, rem));
+        } else {
+            // Between sections nothing is encrypted, but only until the next one.
+            for(const auto &s : crypto.sections)
+                if(s.offset > nca_offset) chunk = static_cast<std::size_t>(std::min<std::uint64_t>(chunk, s.offset - nca_offset));
         }
         if(crypto.ctr_active && chunk > 0) {
             aes128CtrCrypt(&crypto.ctr_ctx, data + pos, data + pos, chunk);
@@ -156,14 +161,28 @@ static bool DecodeNcz(
         std::min<std::uint64_t>(kNczModernPrefix, entry_size));
     std::vector<std::uint8_t> prefix_buf(max_prefix);
 
-    auto ReadExact = [&reader](std::uint64_t abs_offset, std::size_t size, void *out) -> bool {
+    // The tables come right after the prefix: one request brings most of them.
+    std::vector<std::uint8_t> ahead(static_cast<std::size_t>(std::min<std::uint64_t>(kReadAhead, entry_size)));
+    std::size_t have = 0;
+    if(!reader(entry_offset, ahead.size(), [&](const void *d, std::size_t n) -> bool {
+        n = std::min(n, ahead.size() - have);
+        std::memcpy(ahead.data() + have, d, n);
+        have += n;
+        return true;
+    }) || have != ahead.size()) return false;
+
+    auto ReadExact = [&](std::uint64_t abs_offset, std::size_t size, void *out) -> bool {
+        const std::uint64_t from = abs_offset - entry_offset;
+        if(from + size > entry_size) return false;
+        if(from + size <= ahead.size()) { std::memcpy(out, ahead.data() + from, size); return true; }
         auto *dst = static_cast<std::uint8_t *>(out);
         std::size_t got = 0;
         const bool ok = reader(abs_offset, static_cast<std::uint64_t>(size),
             [&](const void *d, std::size_t n) -> bool {
+                n = std::min(n, size - got);
                 std::memcpy(dst + got, d, n);
                 got += n;
-                return got <= size;
+                return true;
             });
         return ok && (got == size);
     };
@@ -310,7 +329,9 @@ static bool DecodeNcz(
                     if(frame_done) return true;
                     if(stop_callback && stop_callback()) { ok = false; return false; }
                     ZSTD_inBuffer in_b = {d, n, 0};
-                    while(ok && !frame_done && in_b.pos < in_b.size) {
+                    // A full output may leave more inside the decoder, also with the input over.
+                    bool full = false;
+                    while(ok && !frame_done && (in_b.pos < in_b.size || full)) {
                         ZSTD_outBuffer out_b = {out_buf.get(), out_sz, 0};
                         const std::size_t ret = ZSTD_decompressStream(dstream, &out_b, &in_b);
                         if(out_b.pos > 0) {
@@ -318,6 +339,7 @@ static bool DecodeNcz(
                         }
                         if(ZSTD_isError(ret)) { ok = false; }
                         if(ret == 0) frame_done = true;
+                        full = out_b.pos == out_b.size;
                     }
                     stream_received += n;
                     if(progress_callback) {
@@ -351,8 +373,11 @@ bool DecompressNczFromRangeReaderToStorage(
     NczStopCallback stop_callback) {
 
     std::uint64_t nca_size = 0;
-    bool created = false;
+    bool created = false, prefix_done = false;
     PlaceholderBufferedWriter writer(storage, nca_id);
+    // As in a plain NCA: its ID is the start of the SHA-256 of the original file.
+    Sha256Context sha{};
+    sha256ContextCreate(&sha);
 
     bool ok = DecodeNcz(reader, entry_offset, entry_size, [&](std::vector<std::uint8_t> &prefix_buf) {
         NcaHeader raw_hdr{};
@@ -362,6 +387,7 @@ bool DecompressNczFromRangeReaderToStorage(
         if(dec_hdr.magic != kMagicNca3 || dec_hdr.nca_size == 0) return false;
 
         nca_size = dec_hdr.nca_size;
+        sha256ContextUpdate(&sha, prefix_buf.data(), prefix_buf.size());  // before it is changed
         if(dec_hdr.distribution != 0) {
             dec_hdr.distribution = 0;
             EncryptNcaHeader(&dec_hdr, kNcaHeaderSize, header_key);
@@ -376,13 +402,22 @@ bool DecompressNczFromRangeReaderToStorage(
         if(!storage.CreatePlaceholder(nca_id, nca_size)) return false;
         created = true;
         return true;
-    }, [&writer](const std::uint8_t *data, std::size_t size) { return writer.Write(data, size); },
+    }, [&](const std::uint8_t *data, std::size_t size) {
+        if(prefix_done) sha256ContextUpdate(&sha, data, size);
+        prefix_done = true;  // the first write is the prefix, already counted
+        return writer.Write(data, size);
+    },
        progress_callback, stop_callback);
     if(!created) return false;
 
     const bool flush_ok = writer.Flush();
     ok = ok && flush_ok;
     if(ok && writer.GetWrittenSize() != nca_size) ok = false;
+    if(ok) {
+        std::uint8_t digest[SHA256_HASH_SIZE]{};
+        sha256ContextGetHash(&sha, digest);
+        ok = std::memcmp(digest, &nca_id, sizeof(nca_id)) == 0;
+    }
 
     if(!ok) {
         storage.DeletePlaceholder(nca_id);

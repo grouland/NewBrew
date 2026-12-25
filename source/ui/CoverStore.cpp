@@ -170,6 +170,13 @@ bool CoverStore::Failed(const std::string &url, Size size) const {
     return it != items_.end() && !it->second.tex && frame_ < it->second.retry;
 }
 
+SDL_Texture *CoverStore::Ready(const std::string &url, Size size) {
+    const auto it = items_.find(KeyOf(url, size));
+    if(it == items_.end() || !it->second.tex) return nullptr;
+    it->second.used = frame_;
+    return it->second.tex;
+}
+
 float CoverStore::Fade(const std::string &url, Size size) const {
     const auto it = items_.find(KeyOf(url, size));
     return it == items_.end() || !it->second.tex ? 0 : motion::EaseInOut(motion::Progress(it->second.born, 0.35));
@@ -290,8 +297,12 @@ bool CoverStore::Load(const Request &r, Decoded &out) {
     const std::string url  = r.url.substr(0, mark), path = CachePath(url);
     if(Decode(ReadFile(path), r.size, out.w, out.h, out.rgba)) return true;
     if(mark == std::string::npos) return Fetch(url, path, r, out);
-    if(!cdn_down_.load() && Fetch(url, path, r, out)) return true;
-    return !stop_.load() && Fetch("https://api.nlib.cc/nx/" + r.url.substr(mark + 1) + "/icon/512/512", path, r, out);
+    bool silent = false;
+    if(!cdn_down_.load() && Fetch(url, path, r, out, &silent)) return true;
+    if(stop_.load() || !Fetch("https://api.nlib.cc/nx/" + r.url.substr(mark + 1) + "/icon/512/512", path, r, out)) return false;
+    // The rest of the internet answers: it is that server, and not the network, that is away.
+    if(silent) cdn_down_.store(true);
+    return true;
 }
 
 // Why covers are missing, once per server: on the console there is no other way to know.
@@ -307,19 +318,20 @@ void CoverStore::Log(const std::string &url, const std::string &error) {
     }
 }
 
-bool CoverStore::Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out) {
+bool CoverStore::Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out, bool *silent) {
     pinx::net::HttpOptions opts;
     opts.verify_tls         = r.size == Size::Screenshot || url.starts_with(pinx::catalog::kGameCoverCdn) ||
                               url.starts_with("https://api.nlib.cc/nx/") ||
                               url.starts_with("https://art.gametdb.com/switch/") ||
                               url.starts_with("https://raw.githubusercontent.com/Langegen/switch-game-collection/");
+    opts.body_limit         = kMaxFile;
     opts.timeout_ms         = 10000;
     opts.connect_timeout_ms = 5000;
     opts.cancel             = [this] { return stop_.load(); };
     const pinx::net::HttpResponse res = pinx::net::Get(url, opts);
     if(!res.success || !Decode(res.body, r.size, out.w, out.h, out.rgba)) {
         if(stop_.load()) return false;
-        if(res.status_code == 0 && url.starts_with(pinx::catalog::kGameCoverCdn)) cdn_down_.store(true);
+        if(silent) *silent = res.status_code == 0;
         Log(url, res.success ? "not an image" : res.error);
         return false;
     }
