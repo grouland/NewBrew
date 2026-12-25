@@ -8,16 +8,17 @@
 
 namespace pinx::ui {
 
-// The grid of one catalog, with folders, filters and sorting. The app has two:
-// Games and Ports.
+// The grid of one catalog, with folders, search, filters and sorting. The app has
+// three: Games, Ports and Homebrew.
 class BrowseTab : public Screen {
     public:
         BrowseTab(const Services &sv, Source source) : Screen(sv), source_(source) {}
 
+        void OnEnter() override { bar_.Leave(); }
         void Tick() override;
         void Draw(Canvas &c) override;
-        bool HasOverlay() const override { return panel_ != Panel::None; }
-        void DrawOverlay(Canvas &c) override;
+        bool HasOverlay() const override { return panel_.Open(); }
+        void DrawOverlay(Canvas &c) override { panel_.Draw(c); }
         void OnButton(u64 k) override;
         void OnTap(s32 x, s32 y) override;
         void OnDrag(s32 dx, s32 dy) override;
@@ -27,16 +28,8 @@ class BrowseTab : public Screen {
     private:
         static constexpr s32 kCols = 6, kRows = 2, kCell = 274;
         static constexpr s32 kStepX = 310, kStepY = 384, kGridY = 208;
-        static constexpr Box kFilterPill{1136, 116, 280, 60};
-        static constexpr Box kSortPill{1432, 116, 440, 60};
 
-        static constexpr s32 kPanelX = 1232, kPanelRows = 10, kRowH = 72, kRowY = 212;
-        static constexpr Box kGenrePill{1280, 128, 288, 60}, kRegionPill{1584, 128, 288, 60};
-        static constexpr Box kClearButton{1280, 944, 288, 64}, kDoneButton{1584, 944, 288, 64};
-
-        enum class Panel { None, Filters, Sort };
-        enum class Sort { NameAsc, NameDesc, Newest, Oldest, Largest, Smallest, Count };
-        struct Option { std::string value, label; s32 count = 0; };
+        enum Page : s32 { Genres, Regions, Order };  // of the panel
 
         Source        source_;
         std::uint32_t revision_ = 0;
@@ -47,30 +40,31 @@ class BrowseTab : public Screen {
         s32  sel_ = 0, top_ = 0;       // selected item, first visible row
         motion::Glide scroll_;
         double shown_at_ = 0;           // when the current list appeared
-        struct Position { std::string url; s32 sel, top; };
+        struct Position { std::string url; s32 sel, top; std::string text; };
         std::vector<Position> parents_;  // where to land when leaving a folder
 
-        Sort                  sort_ = Sort::Newest;
+        SortBy                sort_ = SortBy::Newest;
         std::set<std::string> genres_, regions_;  // "" = not specified
 
-        Panel               panel_ = Panel::None;
-        bool                panel_regions_ = false;
-        std::vector<Option> options_;
-        s32                 panel_sel_ = 0, panel_top_ = 0;
+        GridBar                  bar_;
+        FilterPanel              panel_;
+        std::vector<std::string> values_[2];  // genres and regions, in the order of the panel
 
         void Rebuild(bool keep_item);
-        void BuildOptions();
-        void OpenPanel(Panel p);
-        void SelectOption(s32 i);
+        void OpenPanel();
+        std::vector<FilterPanel::Page> MakePages();
+        void Pick(s32 page, s32 i);
         void ClearFilters();
+        void ClearAll();  // the filters and the text
+        void OnBar(GridBar::Action a);
         void Select(s32 i);
         void Activate(s32 i);
         void Back();
         void MessageAction();
         bool ShowsMessage() const;
         s32  FilterCount() const { return static_cast<s32>(genres_.size() + regions_.size()); }
-        std::string TabName() const;
-        static const char *SortKey(Sort s);
+        bool Narrowed() const { return FilterCount() > 0 || !bar_.Text().empty(); }
+        bool HasBar() const { return !view_.empty() || (sv_.catalog->Current(source_).state == CatalogStore::State::Ready && Narrowed()); }
 };
 
 }

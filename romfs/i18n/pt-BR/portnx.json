@@ -3,14 +3,16 @@
         "discover": "Descobrir",
         "games": "Jogos",
         "ports": "Portados",
+        "homebrew": "Homebrews",
         "search": "Buscar",
+        "library": "Instalados",
         "downloads": "Downloads",
-        "settings": "Ajustes",
-        "library": "Meus jogos"
+        "settings": "Ajustes"
     },
     "kind": {
         "game": "Jogo",
-        "port": "Portado"
+        "port": "Portado",
+        "homebrew": "Homebrew"
     },
     "format": {
         "date": "{2}/{1}/{0}"
@@ -36,8 +38,6 @@
         "count_filtered": "{0} de {1}",
         "filters": "Filtros",
         "filters_n": "Filtros ({0})",
-        "sort": "Ordem: {0}",
-        "sort_title": "Ordenar por",
         "genre": "Gênero",
         "region": "Região",
         "unknown": "Não informado",
@@ -48,7 +48,8 @@
         "failed_one": "1 catálogo falhou",
         "failed": "{0} catálogos falharam",
         "folder_one": "1 pasta",
-        "folders": "{0} pastas"
+        "folders": "{0} pastas",
+        "order": "Ordem"
     },
     "sort": {
         "name_asc": "Nome (A–Z)",
@@ -81,16 +82,17 @@
         "nohost_text": "Servidor não encontrado. Confira a internet e o endereço."
     },
     "search": {
-        "placeholder": "Buscar jogos e portados",
+        "placeholder": "Buscar jogos, portados e homebrews",
         "by_genre": "Explorar por gênero",
         "genre": "Gênero: {0}",
-        "start": "Digite o nome de um jogo ou port.",
+        "start": "Digite o nome de um jogo, port ou homebrew.",
         "none_here": "Nada encontrado aqui.",
         "none_title": "Nada encontrado para \"{0}\"",
         "again": "Buscar outra coisa",
         "folders": "Há pastas fora desta busca. Abra-as no catálogo para incluí-las.",
         "scanning": "Procurando também nas pastas: faltam {0}...",
-        "none_yet": "Procurando \"{0}\"..."
+        "none_yet": "Procurando \"{0}\"...",
+        "by_name": "Buscar nesta aba"
     },
     "details": {
         "install": "Instalar",
@@ -146,7 +148,7 @@
         "done_warning": "Concluído, porém: {0}",
         "no_data": "Sem receber dados",
         "idle_title": "Nada em andamento",
-        "idle_text": "Escolha um item em Jogos ou Portados.",
+        "idle_text": "Escolha um item em Jogos, Portados ou Homebrews.",
         "none_waiting": "Nenhum item em espera.",
         "none_failed": "Nenhuma falha nesta sessão.",
         "none_done": "Nenhum item concluído nesta sessão.",
@@ -189,7 +191,8 @@
         "file_partial": "Parcial: o download continua daqui",
         "file_complete": "Completo",
         "restored": "{0} itens voltaram à fila",
-        "restored_one": "1 item voltou à fila"
+        "restored_one": "1 item voltou à fila",
+        "dequeue": "Tirar da fila"
     },
     "settings": {
         "language": "Idioma",
@@ -262,11 +265,12 @@
         "lang_en_help": "Texts in English",
         "about_text": "Cliente de lojas e catálogos para o Nintendo Switch.",
         "about_license": "Software livre, sob a licença GPL-3.0. Código em:",
-        "version": "Versão {0}"
+        "version": "Versão {0}",
+        "homebrew_catalog": "Lojas da aba Homebrews"
     },
     "notice": {
-        "text": "O NewBrew não apoia a pirataria e não hospeda jogos: é só um launcher. Ele não traz nenhuma loja. As que você cadastrar são de terceiros, e usá-las é decisão e responsabilidade sua.",
-        "short": "As lojas são de terceiros, e o NewBrew não confere o que oferecem. Cadastrar e usar cada uma é decisão sua. O app não traz lojas, não hospeda jogos e não apoia a pirataria."
+        "text": "O NewBrew não apoia a pirataria e não hospeda jogos: é só um launcher. A única loja que ele traz é a Homebrew App Store, de programas gratuitos da comunidade, e ela pode ser desativada. As que você cadastrar são de terceiros, e usá-las é decisão e responsabilidade sua.",
+        "short": "O app só traz a Homebrew App Store, de programas gratuitos da comunidade. As lojas são de terceiros, e o NewBrew não confere o que oferecem: cadastrar e usar cada uma é decisão sua. O app não hospeda jogos e não apoia a pirataria."
     },
     "exit": {
         "title": "Sair do NewBrew?",
@@ -281,7 +285,6 @@
         "tabs": "Abas",
         "exit": "Sair",
         "jump": "Avançar",
-        "sort": "Ordenar",
         "type": "Digitar",
         "read": "Ler tudo",
         "cancel": "Cancelar",
@@ -305,8 +308,6 @@
         "choose": "Escolher"
     },
     "library": {
-        "count": "{0} jogos",
-        "count_one": "1 jogo",
         "remove": "Desinstalar",
         "remove_title": "Desinstalar {0}?",
         "remove_text": "O jogo, as atualizações e as DLCs serão apagados. Os dados salvos continuam no console.",
@@ -317,19 +318,29 @@
         "wait": "Espere a desinstalação em andamento.",
         "running": "O NewBrew está aberto no lugar deste jogo. Abra-o por outro.",
         "installing": "Espere a instalação em andamento.",
-        "empty_title": "Nenhum jogo instalado",
-        "empty_text": "Os jogos instalados no console aparecem aqui.",
+        "empty_title": "Nada instalado",
+        "empty_text": "Os jogos do console e os homebrews da pasta switch aparecem aqui.",
         "refresh": "Procurar de novo",
         "error_title": "Não foi possível ler os jogos",
         "error_text": "O console respondeu com o erro {0}.",
         "play": "Iniciar",
         "options": "Opções",
         "play_title": "Iniciar {0}?",
-        "play_failed": "O jogo não foi iniciado: erro {0}"
+        "play_failed": "Não foi iniciado: erro {0}",
+        "kinds": "Tipo",
+        "all_kinds": "Marcar todos",
+        "delete": "Excluir",
+        "delete_title": "Excluir {0}?",
+        "delete_text": "O arquivo {0} será apagado do cartão SD.",
+        "delete_folder_text": "Ele fica na pasta {0}, que pode ter dados salvos e outros arquivos dele. Excluindo só o app, a pasta continua no cartão.",
+        "delete_folder": "Excluir a pasta inteira",
+        "delete_nro": "Excluir só o app (.nro)",
+        "no_titles": "jogos não lidos ({0})",
+        "refused": "Nada foi excluído: há outro app nessa pasta"
     },
     "update": {
         "text": "Baixa a versão mais nova do NewBrew direto do GitHub e troca o app.",
-        "help": "Suas lojas, a fila e os ajustes são mantidos. Nada é trocado sem você confirmar.",
+        "help": "O app procura uma versão nova toda vez que abre e avisa quando há uma. Suas lojas, a fila e os ajustes são mantidos.",
         "current": "Versão instalada: {0}",
         "latest": "Você já tem a versão mais nova ({0}).",
         "available": "Há uma versão nova: {0}. A sua é a {1}.",
@@ -354,7 +365,11 @@
         "ready_toast": "Atualização pronta: veja em Ajustes",
         "failed_toast": "A atualização falhou: veja em Ajustes",
         "exit_title": "Atualizar agora?",
-        "exit_yes": "Atualizar"
+        "exit_yes": "Atualizar",
+        "auto": "Atualização automática",
+        "auto_help": "Baixa a versão nova e troca o app na próxima abertura",
+        "found_toast": "Há uma atualização: {0}. Veja em Ajustes",
+        "pending_toast": "Versão {0} pronta: reabra o app"
     },
     "genre": {
         "game": "Jogo",

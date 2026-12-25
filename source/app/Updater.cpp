@@ -26,11 +26,36 @@ constexpr char kTag[]     = "newbrew-v";
 constexpr char kAsset[]   = "NewBrew.nro";
 
 std::string g_self;            // "" when unknown
-bool        g_accepted = false;
+bool        g_accepted = false, g_pending = false;
 
 std::string NewFile()    { return Updater::Target() + ".new"; }
 std::string OldFile()    { return Updater::Target() + ".old"; }
 std::string ResultFile() { return Config::Dir() + "/update.txt"; }
+std::string PendingFile() { return Config::Dir() + "/update.pending"; }  // size and version of NewFile()
+
+// The new version in the place of this one; if it cannot be, this one stays.
+bool Replace() {
+    std::error_code ec;
+    const std::string target = Updater::Target();
+    const bool had = fs::exists(target, ec);
+    // The current one only goes away once the new one is in its place.
+    fs::remove(OldFile(), ec);
+    ec.clear();
+    if(had) fs::rename(target, OldFile(), ec);
+    if(!ec) {
+        fs::rename(NewFile(), target, ec);
+        std::error_code undo;
+        if(ec && had) fs::rename(OldFile(), target, undo);
+        else fs::remove(OldFile(), undo);
+    }
+    std::ofstream(ResultFile(), std::ios::trunc) << (ec ? "failed" : "ok " APP_VERSION);
+    return !ec;
+}
+
+void OpenNext() {
+    const std::string target = Updater::Target();
+    if(Updater::KnowsSelf() && envHasNextLoad()) envSetNextLoad(target.c_str(), ("\"" + target + "\"").c_str());
+}
 
 // Its header says that it is an app, and how long it is without the icon and the romfs.
 bool IsNro(const std::string &path) {
@@ -93,12 +118,13 @@ void Updater::Set(State s) {
 
 void Updater::Fail(Problem p, const std::string &detail) {
     std::lock_guard<std::mutex> lk(mtx_);
+    if(quiet_.load() && now_.state == State::Checking) { now_.state = State::Idle; return; }
     now_.state   = State::Failed;
     now_.problem = p;
     now_.detail  = detail;
 }
 
-void Updater::Check() {
+void Updater::Check(bool quiet) {
     const State s = Get().state;
     if(s == State::Checking || s == State::Downloading) return;
     {
@@ -106,6 +132,7 @@ void Updater::Check() {
         now_ = {};
         now_.state = State::Checking;
     }
+    quiet_.store(quiet);
     Start(&Updater::RunCheck);
 }
 
@@ -169,7 +196,15 @@ void Updater::RunDownload() {
     const std::string part = NewFile() + ".part";
     std::error_code ec;
     fs::create_directories(fs::path(part).parent_path(), ec);
-    // What a try before this one left is continued, unless it cannot be of this file.
+    // What a try before this one left is continued, unless it is of another version.
+    const std::string mark = Config::Dir() + "/update.part";
+    std::string of;
+    if(std::ifstream in(mark); in >> of, of != sha256) {
+        in.close();
+        fs::remove(part, ec);
+        ec.clear();
+        std::ofstream(mark, std::ios::trunc) << sha256;
+    }
     std::uint64_t have = fs::exists(part, ec) ? static_cast<std::uint64_t>(fs::file_size(part, ec)) : 0;
     if(ec || have >= want.size) { fs::remove(part, ec); have = 0; }
     const std::uint64_t free = download::FreeBytes("sdmc:/");
@@ -196,6 +231,8 @@ void Updater::RunDownload() {
     }
     fs::remove(NewFile(), ec);
     fs::rename(part, NewFile(), ec);
+    std::error_code gone;
+    fs::remove(mark, gone);
     if(ec) { Fail(Problem::File, ec.message()); return; }
     Set(State::Ready);
 }
@@ -213,31 +250,46 @@ void Updater::SetSelf(const char *argv0) {
 
 bool Updater::KnowsSelf() { return !g_self.empty(); }
 std::string Updater::Target() { return g_self.empty() ? Config::Dir() + "/" + kAsset : g_self; }
+bool Updater::CanReplace() { return KnowsSelf() || FromTest(); }
 void Updater::Accept() { g_accepted = true; }
 
-void Updater::Finish() {
-    if(!g_accepted) return;
+void Updater::SetPending(bool on, const Snapshot &ready) {
+    if(on == g_pending) return;
+    g_pending = on;
     std::error_code ec;
-    const std::string target = Target();
-    const bool had = fs::exists(target, ec);
-    // The current one only goes away once the new one is in its place.
-    fs::remove(OldFile(), ec);
-    ec.clear();
-    if(had) fs::rename(target, OldFile(), ec);
-    if(!ec) {
-        fs::rename(NewFile(), target, ec);
-        std::error_code undo;
-        if(ec && had) fs::rename(OldFile(), target, undo);
-        else fs::remove(OldFile(), undo);
-    }
-    std::ofstream(ResultFile(), std::ios::trunc) << (ec ? "failed" : "ok " APP_VERSION);
-    if(!ec && KnowsSelf() && envHasNextLoad()) envSetNextLoad(target.c_str(), ("\"" + target + "\"").c_str());
+    if(on) std::ofstream(PendingFile(), std::ios::trunc) << ready.size << " " << ready.version;
+    else fs::remove(PendingFile(), ec);
 }
 
-std::string Updater::TakeResult() {
+bool Updater::ApplyPending() {
+    std::uintmax_t size = 0;
+    std::string version;
+    {
+        std::ifstream in(PendingFile());
+        if(!in.is_open()) return false;
+        in >> size >> version;
+    }
+    std::error_code ec;
+    fs::remove(PendingFile(), ec);  // first: whatever happens, it is not tried again
+    if(ec || !KnowsSelf() || !envHasNextLoad() || CompareVersions(version, APP_VERSION) <= 0) return false;
+    if(fs::file_size(NewFile(), ec) != size || ec || !IsNro(NewFile())) return false;
+    if(!Replace()) return false;
+    OpenNext();
+    return true;  // also without it: this one can no longer read its own images
+}
+
+void Updater::Finish() {
+    if(!g_accepted && !g_pending) return;
+    std::error_code ec;
+    fs::remove(PendingFile(), ec);
+    // Leaving on its own, the user goes back to hbmenu, or to what was asked to open.
+    if(Replace() && g_accepted) OpenNext();
+}
+
+std::string Updater::TakeResult(bool keep_part) {
     std::error_code ec;
     fs::remove(NewFile(), ec);
-    fs::remove(NewFile() + ".part", ec);
+    if(!keep_part) fs::remove(NewFile() + ".part", ec);
     std::string what, from;
     {
         std::ifstream in(ResultFile());

@@ -96,6 +96,11 @@ void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 r
     c.Focus(b.x, b.y, b.w, b.h, radius);
 }
 
+void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text) {
+    c.RoundRect(x + 8, y + 8, c.Width(text, kSmall) + 24, 40, 20, {13, 13, 15, 205});
+    c.Text(x + 20, y + 9, text, kSmall, kText);
+}
+
 void Dialog::Ask(std::string title, std::string text, std::vector<std::string> options, std::function<void(s32)> answer) {
     title_   = std::move(title);
     text_    = std::move(text);
@@ -148,12 +153,12 @@ void Dialog::Draw(Canvas &c) {
         DrawButton(c, Button(i), options_[i], i == n - 1 ? ButtonStyle::Primary : ButtonStyle::Secondary, i == sel_);
 }
 
-void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button) {
+void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button, bool focused) {
     c.TextCenter(kMargin, 400, kRight - kMargin, 61, title, kTitle, kText);
     const auto lines = c.Wrap(text, kBody, 1100, 2).lines;
     for(std::size_t i = 0; i < lines.size(); ++i)
         c.TextCenter(410, 476 + 41 * static_cast<s32>(i), 1100, 41, lines[i], kBody, kText2);
-    if(!button.empty()) DrawButton(c, kMessageButton, button, ButtonStyle::Primary, true);
+    if(!button.empty()) DrawButton(c, kMessageButton, button, ButtonStyle::Primary, focused);
 }
 
 void Rail::Draw(Canvas &c, CoverStore &covers, s32 y0, bool focused, const std::string &empty_text) const {
@@ -201,6 +206,180 @@ EntryRef Rail::Hit(s32 y0, s32 x, s32 y) {
     return items[i];
 }
 
+bool StartsWord(const std::string &hay, const std::string &q) {
+    for(auto at = hay.find(q); at != std::string::npos; at = hay.find(q, at + 1)) {
+        const auto before = at ? static_cast<unsigned char>(hay[at - 1]) : ' ';
+        if(before < 0x80 && !std::isalnum(before)) return true;
+    }
+    return false;
+}
+
+const char *SortKey(SortBy s) {
+    switch(s) {
+        case SortBy::NameAsc:  return "sort.name_asc";
+        case SortBy::NameDesc: return "sort.name_desc";
+        case SortBy::Newest:   return "sort.newest";
+        case SortBy::Oldest:   return "sort.oldest";
+        case SortBy::Largest:  return "sort.largest";
+        default:               return "sort.smallest";
+    }
+}
+
+// ---- Bar over a grid --------------------------------------------------------------
+
+void GridBar::SetText(const std::string &text) {
+    text_   = text;
+    folded_ = Fold(text);
+}
+
+GridBar::Action GridBar::Type() {
+    const auto text = AskText(tr("search.by_name"), text_, 60);
+    if(!text || *text == text_) return Action::None;
+    SetText(*text);
+    return Action::Changed;
+}
+
+GridBar::Action GridBar::Use(Part p) {
+    if(p == Part::Filters) return Action::Filters;
+    if(p == Part::Field) return Type();
+    SetText("");
+    focus_ = focus_ == Part::Clear ? Part::Field : focus_;  // the button goes away
+    return Action::Changed;
+}
+
+GridBar::Action GridBar::OnButton(u64 k) {
+    if(k & key::A) return Use(focus_);
+    if(k & (key::B | key::Down)) Leave();
+    else if(k & key::Left) focus_ = focus_ == Part::Filters && !text_.empty() ? Part::Clear : Part::Field;
+    else if(k & key::Right) focus_ = focus_ == Part::Field && !text_.empty() ? Part::Clear : Part::Filters;
+    return Action::None;
+}
+
+GridBar::Action GridBar::OnTap(s32 x, s32 y) {
+    if(!text_.empty() && kClear.Has(x, y)) return Use(Part::Clear);
+    return kField.Has(x, y) ? Use(Part::Field) : kFilters.Has(x, y) ? Use(Part::Filters) : Action::None;
+}
+
+Hints GridBar::GetHints() const {
+    return {{glyph::A, tr(focus_ == Part::Field ? "hints.type" : focus_ == Part::Clear ? "list.clear" : "list.filters")}, {glyph::B, tr("hints.back")}};
+}
+
+void GridBar::Draw(Canvas &c, const std::string &filters, bool covered) const {
+    const Part on = covered ? Part::None : focus_;
+    DrawTile(c, kField, kField.h / 2, on == Part::Field);
+    c.DrawIcon(Icon::Search, kField.x + 22, kField.y + 14, 32, kText2);
+    if(!text_.empty()) {
+        c.TextFit(kField.x + 70, kField.y + 9, kClear.x - kField.x - 86, text_, kBody, kText);
+        DrawPill(c, kClear, tr("list.clear"), PillStyle::Action, on == Part::Clear);
+    }
+    DrawPill(c, kFilters, std::string(glyph::X) + "  " + filters, PillStyle::Action, on == Part::Filters);
+}
+
+// ---- Panel of filters ---------------------------------------------------------------
+
+void FilterPanel::Show(std::function<std::vector<Page>()> make, std::function<void(s32, s32)> pick, std::function<void(s32)> reset) {
+    make_  = std::move(make);
+    pick_  = std::move(pick);
+    reset_ = std::move(reset);
+    pages_ = make_();
+    SetPage(0);
+}
+
+void FilterPanel::Refresh() {
+    if(!Open()) return;
+    pages_ = make_();
+    const s32 n = static_cast<s32>(pages_[page_].options.size());
+    sel_ = std::clamp(sel_, 0, std::max(0, n - 1));
+    top_ = std::clamp(top_, std::max(0, sel_ - kRows + 1), sel_);
+}
+
+Box FilterPanel::PageBox(s32 i) const {
+    const s32 n = static_cast<s32>(pages_.size()), w = (592 - 16 * (n - 1)) / n;
+    return {1280 + (w + 16) * i, 128, w, 60};
+}
+
+void FilterPanel::SetPage(s32 i) {
+    page_ = std::clamp(i, 0, static_cast<s32>(pages_.size()) - 1);
+    sel_ = top_ = 0;
+    const auto &p = pages_[page_];
+    if(p.single) for(std::size_t k = 0; k < p.options.size(); ++k) if(p.options[k].on) sel_ = static_cast<s32>(k);
+    top_ = std::max(0, sel_ - kRows + 1);
+}
+
+void FilterPanel::Pick(s32 i) {
+    if(i < 0 || i >= static_cast<s32>(pages_[page_].options.size())) return;
+    sel_ = i;
+    pick_(page_, i);
+    Refresh();
+}
+
+void FilterPanel::Reset() {
+    if(pages_[page_].reset.empty()) return;
+    reset_(page_);
+    Refresh();
+}
+
+void FilterPanel::OnButton(u64 k) {
+    const s32 n = static_cast<s32>(pages_[page_].options.size());
+    if(k & (key::B | key::X)) { Close(); return; }
+    if(k & key::A) { Pick(sel_); return; }
+    if(k & key::Y) { Reset(); return; }
+    if(k & (key::Left | key::Right)) { SetPage(page_ + ((k & key::Right) ? 1 : -1)); return; }
+    if((k & key::Up) && sel_ > 0) --sel_;
+    if((k & key::Down) && sel_ < n - 1) ++sel_;
+    top_ = std::clamp(top_, std::max(0, sel_ - kRows + 1), sel_);
+}
+
+void FilterPanel::OnTap(s32 x, s32 y) {
+    if(x < kX || kDone.Has(x, y)) { Close(); return; }
+    if(kReset.Has(x, y)) { Reset(); return; }
+    for(s32 i = 0; i < static_cast<s32>(pages_.size()); ++i) if(PageBox(i).Has(x, y)) { SetPage(i); return; }
+    if(y >= kRowY && y < kRowY + kRows * kRowH) Pick(top_ + (y - kRowY) / kRowH);
+}
+
+void FilterPanel::OnDrag(s32 dy) {
+    const s32 n = static_cast<s32>(pages_[page_].options.size());
+    top_ = std::clamp(top_ + dy * 2, 0, std::max(0, n - kRows));
+    sel_ = std::clamp(sel_, top_, std::max(top_, std::min(n, top_ + kRows) - 1));
+}
+
+void FilterPanel::Draw(Canvas &c) {
+    const Canvas::Layer slide(c, c.Enter(), (1 - c.Enter()) * 90);
+    c.Shadow(kX, 0, kScreenW - kX + 90, kScreenH, 28, 60, 0.6f);
+    c.Glass(kX, -40, kScreenW - kX + 40, kScreenH + 80, 28);
+    c.Text(1280, 48, tr("list.filters"), kTitle, kText);
+    for(s32 i = 0; i < static_cast<s32>(pages_.size()); ++i) DrawPill(c, PageBox(i), pages_[i].name, i == page_ ? PillStyle::On : PillStyle::Off);
+
+    const Page &p = pages_[page_];
+    const s32 n = static_cast<s32>(p.options.size());
+    if(n == 0) c.TextWrap(1280, kRowY + 11, 592, 3, p.empty, kBody, kText2);
+    for(s32 r = 0; r < kRows && top_ + r < n; ++r) {
+        const s32 i = top_ + r, y = kRowY + r * kRowH;
+        const Option &o = p.options[i];
+        if(i == sel_) { c.RoundRect(1280, y, 592, 64, 14, {255, 255, 255, 26}); c.Focus(1280, y, 592, 64, 14); }
+        // A box for what adds up, a ring for a single choice.
+        const s32 radius = p.single ? 16 : 8;
+        c.RoundRect(1300, y + 16, 32, 32, radius, o.on ? kText : kText3);
+        if(o.on) c.DrawIcon(Icon::Check, 1304, y + 20, 24, kOnLight);
+        else c.RoundRect(1303, y + 19, 26, 26, radius - 3, kRaised);
+        c.TextFit(1352, y + 11, 392, o.label, kBody, kText);
+        if(o.count >= 0) c.TextRight(1856, y + 13, std::to_string(o.count), kSmall, kText2);
+    }
+    if(!p.reset.empty()) DrawButton(c, kReset, p.reset, ButtonStyle::Secondary, false);
+    DrawButton(c, kDone, tr("list.done"), ButtonStyle::Primary, false);
+
+    std::string hints = std::string(glyph::A) + " " + tr("hints.select");
+    if(!p.reset.empty()) hints += std::string("    ") + glyph::Y + " " + p.reset;
+    hints += std::string("    ") + glyph::B + " " + tr("list.done");
+    c.TextFit(1280, 1030, 592, hints, kSmall, kText2);
+}
+
+FilterPanel::Page OrderPage(SortBy now) {
+    FilterPanel::Page p{tr("list.order"), {}, true};
+    for(s32 i = 0; i < static_cast<s32>(SortBy::Count); ++i) p.options.push_back({tr(SortKey(static_cast<SortBy>(i))), -1, i == static_cast<s32>(now)});
+    return p;
+}
+
 std::string JoinDot(std::initializer_list<std::string> parts) {
     std::string out;
     for(const auto &p : parts) {
@@ -211,7 +390,8 @@ std::string JoinDot(std::initializer_list<std::string> parts) {
     return out;
 }
 
-std::string KindName(Source s) { return tr(s == Source::Games ? "kind.game" : "kind.port"); }
+std::string KindName(Source s) { return tr(s == Source::Games ? "kind.game" : s == Source::Ports ? "kind.port" : "kind.homebrew"); }
+std::string TabName(Source s) { return tr(std::string("nav.") + SourceKey(s)); }
 
 std::string ErrorText(CatalogStore::Error error, const std::string &detail) {
     switch(error) {

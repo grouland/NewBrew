@@ -12,27 +12,14 @@ using namespace theme;
 using pinx::i18n::tr;
 using pinx::i18n::trf;
 
-namespace {
-
-// |q| at the start of a word: "acao" finds the genre "Ação", not "Simulação".
-bool StartsWord(const std::string &hay, const std::string &q) {
-    for(auto at = hay.find(q); at != std::string::npos; at = hay.find(q, at + 1)) {
-        const auto before = at ? static_cast<unsigned char>(hay[at - 1]) : ' ';
-        if(before < 0x80 && !std::isalnum(before)) return true;
-    }
-    return false;
-}
-
-}
-
 void SearchTab::Tick() {
-    const std::uint32_t g = sv_.catalog->Revision(Source::Games), p = sv_.catalog->Revision(Source::Ports);
-    if(g == revisions_[0] && p == revisions_[1]) return;
-    revisions_[0] = g;
-    revisions_[1] = p;
+    auto now = revisions_;
+    for(const Source s : kSources) now[static_cast<std::size_t>(s)] = sv_.catalog->Revision(s);
+    if(now == revisions_) return;
+    revisions_ = now;
 
     std::map<std::string, s32> counts;
-    for(const Source s : {Source::Games, Source::Ports})
+    for(const Source s : kSources)
         for(const auto &e : sv_.catalog->AllFiles(s))
             for(const auto &name : e->genres) ++counts[name];
     genres_.clear();
@@ -61,7 +48,7 @@ void SearchTab::Show(Mode mode, const std::string &query) {
 
 void SearchTab::Run() {
     const std::string q = Fold(query_);
-    for(s32 i = 0; i < 2; ++i) {
+    for(s32 i = 0; i < kSourceCount; ++i) {
         Rail &r = rails_[i];
         std::vector<std::pair<int, EntryRef>> found;
         for(const auto &e : sv_.catalog->AllFiles(static_cast<Source>(i))) {
@@ -79,7 +66,7 @@ void SearchTab::Run() {
         std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) {
             return a.first != b.first ? a.first < b.first : a.second->key < b.second->key;
         });
-        r.title = tr(i == 0 ? "nav.games" : "nav.ports");
+        r.title = TabName(static_cast<Source>(i));
         // Folders keep arriving: the focus stays on the same item.
         const EntryRef old = r.sel > 0 && r.sel < static_cast<s32>(r.items.size()) ? r.items[r.sel] : nullptr;
         r.items.clear();
@@ -90,24 +77,25 @@ void SearchTab::Run() {
         }
         if(r.sel >= static_cast<s32>(r.items.size())) r.sel = r.first = 0;
     }
-    if(focus_ >= 0 && (focus_ > 1 || rails_[focus_].items.empty())) focus_ = NextRail(-1, 1);
+    if(focus_ >= 0 && (focus_ >= kSourceCount || rails_[focus_].items.empty())) focus_ = NextRail(-1, 1);
 }
 
 s32 SearchTab::NextRail(s32 from, s32 d) const {
-    for(s32 i = from + d; i >= 0 && i < 2; i += d) if(!rails_[i].items.empty()) return i;
+    for(s32 i = from + d; i >= 0 && i < kSourceCount; i += d) if(!rails_[i].items.empty()) return i;
     return d > 0 ? from : -1;
 }
 
 void SearchTab::OnButton(u64 k) {
-    if((k & key::X) && mode_ != Mode::Start) { Clear(); return; }
     if(k & key::B) {
-        if(focus_ >= 0) focus_ = -1;
+        if(focus_ >= 0) focus_ = kOnField;
         else if(mode_ != Mode::Start) Clear();
         else sv_.shell->GoTo(Tab::Discover);
         return;
     }
     if(focus_ < 0) {
-        if(k & key::A) Type();
+        if(k & key::A) { if(focus_ == kOnClear) Clear(); else Type(); }
+        else if(k & key::Right) focus_ = mode_ == Mode::Start ? kOnField : kOnClear;
+        else if(k & key::Left) focus_ = kOnField;
         else if(k & key::Down) {
             if(mode_ != Mode::Start) focus_ = NextRail(-1, 1);
             else if(!genres_.empty()) focus_ = 0;
@@ -133,8 +121,8 @@ void SearchTab::OnButton(u64 k) {
 
 void SearchTab::OnTap(s32 x, s32 y) {
     if(kField.Has(x, y)) {
-        focus_ = -1;
-        if(mode_ != Mode::Start && x >= 1600) Clear();
+        focus_ = kOnField;
+        if(mode_ != Mode::Start && kClear.Has(x, y)) Clear();
         else Type();
         return;
     }
@@ -144,30 +132,32 @@ void SearchTab::OnTap(s32 x, s32 y) {
         return;
     }
     if(Nothing()) { if(kMessageButton.Has(x, y)) Type(); return; }
-    for(s32 i = 0; i < 2; ++i)
-        if(const EntryRef e = rails_[i].Hit(RailY(i), x, y)) { focus_ = i; sv_.shell->OpenDetails(e); return; }
+    if(y >= kFooterY) return;
+    const s32 first = FirstRail();
+    for(s32 i = first; i < kSourceCount; ++i)
+        if(const EntryRef e = rails_[i].Hit(kRailY + kRailStep * (i - first), x, y)) { focus_ = i; sv_.shell->OpenDetails(e); return; }
 }
 
-void SearchTab::OnDrag(s32 dx, s32) {
+void SearchTab::OnDrag(s32 dx, s32 dy) {
+    if(mode_ != Mode::Start && dy != 0) { focus_ = NextRail(std::max(focus_, kOnField), dy > 0 ? 1 : -1); return; }
     if(mode_ != Mode::Start && dx != 0) rails_[focus_ >= 0 ? focus_ : std::max(0, NextRail(-1, 1))].Scroll(dx);
 }
 
 Hints SearchTab::GetHints() const {
     Hints h;
-    h.push_back({glyph::A, focus_ < 0 ? tr("hints.type") : tr("hints.open")});
-    if(mode_ != Mode::Start) h.push_back({glyph::X, tr("list.clear")});
+    h.push_back({glyph::A, tr(focus_ == kOnField ? "hints.type" : focus_ == kOnClear ? "list.clear" : "hints.open")});
     h.push_back({glyph::B, tr("hints.back")});
     return h;
 }
 
 void SearchTab::Draw(Canvas &c) {
-    DrawTile(c, kField, 40, focus_ < 0 && !Nothing());
+    DrawTile(c, kField, 40, focus_ == kOnField && !Nothing());
     c.DrawIcon(Icon::Search, 80, 144, 32, kText2);
     const std::string text = mode_ == Mode::Start ? tr("search.placeholder")
                            : mode_ == Mode::Genre ? trf("search.genre", {query_}) : query_;
     c.TextFit(128, 135, 1440, text, kHead, mode_ == Mode::Start ? kText2 : kText);
-    c.TextRight(1840, 142, mode_ == Mode::Start ? std::string(glyph::A) + " " + tr("hints.type")
-                                                 : std::string(glyph::X) + " " + tr("list.clear"), kSmall, kText2);
+    if(mode_ == Mode::Start) c.TextRight(1840, 142, std::string(glyph::A) + " " + tr("hints.type"), kSmall, kText2);
+    else DrawPill(c, kClear, tr("list.clear"), PillStyle::Action, focus_ == kOnClear);
 
     if(mode_ == Mode::Start) {
         if(genres_.empty()) { c.Text(48, 300, tr("search.start"), kBody, kText2); return; }
@@ -183,11 +173,18 @@ void SearchTab::Draw(Canvas &c) {
     const std::size_t left = sv_.catalog->ScanLeft();
     const std::string note = left > 0 ? trf("search.scanning", {std::to_string(left)}) : sv_.catalog->HasUnopenedFolders() ? tr("search.folders") : "";
     if(Nothing()) {
-        DrawMessage(c, trf(left > 0 ? "search.none_yet" : "search.none_title", {query_}), note, tr("search.again"));
+        DrawMessage(c, trf(left > 0 ? "search.none_yet" : "search.none_title", {query_}), note, tr("search.again"), focus_ == kOnField);
         return;
     }
-    for(s32 i = 0; i < 2; ++i) rails_[i].Draw(c, *sv_.covers, RailY(i), focus_ == i, tr("search.none_here"));
-    if(!note.empty()) c.Text(48, 960, note, kSmall, kText2);
+    const s32 y0 = kRailY - static_cast<s32>(scroll_.To(static_cast<float>(kRailStep * FirstRail()), 14));
+    c.Clip(0, 212, kScreenW, kFooterY - 212);
+    for(s32 i = 0; i < kSourceCount; ++i) {
+        const s32 y = y0 + kRailStep * i;
+        if(y > -kRailStep && y < kFooterY) rails_[i].Draw(c, *sv_.covers, y, focus_ == i, tr("search.none_here"));
+    }
+    c.Unclip();
+    // Beside the title of the first row, which is always short.
+    if(!note.empty()) c.TextRight(kRight, kRailY + 3, c.Fit(note, kSmall, 1200), kSmall, kText2);
 }
 
 }

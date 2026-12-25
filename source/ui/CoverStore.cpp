@@ -9,6 +9,7 @@
 #include <SDL2/SDL_image.h>
 #include <pu/Plutonium>
 
+#include <app/Nro.hpp>
 #include <catalog/IndexParser.hpp>
 #include <net/HttpClient.hpp>
 #include <ui/Motion.hpp>
@@ -279,6 +280,8 @@ bool CoverStore::Load(const Request &r, Decoded &out) {
         const std::size_t n = std::min<std::size_t>(size - sizeof(data->nacp), sizeof(data->icon));
         return Decode(std::string(reinterpret_cast<const char *>(data->icon), n), r.size, out.w, out.h, out.rgba);
     }
+
+    if(r.url.starts_with("nro:")) return Decode(pinx::app::ReadNroIcon(r.url.substr(4)), r.size, out.w, out.h, out.rgba);
 
     // After "#" comes the title ID of an icon of the eShop. Many consoles block the servers
     // of Nintendo on purpose: then the same icon comes from NLib.

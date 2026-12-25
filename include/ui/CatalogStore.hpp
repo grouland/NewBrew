@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -16,7 +17,17 @@
 
 namespace pinx::ui {
 
-enum class Source : u8 { Games = 0, Ports, Count };
+enum class Source : u8 { Games = 0, Ports, Homebrew, Count };
+constexpr s32 kSourceCount = static_cast<s32>(Source::Count);
+constexpr std::array<Source, kSourceCount> kSources = {Source::Games, Source::Ports, Source::Homebrew};
+
+// As written in the files of the app.
+constexpr const char *SourceKey(Source s) { return s == Source::Games ? "games" : s == Source::Ports ? "ports" : "homebrew"; }
+std::optional<Source> ParseSource(const std::string &key);
+
+// The catalogs of a tab, in the settings.
+template <class C>
+auto &CatalogsOf(C &config, Source s) { return s == Source::Games ? config.games : s == Source::Ports ? config.ports : config.homebrew; }
 
 struct Entry;
 using EntryRef = std::shared_ptr<const Entry>;

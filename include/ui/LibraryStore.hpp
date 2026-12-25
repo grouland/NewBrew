@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -13,15 +14,20 @@
 
 namespace pinx::ui {
 
-// A game installed on the console, with the room it takes together with its
-// updates and DLC. The icon is asked from CoverStore, through |entry->icon_url|.
+// A title installed on the console, with the room it takes together with its updates
+// and DLC; or a homebrew, an .nro in sdmc:/switch, whose path is |entry->url|. The icon
+// is asked from CoverStore, through |entry->icon_url|.
 struct Title {
     EntryRef      entry;
     std::uint64_t sd = 0, nand = 0;
+    std::uint64_t when = 0;   // grows with time, to put them in order; a date only for homebrew
+    std::string   folder;     // of a homebrew that is the only one in it, so it can go too
 };
+inline bool IsHomebrew(const Entry &e) { return !e.url.empty(); }
+inline bool SameTitle(const Entry &a, const Entry &b) { return a.title_id == b.title_id && a.url == b.url; }
 
-// The games installed on the console. Reading and removing run on a thread;
-// everything here is called from the UI thread only.
+// What is installed on the console and on the card. Reading and removing run on a
+// thread; everything here is called from the UI thread only.
 class LibraryStore {
     public:
         enum class State { Loading, Ready, Error };
@@ -30,22 +36,30 @@ class LibraryStore {
 
         void Tick();    // every frame, on any screen
         void Reload();  // what is shown stays until the new list is ready
-        void Remove(const EntryRef &title);  // game, updates and DLC; saves stay
+        // Game, updates and DLC; saves stay. Of a homebrew, the .nro or its |folder|.
+        void Remove(const EntryRef &title, const std::string &folder = "");
         void Stop();    // before the services are closed
 
         State  GetState() const { return state_; }
-        Result Error() const { return error_; }
+        Result Error() const { return error_; }  // of the titles; the homebrew may be there
         const std::vector<Title> &Titles() const { return titles_; }
         std::uint32_t Revision() const { return revision_; }  // changes with the list
         const EntryRef &Removing() const { return removing_; }
 
+        // From which tab something was installed, and when. Written by this app since 1.5.9.
+        struct Origin { Source source; std::uint64_t when = 0; };
+        const Origin *OriginOf(const Entry &title);
+        void Remember(const Entry &item, const std::string &where);  // |where|: see Transfer
+
         // The end of a removal, delivered once.
         struct Outcome { EntryRef title; Result rc = 0; };
+        // Nothing was erased: there is another app in the folder, or it is not to be touched.
+        static constexpr Result kRefused = MAKERESULT(Module_Libnx, LibnxError_BadInput);
         bool TakeOutcome(Outcome &out);
 
         // NewBrew may be running in the place of a game, which cannot be removed.
         static bool IsRunning(const Entry &title);
-        // Asks the console to start the game. When it accepts, the app has to close.
+        // Asks the console to start it, or hbloader when it is a homebrew. When it accepts, the app has to close.
         static Result Launch(const Entry &title);
 
     private:
@@ -55,6 +69,8 @@ class LibraryStore {
         std::uint32_t      revision_ = 0;
         EntryRef           removing_;
         Outcome            outcome_;
+        std::map<std::string, Origin> origins_;  // by title ID or folder
+        bool               origins_read_ = false;
         bool               again_ = false;  // asked while the thread was busy
 
         std::thread        worker_;
@@ -63,8 +79,12 @@ class LibraryStore {
         std::vector<Title> read_;
         Result             read_rc_ = 0, remove_rc_ = 0;
 
-        void Start(const EntryRef &remove);
+        void Start(const EntryRef &remove, const std::string &folder = "");
         void Read();
+        void ReadTitles();
+        void ReadHomebrew();
+        void LoadOrigins();
+        void SaveOrigins() const;
 };
 
 }

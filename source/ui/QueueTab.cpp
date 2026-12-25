@@ -93,7 +93,10 @@ void QueueTab::SetPill(s32 p) {
 void QueueTab::CancelActive(s32 i) {
     if(hold_ > 0 || i >= static_cast<s32>(active_.size()) || active_[i]->cancel_requested) return;
     const TransferRef t = active_[i];
-    if(t->install) { sv_.queue->Cancel(t); return; }  // goes straight into the console: no file
+    if(t->install) {  // goes straight into the console: no file
+        dialog_.Ask(tr("dl.cancel_title"), t->entry->name, {tr("hints.cancel"), tr("dl.cancel_no")}, [this, t](s32) { sv_.queue->Cancel(t); });
+        return;
+    }
     dialog_.Ask(tr("dl.cancel_title"), trf("dl.cancel_text", {t->entry->name}),
                 {tr("dl.cancel_keep"), tr("dl.cancel_delete"), tr("dl.cancel_no")},
                 [this, t](s32 pick) { sv_.queue->Cancel(t, pick == 1); });
@@ -121,16 +124,31 @@ void QueueTab::AskDelete() {
                 });
 }
 
+bool QueueTab::HasOptions() const {
+    if(area_ == Area::Rows) return row_ < Rows() && (pill_ == 0 || FileOfRow());
+    return !active_.empty() && !active_[Target()]->cancel_requested;
+}
+
+void QueueTab::AskOptions() {
+    if(!HasOptions() || hold_ > 0) return;
+    if(area_ != Area::Rows) { CancelActive(Target()); return; }
+    if(pill_ != 0) { AskDelete(); return; }
+    const TransferRef t = rows_[row_];
+    dialog_.Ask(t->entry->name, tr("dl.waiting"), {tr("dl.dequeue"), tr("hints.cancel")}, [this, t](s32) {
+        // It may have started while the question was open.
+        if(t->state == TState::Waiting) sv_.queue->Cancel(t);
+        Refresh();
+    });
+}
+
 void QueueTab::OnButton(u64 k) {
     if(dialog_.Open()) { dialog_.OnButton(k); return; }
     if(k & key::B) { sv_.shell->GoBack(); return; }
-    if(k & key::X) { CancelActive(Target()); return; }
+    if(k & key::Y) { AskOptions(); return; }
     const s32 n = Rows(), cards = static_cast<s32>(active_.size());
 
     if(area_ == Area::Rows) {
         if(k & key::A) { if(pill_ == kFiles) AskDelete(); else sv_.shell->OpenDetails(rows_[row_]->entry); }
-        else if((k & key::Y) && pill_ == 0) { if(hold_ == 0) sv_.queue->Cancel(TransferRef(rows_[row_])); }
-        else if(k & key::Y) AskDelete();
         else if(k & key::Up) { if(row_ > 0) --row_; else area_ = Area::Pills; }
         else if((k & key::Down) && row_ < n - 1) ++row_;
         else if(k & key::Left) SetPill(pill_ - 1);
@@ -174,11 +192,9 @@ void QueueTab::OnDrag(s32, s32 dy) {
 
 Hints QueueTab::GetHints() const {
     Hints h;
-    if(!active_.empty() && !active_[Target()]->cancel_requested) h.push_back({glyph::X, tr("hints.cancel")});
     if(area_ == Area::Rows && pill_ == kFiles) h.push_back({glyph::A, tr("dl.delete")});
     else if(area_ != Area::Pills) h.push_back({glyph::A, tr("hints.details")});
-    if(area_ == Area::Rows && pill_ == 0) h.push_back({glyph::Y, tr("hints.remove")});
-    else if(pill_ != kFiles && FileOfRow()) h.push_back({glyph::Y, tr("dl.delete")});
+    if(HasOptions()) h.push_back({glyph::Y, tr("library.options")});
     h.push_back({glyph::B, tr("hints.back")});
     return h;
 }
@@ -253,7 +269,7 @@ void QueueTab::DrawCard(Canvas &c, s32 i) {
     const Box x = CancelBox(i);
     c.Glass(x.x, x.y, x.w, x.h, 14, on ? 1 : 0.35f);
     if(on) c.Focus(x.x, x.y, x.w, x.h, 14);
-    c.TextCenter(x.x, x.y, x.w, x.h, std::string(glyph::X) + "  " + tr("hints.cancel"), kSmall, t.cancel_requested ? kText3 : kText);
+    c.TextCenter(x.x, x.y, x.w, x.h, std::string(glyph::Y) + "  " + tr("library.options"), kSmall, t.cancel_requested ? kText3 : kText);
 
     DrawLine(c, b.y + 124, t, !stalled);
     if(t.total > 0) {

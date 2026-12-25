@@ -15,6 +15,8 @@
 #include <SDL2/SDL.h>
 #include <pu/Plutonium>
 
+#include <ui/Motion.hpp>
+
 namespace pinx::ui {
 
 class TestInput {
@@ -42,6 +44,9 @@ class TestInput {
             int a = 0, b = 0, d = 0, e = 0;
             if(op == "W") wait_ = std::stoi(arg);
             else if(op == "SHOT") { shot_ = arg; wait_ = 2; }
+            // One picture, at half the size, every N frames; 0 stops. The clock of the
+            // animations follows the frames, however long each one takes to be saved.
+            else if(op == "REC") { rec_ = std::stoi(arg); if(rec_ > 0 && motion::test_clock < 0) motion::test_clock = motion::Now(); }
             else if(op == "TXT") { texts_.push_back(arg); }
             else if(op == "STAT") { worst_ = 0; slow_ = 0; frames_ = 0; }
             else if(op == "END") End();
@@ -60,7 +65,9 @@ class TestInput {
         }
 
         void AfterDraw() {
-            if(shot_.empty()) return;
+            if(motion::test_clock >= 0) motion::test_clock += 1.0 / 60;
+            const bool record = rec_ > 0 && ++rec_frame_ % rec_ == 0;
+            if(shot_.empty() && !record) return;
             SDL_Renderer *r = pu::ui::render::GetMainRenderer();
             SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, 1920, 1080, 32, SDL_PIXELFORMAT_RGBA32);
             // In strips: the emulator returns only the first 480 columns of a wide read.
@@ -69,7 +76,8 @@ class TestInput {
                 const SDL_Rect strip{x, 0, 480, 1080};
                 ok = SDL_RenderReadPixels(r, &strip, SDL_PIXELFORMAT_RGBA32, static_cast<Uint8 *>(s->pixels) + x * 4, s->pitch) == 0 && ok;
             }
-            if(ok) SDL_SaveBMP(s, ("sdmc:/switch/NewBrew/teste_" + shot_ + ".bmp").c_str());
+            if(ok && record) SaveHalf(s);
+            if(ok && !shot_.empty()) SDL_SaveBMP(s, ("sdmc:/switch/NewBrew/teste_" + shot_ + ".bmp").c_str());
             SDL_FreeSurface(s);
             shot_.clear();
             last_ = 0;
@@ -82,6 +90,21 @@ class TestInput {
         bool gap_ = false, touching_ = false;
         u64  held_ = 0, last_ = 0, worst_ = 0, slow_ = 0, frames_ = 0;
         std::string shot_;
+        int  rec_ = 0, rec_frame_ = 0, rec_saved_ = 0;
+
+        void SaveHalf(SDL_Surface *s) {
+            SDL_Surface *h = SDL_CreateRGBSurfaceWithFormat(0, s->w / 2, s->h / 2, 24, SDL_PIXELFORMAT_BGR24);
+            for(int y = 0; y < h->h; ++y) {
+                const Uint8 *a = static_cast<const Uint8 *>(s->pixels) + 2 * y * s->pitch, *b = a + s->pitch;
+                Uint8 *to = static_cast<Uint8 *>(h->pixels) + y * h->pitch;
+                for(int x = 0; x < h->w; ++x, a += 8, b += 8, to += 3)
+                    for(int c = 0; c < 3; ++c) to[2 - c] = static_cast<Uint8>((a[c] + a[c + 4] + b[c] + b[c + 4] + 2) / 4);
+            }
+            char name[64];
+            std::snprintf(name, sizeof(name), "sdmc:/switch/NewBrew/teste_rec%04d.bmp", rec_saved_++);
+            SDL_SaveBMP(h, name);
+            SDL_FreeSurface(h);
+        }
 
         TestInput() {
             std::ifstream in("sdmc:/switch/NewBrew/teste.txt");

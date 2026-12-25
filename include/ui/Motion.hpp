@@ -9,7 +9,12 @@
 // frame count, so a slow frame never makes an animation longer.
 namespace pinx::ui::motion {
 
+#ifdef PNX_TEST_INPUT
+inline double test_clock = -1;  // while recording, each frame lasts the same: see TestInput
+inline double Now() { return test_clock >= 0 ? test_clock : static_cast<double>(SDL_GetTicks64()) / 1000.0; }
+#else
 inline double Now() { return static_cast<double>(SDL_GetTicks64()) / 1000.0; }
+#endif
 
 // 0..1 of |duration| seconds since |start|.
 inline float Progress(double start, double duration, double delay = 0) {

@@ -1,11 +1,22 @@
 #include <ui/LibraryStore.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <nlohmann/json.hpp>
+
+#include <app/Nro.hpp>
+#include <app/Updater.hpp>
+#include <install/ArchiveInstaller.hpp>
 
 // From libnx. 1: the end of the app closes its process, instead of going back to hbmenu.
 extern "C" u32 __nx_applet_exit_mode;
@@ -24,6 +35,64 @@ std::string Bounded(const char *s, std::size_t max) { return std::string(s, strn
 // ApplicationOccupiedSize: one of these for each storage.
 struct Occupied { std::uint8_t storage, pad[7]; std::uint64_t app, patch, aoc; };
 static_assert(sizeof(Occupied) * 4 == sizeof(NsApplicationOccupiedSize));
+
+const std::string kCard    = "sdmc:/";
+const std::string kSwitch  = "sdmc:/switch";
+const std::string kOrigins = "sdmc:/switch/NewBrew/installed.json";
+
+std::string ParentOf(const std::string &path) { return path.substr(0, path.find_last_of('/')); }
+
+// The .nro files right inside |folder|, and its folders when they are wanted. Nothing
+// of the system nor of this app.
+std::vector<std::string> NrosIn(const std::string &folder, std::vector<std::string> *folders = nullptr) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> out;
+    std::error_code ec;
+    for(fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string(), path = folder + "/" + name, low = Fold(name);
+        std::error_code no;
+        if(low.ends_with(".nro")) {
+            if(!pinx::install::ProtectedPath(path.substr(kCard.size())) && it->is_regular_file(no)) out.push_back(path);
+        } else if(folders && !pinx::install::ProtectedPath(path.substr(kCard.size()) + "/") && it->is_directory(no)) {
+            folders->push_back(path);
+        }
+    }
+    return out;
+}
+
+// How many .nro there are in |folder|, at any depth; -1 when it cannot be read.
+int CountNros(const std::string &folder) {
+    int n = 0;
+    std::error_code ec;
+    for(std::filesystem::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+        if(Fold(it->path().filename().string()).ends_with(".nro")) ++n;
+    return ec ? -1 : n;
+}
+
+Result RemoveHomebrew(const std::string &path, const std::string &folder) {
+    constexpr Result kRefused = LibraryStore::kRefused, kFailed = MAKERESULT(Module_Libnx, LibnxError_IoError);
+    const auto allowed = [](const std::string &p) {
+        return p.starts_with(kSwitch + "/") && p.size() > kSwitch.size() + 1 && pinx::install::SafePath(p.substr(kCard.size())) &&
+               !pinx::install::ProtectedPath(p.substr(kCard.size())) && !pinx::install::ProtectedPath(p.substr(kCard.size()) + "/");
+    };
+    std::error_code ec;
+    if(!allowed(path)) return kRefused;
+    if(!folder.empty()) {
+        // Another app may be deeper in it, or have come since the list was read.
+        if(!allowed(folder) || ParentOf(folder) != kSwitch || ParentOf(path) != folder || CountNros(folder) != 1) return kRefused;
+        std::filesystem::remove_all(folder, ec);
+        return ec ? kFailed : 0;
+    }
+    std::filesystem::remove(path, ec);
+    if(ec) return kFailed;
+    if(ParentOf(path) != kSwitch) rmdir(ParentOf(path).c_str());  // only when empty
+    return 0;
+}
+
+// Updates and DLC share the upper part of the ID with their game.
+std::string OriginKey(const Entry &e) {
+    return IsHomebrew(e) ? Fold(ParentOf(e.url).substr(kCard.size())) : Hex(e.title_id & ~0x1FFFULL);
+}
 
 #ifdef PNX_TEST_INPUT
 // The emulator has no |ns|. Tests list the titles in a file, one per line:
@@ -48,11 +117,20 @@ bool LibraryStore::IsRunning(const Entry &title) {
 
 Result LibraryStore::Launch(const Entry &title) {
 #ifdef PNX_TEST_INPUT
+    if(IsHomebrew(title)) {
+        std::ofstream("sdmc:/switch/NewBrew/teste_inicio.txt") << "iniciou " << title.url << "\n";
+        return 0;
+    }
     // An ID ending in E refuses to start.
     if((title.title_id & 0xF) == 0xE) return MAKERESULT(16, 998);
     std::ofstream("sdmc:/switch/NewBrew/teste_inicio.txt") << "iniciou " << Hex(title.title_id) << "\n";
     return 0;
 #else
+    if(IsHomebrew(title)) {
+        // Opened when this app ends, in the place of hbmenu.
+        if(!envHasNextLoad()) return MAKERESULT(Module_Libnx, LibnxError_NotFound);
+        return envSetNextLoad(title.url.c_str(), ("\"" + title.url + "\"").c_str());
+    }
     const Result rc = appletRequestLaunchApplication(title.title_id, nullptr);
     if(R_SUCCEEDED(rc)) __nx_applet_exit_mode = 1;
     return rc;
@@ -64,21 +142,23 @@ void LibraryStore::Reload() {
     else Start(nullptr);
 }
 
-void LibraryStore::Remove(const EntryRef &title) {
+void LibraryStore::Remove(const EntryRef &title, const std::string &folder) {
     if(removing_) return;
     // Reading may still be going on: it gives up and starts over afterwards.
     stop_.store(true);
     if(worker_.joinable()) worker_.join();
     removing_ = title;
-    Start(title);
+    Start(title, folder);
 }
 
-void LibraryStore::Start(const EntryRef &remove) {
+void LibraryStore::Start(const EntryRef &remove, const std::string &folder) {
     again_ = false;
     stop_.store(false);
     busy_.store(true);
-    worker_ = std::thread([this, remove] {
-        if(remove) {
+    worker_ = std::thread([this, remove, folder] {
+        if(remove && IsHomebrew(*remove)) {
+            remove_rc_ = RemoveHomebrew(remove->url, folder);
+        } else if(remove) {
 #ifdef PNX_TEST_INPUT
             const auto lines = TestLines();
             const std::string id = Hex(remove->title_id);
@@ -105,7 +185,43 @@ void LibraryStore::Stop() {
 void LibraryStore::Read() {
     read_.clear();
     read_rc_ = 0;
-    auto add = [this](std::uint64_t id, std::string name, std::string publisher, std::string version, std::uint64_t sd, std::uint64_t nand, std::string icon) {
+    ReadTitles();
+    if(!stop_.load()) ReadHomebrew();
+}
+
+// As hbmenu does: sdmc:/switch and one folder down.
+void LibraryStore::ReadHomebrew() {
+    std::vector<std::string> folders, files = NrosIn(kSwitch, &folders);
+    const std::string self = pinx::app::Updater::KnowsSelf() ? Fold(pinx::app::Updater::Target()) : "";
+    const auto add = [&](const std::string &path, const std::string &folder) {
+        pinx::app::NroInfo info;
+        struct stat st{};
+        if(Fold(path) == self || !pinx::app::ReadNro(path, info) || stat(path.c_str(), &st) != 0) return;
+        const std::string file = path.substr(path.find_last_of('/') + 1);
+        auto e = std::make_shared<Entry>();
+        e->name      = info.name.empty() ? file.substr(0, file.size() - 4) : info.name;
+        e->publisher = info.author;
+        e->version   = info.version;
+        e->url       = path;
+        e->format    = "nro";
+        e->icon_url  = info.icon ? "nro:" + path : "";
+        e->size      = static_cast<std::uint64_t>(st.st_size);
+        e->source    = Source::Homebrew;
+        e->key       = Fold(e->name);
+        e->hay       = Fold(e->publisher);
+        const std::uint64_t size = e->size;
+        read_.push_back({std::move(e), size, 0, st.st_mtime > 0 ? static_cast<std::uint64_t>(st.st_mtime) : 0, folder});
+    };
+    for(const auto &f : files) if(!stop_.load()) add(f, "");
+    for(const auto &folder : folders) {
+        if(stop_.load()) return;
+        const auto inside = NrosIn(folder);
+        for(const auto &f : inside) add(f, inside.size() == 1 ? folder : "");
+    }
+}
+
+void LibraryStore::ReadTitles() {
+    auto add = [this](std::uint64_t id, std::string name, std::string publisher, std::string version, std::uint64_t sd, std::uint64_t nand, std::string icon, std::uint64_t when) {
         auto e = std::make_shared<Entry>();
         e->name      = name.empty() ? Hex(id) : std::move(name);
         e->publisher = std::move(publisher);
@@ -115,7 +231,8 @@ void LibraryStore::Read() {
         e->size      = sd + nand;
         e->source    = Source::Games;
         e->key       = Fold(e->name);
-        read_.push_back({std::move(e), sd, nand});
+        e->hay       = Fold(e->publisher);
+        read_.push_back({std::move(e), sd, nand, when, ""});
     };
 
 #ifdef PNX_TEST_INPUT
@@ -125,7 +242,7 @@ void LibraryStore::Read() {
             std::string f[7];
             std::istringstream in(line);
             for(auto &s : f) std::getline(in, s, '|');
-            add(std::stoull(f[0], nullptr, 16), f[1], f[2], f[3], std::stoull(f[4]), std::stoull(f[5]), f[6]);
+            add(std::stoull(f[0], nullptr, 16), f[1], f[2], f[3], std::stoull(f[4]), std::stoull(f[5]), f[6], 0);
         }
         return;
     }
@@ -163,9 +280,17 @@ void LibraryStore::Read() {
                 }
                 version = Bounded(control->nacp.display_version, sizeof(control->nacp.display_version));
             }
-            add(id, name, publisher, version, sd, nand, "title:" + Hex(id));
+            add(id, name, publisher, version, sd, nand, "title:" + Hex(id), records[i].last_updated);
         }
     }
+    // The unit of |last_updated| is not documented. When it does not look like seconds,
+    // only their order is kept, in numbers below any date.
+    const auto seconds = [](const Title &t) { return t.when == 0 || (t.when > 1400000000ULL && t.when < 4000000000ULL); };
+    if(std::all_of(read_.begin(), read_.end(), seconds)) return;
+    std::vector<std::uint64_t> all;
+    for(const auto &t : read_) all.push_back(t.when);
+    std::sort(all.begin(), all.end());
+    for(auto &t : read_) if(t.when) t.when = static_cast<std::uint64_t>(std::lower_bound(all.begin(), all.end(), t.when) - all.begin()) + 1;
 }
 
 void LibraryStore::Tick() {
@@ -173,19 +298,58 @@ void LibraryStore::Tick() {
     worker_.join();
     if(removing_) {
         outcome_ = {removing_, remove_rc_};
+        if(R_SUCCEEDED(remove_rc_) && origins_.erase(OriginKey(*removing_))) SaveOrigins();
         removing_.reset();
     }
     if(!stop_.load()) {
         error_ = read_rc_;
-        state_ = R_FAILED(read_rc_) ? State::Error : State::Ready;
+        state_ = R_FAILED(read_rc_) && read_.empty() ? State::Error : State::Ready;
         // The same list keeps the same entries, and with them the focus.
         const bool same = std::equal(titles_.begin(), titles_.end(), read_.begin(), read_.end(), [](const Title &a, const Title &b) {
-            return a.entry->title_id == b.entry->title_id && a.sd == b.sd && a.nand == b.nand && a.entry->version == b.entry->version;
+            return SameTitle(*a.entry, *b.entry) && a.sd == b.sd && a.nand == b.nand && a.when == b.when && a.folder == b.folder && a.entry->version == b.entry->version;
         });
         if(!same) titles_ = std::move(read_);
         ++revision_;
     }
     if(again_) Start(nullptr);
+}
+
+// ---- Where each one came from -----------------------------------------------------
+
+void LibraryStore::LoadOrigins() {
+    if(origins_read_) return;
+    origins_read_ = true;
+    std::ifstream in(kOrigins);
+    if(!in.is_open()) return;
+    const auto all = nlohmann::json::parse(in, nullptr, false);
+    if(!all.is_object()) return;
+    for(const auto &[key, o] : all.items()) {
+        try {
+            if(const auto s = ParseSource(o.at("source").get<std::string>())) origins_[key] = {*s, o.value("when", std::uint64_t{0})};
+        }
+        catch(const std::exception &) {}  // written by hand
+    }
+}
+
+void LibraryStore::SaveOrigins() const {
+    auto all = nlohmann::json::object();
+    for(const auto &[key, o] : origins_) all[key] = {{"source", SourceKey(o.source)}, {"when", o.when}};
+    std::ofstream(kOrigins, std::ios::trunc) << all.dump(1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+const LibraryStore::Origin *LibraryStore::OriginOf(const Entry &title) {
+    LoadOrigins();
+    const auto it = origins_.find(OriginKey(title));
+    return it == origins_.end() ? nullptr : &it->second;
+}
+
+void LibraryStore::Remember(const Entry &item, const std::string &where) {
+    // Not known: an archive with several apps, and a package without an ID.
+    const std::string key = where.empty() ? (item.match_id ? Hex(item.match_id & ~0x1FFFULL) : "") : where == "switch" ? "" : Fold(where);
+    if(key.empty()) return;
+    LoadOrigins();
+    origins_[key] = {item.source, static_cast<std::uint64_t>(std::max<std::time_t>(0, std::time(nullptr)))};
+    SaveOrigins();
 }
 
 bool LibraryStore::TakeOutcome(Outcome &out) {

@@ -611,6 +611,17 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         return Fail(problem);
     }
     in->Close();
+    // It came with its own "switch": the folder of its app, when it is only one.
+    if(folder == "switch") {
+        std::string own;
+        for(const Job &j : jobs) {
+            if(ExtensionOf(j.path) != "nro") continue;
+            const std::string parent = j.path.substr(0, j.path.find_last_of('/'));
+            if(!own.empty() && own != parent) { own.clear(); break; }
+            own = parent;
+        }
+        if(!own.empty()) folder = own;
+    }
     {
         std::lock_guard<std::mutex> lk(str_mtx);
         installed = true;

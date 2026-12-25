@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 
 #include <app/I18n.hpp>
 #include <ui/BrowseTab.hpp>
@@ -23,6 +24,7 @@ namespace {
 
 constexpr s32 kDragStep = 200, kTapSlack = 24;
 constexpr double kToastTime = 3;
+constexpr int kSettled = 30;  // frames
 constexpr s32 kRepeatDelay = 24, kRepeatEvery = 6;
 constexpr u64 kArrows = key::Up | key::Down | key::Left | key::Right;
 
@@ -35,6 +37,15 @@ u64 JoinSticks(u64 k) {
     return k;
 }
 
+// The button of a glyph of the footer; 0 for what is not one.
+u64 KeyOf(const std::string &g) {
+    static const std::pair<const char *, u64> kKeys[] = {
+        {glyph::A, key::A}, {glyph::B, key::B}, {glyph::X, key::X}, {glyph::Y, key::Y}, {glyph::ZL, key::ZL}, {glyph::ZR, key::ZR},
+        {glyph::L, HidNpadButton_L}, {glyph::R, HidNpadButton_R}, {glyph::Plus, HidNpadButton_Plus}, {glyph::Minus, HidNpadButton_Minus}};
+    for(const auto &[text, k] : kKeys) if(g == text) return k;
+    return 0;
+}
+
 }
 
 MainLayout::MainLayout(MainApplication *app)
@@ -44,20 +55,20 @@ MainLayout::MainLayout(MainApplication *app)
     this->SetBackgroundColor(kBg);
 
     const Services sv = Shared();
-    tabs_[0] = std::make_unique<DiscoverTab>(sv);
-    tabs_[1] = std::make_unique<BrowseTab>(sv, Source::Games);
-    tabs_[2] = std::make_unique<BrowseTab>(sv, Source::Ports);
-    tabs_[3] = std::make_unique<SearchTab>(sv);
-    tabs_[4] = std::make_unique<LibraryTab>(sv);
-    tabs_[5] = std::make_unique<QueueTab>(sv);
-    tabs_[6] = std::make_unique<SettingsTab>(sv);
+    At(Tab::Discover)  = std::make_unique<DiscoverTab>(sv);
+    At(Tab::Games)     = std::make_unique<BrowseTab>(sv, Source::Games);
+    At(Tab::Ports)     = std::make_unique<BrowseTab>(sv, Source::Ports);
+    At(Tab::Homebrew)  = std::make_unique<BrowseTab>(sv, Source::Homebrew);
+    At(Tab::Search)    = std::make_unique<SearchTab>(sv);
+    At(Tab::Library)   = std::make_unique<LibraryTab>(sv);
+    At(Tab::Downloads) = std::make_unique<QueueTab>(sv);
+    At(Tab::Settings)  = std::make_unique<SettingsTab>(sv);
     details_ = std::make_unique<DetailsTab>(sv);
 
     canvas_ = Canvas::New([this](Canvas &c) { Draw(c); });
     this->Add(canvas_);
 
-    catalog_.Reload(Source::Games);
-    catalog_.Reload(Source::Ports);
+    for(const Source s : kSources) catalog_.Reload(s);
 
     this->SetOnInput([this](const u64 kd, const u64, const u64 kh, const pu::ui::TouchPoint tp) {
         OnInput(kd, kh, tp);
@@ -82,7 +93,7 @@ void MainLayout::GoTo(Tab tab) {
     Enter(tab > tab_ ? 56 : -56, 0);
     previous_ = tab_;
     tab_ = tab;
-    tabs_[static_cast<s32>(tab)]->OnEnter();
+    At(tab)->OnEnter();
 }
 
 void MainLayout::OpenDetails(const EntryRef &entry) {
@@ -112,8 +123,8 @@ void MainLayout::LanguageChanged() {
     pinx::i18n::Init(app_->GetConfig()->language);
     // Discover and Search keep translated row titles.
     const Services sv = Shared();
-    tabs_[0] = std::make_unique<DiscoverTab>(sv);
-    tabs_[3] = std::make_unique<SearchTab>(sv);
+    At(Tab::Discover) = std::make_unique<DiscoverTab>(sv);
+    At(Tab::Search)   = std::make_unique<SearchTab>(sv);
 }
 
 // ---- Input --------------------------------------------------------------------
@@ -135,13 +146,18 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     if(closing_) return;
     if(!restored_) {
         restored_ = true;
-        if(const std::size_t n = queue_.Restore()) notice_ = (n == 1 ? tr("dl.restored_one") : trf("dl.restored", {std::to_string(n)}));
-        const std::string update = pinx::app::Updater::TakeResult();
-        if(update == "ok") notice_ = trf("update.done", {APP_VERSION});
-        else if(!update.empty()) notice_ = tr(update == "failed" ? "update.not_replaced" : "update.elsewhere");
+        if(const std::size_t n = queue_.Restore()) notices_.push_back(n == 1 ? tr("dl.restored_one") : trf("dl.restored", {std::to_string(n)}));
+        const std::string update = pinx::app::Updater::TakeResult(app_->GetConfig()->auto_update);
+        if(update == "ok") notices_.push_back(trf("update.done", {APP_VERSION}));
+        else if(!update.empty()) notices_.push_back(tr(update == "failed" ? "update.not_replaced" : "update.elsewhere"));
+        update_stays_ = !update.empty() && update != "ok";
     }
     // The first frames are slow: a notice would be over before anyone saw it.
-    if(!notice_.empty() && ++frames_ > 30) { Toast(notice_); notice_.clear(); }
+    if(frames_ <= kSettled && ++frames_ == kSettled) updater_.Check(true);
+    if(!notices_.empty() && frames_ >= kSettled && motion::Now() - toast_start_ > kToastTime) {
+        Toast(notices_.front());
+        notices_.erase(notices_.begin());
+    }
 #ifdef PNX_TEST_INPUT
     TestInput::Get().Next(kd, kh, tp);
 #endif
@@ -157,10 +173,15 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     catalog_.Tick();
     queue_.Tick();
     library_.Tick();
+    for(const auto &t : queue_.TakeInstalled()) library_.Remember(*t->entry, t->where);
     // On any screen: the user may leave before it ends.
     if(LibraryStore::Outcome end; library_.TakeOutcome(end)) {
-        if(R_SUCCEEDED(end.rc)) queue_.Forget(end.title->title_id);
+        if(R_SUCCEEDED(end.rc)) {
+            if(IsHomebrew(*end.title)) queue_.ForgetHomebrew(end.title->url);
+            else queue_.Forget(end.title->title_id);
+        }
         Toast(R_SUCCEEDED(end.rc) ? trf("library.removed", {end.title->name})
+              : end.rc == LibraryStore::kRefused ? tr("library.refused")
                                   : trf("library.remove_failed", {std::to_string(2000 + R_MODULE(end.rc)) + "-" + std::to_string(R_DESCRIPTION(end.rc))}));
     }
     queue_.SetHold(library_.Removing() != nullptr);
@@ -170,14 +191,22 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
 
 // The download goes on while the user is on another screen.
 void MainLayout::WatchUpdate() {
-    using State = pinx::app::Updater::State;
-    const State now = updater_.Get().state;
-    if(now == update_seen_) return;
-    if(update_seen_ == State::Downloading && tab_ != Tab::Settings) {
-        if(now == State::Ready) Toast(tr("update.ready_toast"));
-        else if(now == State::Failed) Toast(tr("update.failed_toast"));
-    }
-    update_seen_ = now;
+    using Updater = pinx::app::Updater;
+    using State   = Updater::State;
+    const auto u = updater_.Get();
+    const State before = std::exchange(update_seen_, u.state);
+    const bool automatic = app_->GetConfig()->auto_update && Updater::CanReplace() && !update_stays_;
+
+    // The setting may change at any time, also with a version already found.
+    if(!automatic) update_refused_ = false;
+    else if(before == State::Downloading && u.state == State::Available) update_refused_ = true;
+    if(u.state == State::Available && automatic && !update_refused_) { updater_.Download(); return; }
+    if(u.state == State::Ready) Updater::SetPending(automatic, u);
+
+    if(before == u.state || tab_ == Tab::Settings) return;
+    if(u.state == State::Available && before == State::Checking) notices_.push_back(trf("update.found_toast", {u.version}));
+    else if(u.state == State::Ready) notices_.push_back(automatic ? trf("update.pending_toast", {u.version}) : tr("update.ready_toast"));
+    else if(u.state == State::Failed) notices_.push_back(tr("update.failed_toast"));
 }
 
 void MainLayout::OnButtons(u64 k) {
@@ -233,6 +262,9 @@ void MainLayout::OnTap(s32 x, s32 y) {
     }
     if(!Current().HasOverlay()) {
         for(s32 i = 0; i < kTabCount; ++i) if(tab_box_[i].Has(x, y)) { GoTo(static_cast<Tab>(i)); return; }
+    }
+    if(!Current().HasOverlay()) {
+        for(const auto &[box, k] : footer_) if(box.Has(x, y)) { OnButtons(k); return; }
     }
     Current().OnTap(x, y);
 }
@@ -362,8 +394,8 @@ void MainLayout::DrawToast(Canvas &c) {
 }
 
 void MainLayout::DrawHeader(Canvas &c) {
-    static constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.search", "nav.library"};
-    static constexpr Icon kIcons[] = {Icon::Discover, Icon::Games, Icon::Ports, Icon::Search, Icon::Library, Icon::Downloads, Icon::Settings};
+    static constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.homebrew", "nav.library"};
+    static constexpr Icon kIcons[] = {Icon::Discover, Icon::Games, Icon::Ports, Icon::Homebrew, Icon::Library, Icon::Search, Icon::Downloads, Icon::Settings};
     c.DrawIcon(Icon::Logo, kMargin - 4, 22, 52, {255, 255, 255, 255});  // the only icon with its own colors
     s32 x = 104 + c.Text(104, 23, "NewBrew", kHead, kText) + 24;
     for(s32 i = 0; i < kLabeled; ++i) {
@@ -384,6 +416,10 @@ void MainLayout::DrawHeader(Canvas &c) {
         if(i < kLabeled) c.Text(b.x + 68, 27, tr(kLabels[i]), kBody, color);
     }
 
+    // A new version waits for the user: until it is in place.
+    if(update_seen_ == pinx::app::Updater::State::Available || update_seen_ == pinx::app::Updater::State::Ready)
+        c.RoundRect(tab_box_[static_cast<s32>(Tab::Settings)].x + 44, 26, 14, 14, 7, kText);
+
     const std::size_t n = queue_.PendingCount();
     if(n == 0) return;
     c.RoundRect(1746, 28, 44, 40, 20, kText);
@@ -396,9 +432,24 @@ void MainLayout::DrawFooter(Canvas &c) {
     Hints hints = Current().GetHints();
     hints.push_back({std::string(glyph::L) + " " + glyph::R, tr("hints.tabs")});
     hints.push_back({glyph::Plus, tr("hints.exit")});
+    footer_.clear();
     s32 right = kRight;
-    for(auto it = hints.rbegin(); it != hints.rend(); ++it)
-        right -= c.TextRight(right, 1030, it->first + "  " + it->second, kSmall, kText2) + 36;
+    for(auto it = hints.rbegin(); it != hints.rend(); ++it) {
+        const auto &[buttons, label] = *it;
+        const s32 w = c.TextRight(right, 1030, buttons + "  " + label, kSmall, kText2), x = right - w;
+        // Half of the gap on each side. Of a pair, the first glyph is the first button
+        // and all the rest is the second.
+        const Box all{x - 18, kFooterY, w + 36, kScreenH - kFooterY};
+        const auto space = buttons.find(' ');
+        if(space == std::string::npos) {
+            footer_.push_back({all, KeyOf(buttons)});
+        } else {
+            const s32 first = 18 + c.Width(buttons.substr(0, space + 1), kSmall);
+            footer_.push_back({{all.x, all.y, first, all.h}, KeyOf(buttons.substr(0, space))});
+            footer_.push_back({{all.x + first, all.y, all.w - first, all.h}, KeyOf(buttons.substr(space + 1))});
+        }
+        right = x - 36;
+    }
 }
 
 void MainLayout::DrawExit(Canvas &c) {

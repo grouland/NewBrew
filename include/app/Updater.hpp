@@ -26,7 +26,8 @@ class Updater {
 
         ~Updater() { Stop(); }
 
-        void Check();
+        // |quiet|: when the app opens. Without network there is nothing to tell.
+        void Check(bool quiet = false);
         void Download();  // the release found by Check()
         void Cancel() { cancel_.store(true); }
         void Stop();      // cancels and joins; call before the sockets close
@@ -38,11 +39,18 @@ class Updater {
         static bool KnowsSelf();
         static std::string Target();
 
-        static void Accept();  // the downloaded version replaces this one on the way out
-        static void Finish();  // the last thing main() does
+        // False: a download would not change what opens next time.
+        static bool CanReplace();
+        static void Accept();  // the downloaded version replaces this one on the way out, and opens
+        // Same, but without opening again. If the app is closed by the console, which does
+        // not wait for Finish(), ApplyPending() does it on the next start.
+        static void SetPending(bool on, const Snapshot &ready);
+        static bool ApplyPending();  // the first thing main() does; true: leave, the new one opens
+        static void Finish();        // the last one
         // What the last Finish() did: "" = nothing to tell, "ok", "elsewhere" (this is
         // still the old one) or "failed". Clears what a canceled update left behind.
-        static std::string TakeResult();
+        // |keep_part|: what was being downloaded goes on from there.
+        static std::string TakeResult(bool keep_part);
 
     private:
         void Start(void (Updater::*job)());
@@ -52,7 +60,7 @@ class Updater {
         void Set(State s);
 
         std::thread        worker_;
-        std::atomic<bool>  cancel_{false};
+        std::atomic<bool>  cancel_{false}, quiet_{false};
         mutable std::mutex mtx_;  // guards the two below
         Snapshot           now_;
         std::string        url_, sha256_;

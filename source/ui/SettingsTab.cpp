@@ -28,6 +28,8 @@ bool CanChoose() {
     return pinx::install::CanInstall();
 }
 
+std::string ListTitle(Source s) { return tr(std::string("settings.") + SourceKey(s) + "_catalog"); }
+
 bool ValidPort(const std::string &s) {
     if(s.empty() || s.size() > 5 || s.find_first_not_of("0123456789") != std::string::npos) return false;
     const int n = std::stoi(s);
@@ -55,7 +57,7 @@ void SettingsTab::SelectSection(s32 i) {
     i = std::clamp<s32>(i, 0, SectionCount - 1);
     if(i == section_) return;
     section_  = i;
-    option_   = 0;
+    option_   = i == Update ? 1 : 0;  // the button, which is what most come for
     inside_   = false;
     panel_at_ = motion::Now();
 }
@@ -68,8 +70,8 @@ void SettingsTab::SetLanguage(const std::string &lang) {
 }
 
 void SettingsTab::AskWhichTab() {
-    ask_.Ask(tr("settings.which_tab"), tr("settings.which_tab_text"), {tr("nav.games"), tr("nav.ports"), tr("hints.cancel")}, [this](s32 i) {
-        OpenList(i == 0 ? Source::Games : Source::Ports);
+    ask_.Ask(tr("settings.which_tab"), tr("settings.which_tab_text"), {TabName(Source::Games), TabName(Source::Ports), TabName(Source::Homebrew), tr("hints.cancel")}, [this](s32 i) {
+        OpenList(kSources[static_cast<std::size_t>(i)]);
         SelectItem(Items() - 1);
         OpenForm(item_);
     });
@@ -80,8 +82,8 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
     auto &cfg = *sv_.config;
     std::vector<Option> out;
     if(section_ == Stores) {
-        for(const Source s : {Source::Games, Source::Ports})
-            out.push_back({Kind::Link, tr(s == Source::Games ? "settings.games_catalog" : "settings.ports_catalog"), Summary(s), Situation(s), false, [this, s] { OpenList(s); }});
+        for(const Source s : kSources)
+            out.push_back({Kind::Link, ListTitle(s), Summary(s), Situation(s), false, [this, s] { OpenList(s); }});
         out.push_back({Kind::Link, tr("settings.add_catalog"), tr("settings.add_help"), "", false, [this] { AskWhichTab(); }});
     } else if(section_ == Downloads) {
         const auto free = [&](bool nand) { return space_[nand].ok ? trf("details.free", {pinx::app::HumanSize(space_[nand].free)}) : std::string(); };
@@ -94,6 +96,9 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
         }
         out.push_back({Kind::Switch, tr("settings.delete_after"), tr("settings.delete_after_help"), "", cfg.delete_after_install,
                        [this] { sv_.config->delete_after_install = !sv_.config->delete_after_install; Save(); }});
+    } else if(section_ == Update) {
+        out.push_back({Kind::Switch, tr("update.auto"), tr("update.auto_help"), "", cfg.auto_update,
+                       [this] { sv_.config->auto_update = !sv_.config->auto_update; Save(); }});
     } else if(section_ == Language) {
         for(const char *lang : {"pt-BR", "en-US"}) {
             const bool pt = lang[0] == 'p';
@@ -105,7 +110,7 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
 }
 
 void SettingsTab::Act() {
-    if(section_ == Update) { ActUpdate(); return; }
+    if(OnUpdateButton()) { ActUpdate(); return; }
     const auto all = Options();
     if(option_ < static_cast<s32>(all.size()) && all[option_].act) all[option_].act();
 }
@@ -181,6 +186,12 @@ void SettingsTab::SelectItem(s32 i) {
 
 void SettingsTab::ActivateItem() {
     OpenForm(item_);
+}
+
+void SettingsTab::AskOptions() {
+    const auto &s = Sources()[item_];
+    ask_.Ask(sv_.catalog->CatalogName(*list_, s.url), s.url, {tr("hints.rename"), tr("hints.remove"), tr("hints.cancel")},
+             [this](s32 i) { if(i == 0) Rename(); else AskRemove(); });
 }
 
 void SettingsTab::Rename() {
@@ -330,8 +341,7 @@ void SettingsTab::OnButton(u64 k) {
     if(list_) {
         if(k & key::B) { list_.reset(); shown_at_ = motion::Now(); }
         else if(k & key::A) ActivateItem();
-        else if((k & key::Y) && IsSource(item_)) Rename();
-        else if((k & key::X) && IsSource(item_)) AskRemove();
+        else if((k & key::Y) && IsSource(item_)) AskOptions();
         else if(k & (key::ZL | key::ZR)) Move(k & key::ZL ? -1 : 1);
         else if(k & key::Up) SelectItem(item_ - 1);
         else if(k & key::Down) SelectItem(item_ + 1);
@@ -347,7 +357,7 @@ void SettingsTab::OnButton(u64 k) {
     if(k & (key::B | key::Left)) inside_ = false;
     else if(k & key::A) Act();
     else if((k & key::Up) && option_ > 0) --option_;
-    else if((k & key::Down) && option_ < static_cast<s32>(Options().size()) - 1) ++option_;
+    else if((k & key::Down) && option_ < Focusable() - 1) ++option_;
 }
 
 void SettingsTab::OnTap(s32 x, s32 y) {
@@ -371,18 +381,14 @@ void SettingsTab::OnTap(s32 x, s32 y) {
         for(s32 r = 0; r < kListRows && top_ + r < Items(); ++r) {
             if(!RowBox(r).Has(x, y)) continue;
             SelectItem(top_ + r);
-            if(IsSource(item_) && RenameBox(r).Has(x, y)) Rename();
-            else if(IsSource(item_) && RemoveBox(r).Has(x, y)) AskRemove();
+            if(IsSource(item_) && OptionsBox(r).Has(x, y)) AskOptions();
             else ActivateItem();
             return;
         }
         return;
     }
     for(s32 i = 0; i < SectionCount; ++i) if(SectionBox(i).Has(x, y)) { SelectSection(i); inside_ = false; return; }
-    if(section_ == Update) {
-        if(kUpdateButton.Has(x, y)) { inside_ = true; Act(); }
-        return;
-    }
+    if(section_ == Update && kUpdateButton.Has(x, y)) { inside_ = true; option_ = 1; Act(); return; }
     const s32 n = static_cast<s32>(Options().size());
     for(s32 i = 0; i < n; ++i) {
         if(!OptionBox(i).Has(x, y)) continue;
@@ -405,16 +411,15 @@ Hints SettingsTab::GetHints() const {
     } else if(list_) {
         h.push_back({glyph::A, tr(IsSource(item_) ? "hints.change" : "hints.add")});
         if(IsSource(item_)) {
-            h.push_back({glyph::Y, tr("hints.rename")});
-            h.push_back({glyph::X, tr("hints.remove")});
+            h.push_back({glyph::Y, tr("library.options")});
             if(Sources().size() > 1) h.push_back({std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.move")});
         }
     } else if(!inside_) {
         if(HasOptions()) h.push_back({glyph::A, tr("hints.open")});
-    } else if(section_ == Update) {
+    } else if(OnUpdateButton()) {
         if(sv_.updater->Get().state != Updater::State::Checking) h.push_back({glyph::A, tr("hints.select_ok")});
     } else {
-        const bool toggle = section_ == Downloads && option_ == (CanChoose() ? 2 : 1);
+        const bool toggle = section_ == Update || (section_ == Downloads && option_ == (CanChoose() ? 2 : 1));
         if(section_ != Downloads || toggle || CanChoose())
             h.push_back({glyph::A, tr(toggle ? "hints.toggle" : section_ == Stores ? "hints.open" : "hints.select_ok")});
     }
@@ -428,7 +433,7 @@ std::string SettingsTab::Summary(Source s) const {
     const auto &cfg = *sv_.config;
     std::string out;
     const auto add = [&](const std::string &id) { out += (out.empty() ? "" : ", ") + sv_.catalog->CatalogName(s, id); };
-    const auto &list = s == Source::Ports ? cfg.ports : cfg.games;
+    const auto &list = CatalogsOf(cfg, s);
     for(const auto &o : list) if(o.enabled) add(o.url);
     if(!out.empty()) return out;
     return tr(list.empty() ? "settings.not_set" : "settings.none_on");
@@ -463,6 +468,8 @@ void SettingsTab::Draw(Canvas &c) {
         const Color color = here ? kText : kText2;
         c.DrawIcon(kSections[i].icon, b.x + 24, b.y + 24, 40, i == About ? Color{255, 255, 255, 255} : color);
         c.TextFit(b.x + 84, b.y + 23, b.w - 108, tr(kSections[i].name), kBody, color);
+        if(const auto u = sv_.updater->Get().state; i == Update && (u == Updater::State::Available || u == Updater::State::Ready))
+            c.RoundRect(b.x + b.w - 42, b.y + 37, 14, 14, 7, kText);
     }
     DrawPanel(c);
 }
@@ -475,9 +482,9 @@ void SettingsTab::DrawPanel(Canvas &c) {
     const Canvas::Layer slide(c, t, (1 - t) * 40, 0);
     c.TextFit(kPanelX, 196, 1356, tr(kTitles[section_][0]), kHead, kText);
     c.TextFit(kPanelX, 250, 1356, tr(kTitles[section_][1]), kSmall, kText2);
-    if(section_ == Update) { DrawUpdate(c, 312); return; }
+    if(section_ == Update) DrawUpdate(c, kUpdateY);
     if(section_ == About) { DrawAbout(c, 312); return; }
-    if(section_ == Stores) c.TextWrap(kPanelX, 708, 1356, 3, tr("notice.short"), kSmall, kText2);
+    if(section_ == Stores) c.TextWrap(kPanelX, 832, 1356, 4, tr("notice.short"), kSmall, kText2);
 
     const auto all = Options();
     for(s32 i = 0; i < static_cast<s32>(all.size()); ++i) {
@@ -493,7 +500,7 @@ void SettingsTab::DrawPanel(Canvas &c) {
             x += 68;
         } else if(o.kind == Option::Kind::Switch) {
             right -= 88;
-            const float on = c.Hot(0x5E77, o.on);
+            const float on = c.Hot(0x5E77 + static_cast<std::uint64_t>(section_), o.on);
             c.RoundRect(right, b.y + 32, 88, 48, 24, o.on ? kText : kText3);
             c.RoundRect(right + 5 + static_cast<s32>(40 * on), b.y + 37, 38, 38, 19, o.on ? kOnLight : kRaised);
             right -= 24;
@@ -524,7 +531,7 @@ void SettingsTab::DrawUpdate(Canvas &c, s32 y) {
     }
     c.TextFit(kPanelX, y, 1356, line, kBody, color);
     const Box &b = kUpdateButton;
-    DrawButton(c, b, UpdateLabel(u), u.state == State::Checking ? ButtonStyle::Disabled : u.state == State::Downloading ? ButtonStyle::Secondary : ButtonStyle::Primary, inside_ && u.state != State::Checking);
+    DrawButton(c, b, UpdateLabel(u), u.state == State::Checking ? ButtonStyle::Disabled : u.state == State::Downloading ? ButtonStyle::Secondary : ButtonStyle::Primary, inside_ && OnUpdateButton() && u.state != State::Checking);
     std::string side;
     if(u.state == State::Available) side = pinx::app::HumanSize(u.size);
     else if(u.state == State::Downloading) side = pinx::app::HumanSize(u.done) + " / " + pinx::app::HumanSize(u.size);
@@ -533,12 +540,12 @@ void SettingsTab::DrawUpdate(Canvas &c, s32 y) {
     if(u.state == State::Downloading) c.Bar(kPanelX, y + 58, 1356, 12, u.size ? static_cast<double>(u.done) / static_cast<double>(u.size) : 0, true);
 
     if(u.version.empty()) {
-        c.TextWrap(kPanelX, 528, 1356, 3, tr("update.help"), kSmall, kText2);
+        c.TextWrap(kPanelX, y + 216, 1356, 3, tr("update.help"), kSmall, kText2);
         return;
     }
-    if(!Updater::KnowsSelf()) c.TextFit(kPanelX, 508, 1356, trf("update.where", {Updater::Target()}), kSmall, kWarn);
-    c.TextFit(kPanelX, 562, 1356, tr("update.news"), kSmall, kText3);
-    c.TextWrap(kPanelX, 606, 1356, 10, Notes(u), kSmall, kText2);
+    if(!Updater::KnowsSelf()) c.TextFit(kPanelX, y + 196, 1356, trf("update.where", {Updater::Target()}), kSmall, kWarn);
+    c.TextFit(kPanelX, y + 250, 1356, tr("update.news"), kSmall, kText3);
+    c.TextWrap(kPanelX, y + 294, 1356, 7, Notes(u), kSmall, kText2);
 }
 
 void SettingsTab::DrawAbout(Canvas &c, s32 y) {
@@ -555,21 +562,20 @@ void SettingsTab::DrawAbout(Canvas &c, s32 y) {
 
 void SettingsTab::DrawList(Canvas &c) {
     const Source s = *list_;
-    c.Text(48, 116, tr(s == Source::Games ? "settings.games_catalog" : "settings.ports_catalog"), kTitle, kText);
+    c.Text(48, 116, ListTitle(s), kTitle, kText);
     for(s32 r = 0; r < kListRows && top_ + r < Items(); ++r) {
         const s32 i = top_ + r;
         const Box b = RowBox(r);
         const Canvas::Layer rise = Rise(c, shown_at_, r);
-        DrawTile(c, b, 18, i == item_ && !removing_);
+        DrawTile(c, b, 18, i == item_ && !HasOverlay());
         if(i == Items() - 1) {
             c.TextFit(b.x + 32, b.y + 35, 1300, "+  " + tr("settings.add_catalog"), kBody, kText);
             continue;
         }
         const std::string id = Sources()[i].url;
         c.TextFit(b.x + 32, b.y + 14, 440, sv_.catalog->CatalogName(s, id), kBody, kText);
-        c.TextFit(b.x + 504, b.y + 16, 792, id, kSmall, kText2);
-        DrawPill(c, RenameBox(r), std::string(glyph::Y) + "  " + tr("hints.rename"));
-        DrawPill(c, RemoveBox(r), std::string(glyph::X) + "  " + tr("hints.remove"));
+        c.TextFit(b.x + 504, b.y + 16, 1040, id, kSmall, kText2);
+        DrawPill(c, OptionsBox(r), std::string(glyph::Y) + "  " + tr("library.options"));
 
         const auto *part = sv_.catalog->Root(s, id);
         std::string status;
@@ -587,7 +593,7 @@ void SettingsTab::DrawList(Canvas &c) {
                               part->folders.empty() ? "" : count(part->folders.size(), "list.folder_one", "list.folders"),
                               OneLine(part->message)});
         }
-        c.TextFit(b.x + 32, b.y + 59, 1264, status, kSmall, failed ? kErr : kText2);
+        c.TextFit(b.x + 32, b.y + 59, 1512, status, kSmall, failed ? kErr : kText2);
     }
 }
 

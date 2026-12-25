@@ -30,7 +30,8 @@ class SettingsTab : public Screen {
         static constexpr Box SectionBox(s32 i) { return {48, 200 + 100 * i, 420, 88}; }
         static constexpr s32 kPanelX = 516;
         static constexpr Box OptionBox(s32 i) { return {kPanelX, 312 + 124 * i, 1356, 112}; }
-        static constexpr Box kUpdateButton{kPanelX, 416, 560, 72};
+        static constexpr s32 kUpdateY = 448;  // under the switch
+        static constexpr Box kUpdateButton{kPanelX, kUpdateY + 104, 560, 72};
 
         // A line of the panel: something to choose, to turn on or to open.
         struct Option {
@@ -43,8 +44,7 @@ class SettingsTab : public Screen {
         // List of catalogs
         static constexpr Box RowBox(s32 i) { return {48, 200 + 124 * i, 1824, 112}; }
         static constexpr s32 kListRows = 6;
-        static constexpr Box RenameBox(s32 i) { return {1376, 224 + 124 * i, 232, 64}; }
-        static constexpr Box RemoveBox(s32 i) { return {1624, 224 + 124 * i, 224, 64}; }
+        static constexpr Box OptionsBox(s32 i) { return {1624, 224 + 124 * i, 224, 64}; }
         static constexpr Box FieldBox(s32 i) { return {48, 192 + 92 * i, 1824, 84}; }
         static constexpr Box kSave{1640, 108, 232, 64};
         static constexpr Box kDialog{560, 380, 800, 320};
@@ -58,8 +58,7 @@ class SettingsTab : public Screen {
         std::string notes_, notes_of_;
         double shown_at_ = 0;  // when this list appeared
 
-        // List of catalogs: the default server (Ports only), the ones added by
-        // the user and the row that adds another.
+        // List of catalogs, and the row that adds another.
         std::optional<Source> list_;
         s32  item_ = 0, top_ = 0;
         bool removing_ = false, remove_yes_ = false;
@@ -74,12 +73,15 @@ class SettingsTab : public Screen {
         Dialog ask_;
 
         std::vector<pinx::app::CatalogSource> &Sources() const {
-            return *list_ == Source::Ports ? sv_.config->ports : sv_.config->games;
+            return CatalogsOf(*sv_.config, *list_);
         }
         s32  Items() const { return static_cast<s32>(Sources().size()) + 1; }
         bool IsSource(s32 i) const { return i >= 0 && i < Items() - 1; }
 
         std::vector<Option> Options();
+        // The button of Update comes after its options.
+        s32  Focusable() { return static_cast<s32>(Options().size()) + (section_ == Update ? 1 : 0); }
+        bool OnUpdateButton() const { return section_ == Update && option_ == 1; }
         bool HasOptions() const { return section_ != About; }
         void SelectSection(s32 i);
         void Act();
@@ -102,6 +104,7 @@ class SettingsTab : public Screen {
         void LeaveForm();      // asks first when something changed
         void CloseForm() { draft_.reset(); shown_at_ = motion::Now(); }
         bool Changed() const;
+        void AskOptions();     // what can be done with the catalog in focus
         void Rename();
         void Move(s32 d);  // the catalog in focus, up or down
         void AskRemove() { removing_ = true; remove_yes_ = false; }

@@ -22,17 +22,24 @@ std::string  JoinAddress(const StoreAddress &a);  // "" without a host
 // Moves "user:password@" from the address to its own fields.
 void TakeLogin(CatalogSource &s);
 
+// Free programs made by the community: https://hb-app.store/switch
+inline constexpr const char *kHomebrewStore = "https://switch.cdn.fortheusers.org/repo.json";
+
 // Persisted app configuration in sdmc:/switch/NewBrew/config.json.
 struct Config {
     std::vector<CatalogSource> games;   // "Games" catalogs
     std::vector<CatalogSource> ports;   // "Ports" catalogs
+    // "Homebrew" catalogs. The Homebrew App Store is the only store the app brings.
+    std::vector<CatalogSource> homebrew = {{"Homebrew App Store", kHomebrewStore}};
     std::string language;           // "" = system, "en-US", "pt-BR"
 
     // Install options
     bool install_to_nand  = false;  // false = SD card (default)
     bool delete_after_install = true;  // the downloaded file, once installed
 
-    std::string discover;  // what Discover shows: "" = everything, "games", "ports"
+    bool auto_update = false;  // a new version is downloaded and takes the place of this one
+
+    std::string discover;  // what Discover shows: "" = everything, "games", "ports", "homebrew"
 
     static Config Load();
     static bool   Exists();  // false before the first Save()

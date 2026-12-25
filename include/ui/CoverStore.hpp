@@ -20,7 +20,8 @@ namespace pinx::ui {
 // past a cover drops it. Download, decoding and shrinking run on threads; the
 // UI thread only uploads a couple of finished textures per frame.
 //
-// "title:" and an ID in hexadecimal is the icon of an installed game.
+// "title:" and an ID in hexadecimal is the icon of an installed game;
+// "nro:" and a path, the one of a homebrew on the card.
 // The original files stay in sdmc:/switch/NewBrew/icons, named after the URL.
 class CoverStore {
     public:

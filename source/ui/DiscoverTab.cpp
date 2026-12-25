@@ -32,11 +32,12 @@ std::vector<std::string> Frequent(const std::map<std::string, std::size_t> &coun
 }
 
 void DiscoverTab::Tick() {
-    const std::uint32_t g = sv_.catalog->Revision(Source::Games), p = sv_.catalog->Revision(Source::Ports);
-    if(g != revisions_[0] || p != revisions_[1]) {
-        revisions_[0] = g;
-        revisions_[1] = p;
+    auto now_at = revisions_;
+    for(const Source s : kSources) now_at[static_cast<std::size_t>(s)] = sv_.catalog->Revision(s);
+    if(now_at != revisions_) {
+        revisions_ = now_at;
         Rebuild();
+        panel_.Refresh();
     }
 
     const double now = motion::Now(), dt = last_tick_ < 0 ? 0 : std::min(now - last_tick_, 0.1);
@@ -55,13 +56,13 @@ void DiscoverTab::Tick() {
 }
 
 s32 DiscoverTab::Showing() const {
-    const auto &d = sv_.config->discover;
-    return d == "games" ? 1 : d == "ports" ? 2 : 0;
+    const auto s = ParseSource(sv_.config->discover);
+    return s ? 1 + static_cast<s32>(*s) : 0;
 }
 
 void DiscoverTab::Show(s32 i) {
     if(i == Showing()) return;
-    sv_.config->discover = i == 1 ? "games" : i == 2 ? "ports" : "";
+    sv_.config->discover = i == 0 ? "" : SourceKey(kSources[static_cast<std::size_t>(i - 1)]);
     if(!sv_.config->Save()) sv_.shell->Toast(tr("settings.save_failed"));
     highlights_.clear();
     rails_.clear();
@@ -69,6 +70,18 @@ void DiscoverTab::Show(s32 i) {
     slide_ = 0;
     ToTop();
     Rebuild();
+}
+
+void DiscoverTab::OpenPanel() {
+    panel_.Show([this] {
+        FilterPanel::Page p{tr("discover.show"), {{tr("discover.all"), 0, Showing() == 0}}, true};
+        for(const Source s : kSources) {
+            const s32 n = static_cast<s32>(sv_.catalog->AllFiles(s).size());
+            p.options.front().count += n;
+            p.options.push_back({TabName(s), n, Showing() == 1 + static_cast<s32>(s)});
+        }
+        return std::vector<FilterPanel::Page>{std::move(p)};
+    }, [this](s32, s32 i) { panel_.Close(); Show(i); }, [](s32) {});
 }
 
 EntryRef DiscoverTab::Ambient() const {
@@ -84,10 +97,11 @@ void DiscoverTab::Rebuild() {
     rails_.clear();
 
     // Highlights: newest first, complete entries first, alternating the tabs.
-    std::vector<EntryRef> pool[2], all;
-    for(const Source s : {Source::Games, Source::Ports}) {
+    std::array<std::vector<EntryRef>, kSourceCount> pool;
+    std::vector<EntryRef> all;
+    for(const Source s : kSources) {
         if(!Shows(s)) continue;
-        auto &v = pool[static_cast<int>(s)];
+        auto &v = pool[static_cast<std::size_t>(s)];
         v = sv_.catalog->AllFiles(s);
         all.insert(all.end(), v.begin(), v.end());
         std::stable_sort(v.begin(), v.end(), [](const EntryRef &a, const EntryRef &b) {
@@ -95,7 +109,7 @@ void DiscoverTab::Rebuild() {
             return x != y ? x : a->release_date > b->release_date;
         });
     }
-    for(std::size_t i = 0; highlights_.size() < kHighlights && (i < pool[0].size() || i < pool[1].size()); ++i)
+    for(std::size_t i = 0; highlights_.size() < kHighlights && std::any_of(pool.begin(), pool.end(), [i](const auto &v) { return i < v.size(); }); ++i)
         for(const auto &v : pool)
             if(i < v.size() && highlights_.size() < kHighlights) highlights_.push_back(v[i]);
 
@@ -135,7 +149,7 @@ void DiscoverTab::Rebuild() {
         rails_.push_back(std::move(r));
     }
 
-    // Keep positions when the second catalog arrives or the language changes.
+    // Keep positions when another catalog arrives or the language changes.
     for(std::size_t i = 0; i < std::min(old.size(), rails_.size()); ++i) {
         if(old[i].items.empty() || old[i].sel == 0) continue;
         const Entry &item = *old[i].items[old[i].sel];
@@ -148,21 +162,18 @@ void DiscoverTab::Rebuild() {
 }
 
 bool DiscoverTab::Loading() const {
-    const auto loading = [this](Source s) { return Shows(s) && sv_.catalog->Current(s).state == State::Loading; };
-    return highlights_.empty() && (loading(Source::Games) || loading(Source::Ports));
+    return highlights_.empty() && std::any_of(kSources.begin(), kSources.end(), [this](Source s) { return Shows(s) && sv_.catalog->Current(s).state == State::Loading; });
 }
 
 void DiscoverTab::MessageAction() {
-    // One that is not shown counts as not there.
-    const bool g = !Shows(Source::Games) || sv_.catalog->Current(Source::Games).state == State::NoSource;
-    const bool p = !Shows(Source::Ports) || sv_.catalog->Current(Source::Ports).state == State::NoSource;
-    if(g && p) { sv_.shell->GoTo(Tab::Settings); return; }
-    if(!g) sv_.catalog->Retry(Source::Games);
-    if(!p) sv_.catalog->Retry(Source::Ports);
+    bool any = false;
+    for(const Source s : kSources) if(InUse(s)) { any = true; sv_.catalog->Retry(s); }
+    if(!any) sv_.shell->GoTo(Tab::Settings);
 }
 
 void DiscoverTab::OnButton(u64 k) {
-    if(k & key::X) { Show((Showing() + 1) % 3); return; }
+    if(panel_.Open()) { panel_.OnButton(k); return; }
+    if(k & key::X) { OpenPanel(); return; }
     if(Loading()) return;
     if(highlights_.empty()) { if(k & key::A) MessageAction(); return; }
     if(k & key::B) { ToTop(); return; }
@@ -199,7 +210,7 @@ void DiscoverTab::OnButton(u64 k) {
 }
 
 void DiscoverTab::OnTap(s32 x, s32 y) {
-    if(stay_top_) for(s32 i = 0; i < 3; ++i) if(kShow[i].Has(x, y)) { Show(i); return; }
+    if(panel_.Open()) { panel_.OnTap(x, y); return; }
     if(Loading()) return;
     if(highlights_.empty()) { if(kMessageButton.Has(x, y)) MessageAction(); return; }
     if(stay_top_) {
@@ -227,6 +238,7 @@ void DiscoverTab::OnTap(s32 x, s32 y) {
 }
 
 void DiscoverTab::OnDrag(s32 dx, s32 dy) {
+    if(panel_.Open()) { panel_.OnDrag(dy); return; }
     if(rails_.empty()) return;
     if(dy != 0) {
         const s32 to = std::clamp((stay_top_ ? 0 : rail_) + dy, 0, static_cast<s32>(rails_.size()) - 1);
@@ -242,18 +254,11 @@ void DiscoverTab::OnDrag(s32 dx, s32 dy) {
 Hints DiscoverTab::GetHints() const {
     Hints h;
     if(!Loading()) h.push_back({glyph::A, highlights_.empty() ? tr("hints.select_ok") : tr("hints.open")});
-    h.push_back({glyph::X, tr("discover.show")});
+    // The choice is written here, because nothing else on the screen tells it.
+    h.push_back({glyph::X, Showing() == 0 ? tr("list.filters") : trf("list.filters_n", {TabName(kSources[static_cast<std::size_t>(Showing() - 1)])})});
     if(Loading()) return h;
     if(area_ != Area::Button) h.push_back({glyph::B, tr("hints.top")});
     return h;
-}
-
-void DiscoverTab::DrawShow(Canvas &c) {
-    static constexpr const char *kNames[] = {"discover.all", "nav.games", "nav.ports"};
-    auto back = kBg;  // a light cover would hide the ones not chosen
-    back.a = 160;
-    c.RoundRect(kShow[0].x - 8, kShow[0].y - 8, kShow[2].x + kShow[2].w - kShow[0].x + 16, kShow[0].h + 16, kShow[0].h / 2 + 8, back);
-    for(s32 i = 0; i < 3; ++i) DrawPill(c, kShow[i], tr(kNames[i]), i == Showing() ? PillStyle::On : PillStyle::Off);
 }
 
 // The covers are square: the blurred one fills the panel and the sharp one comes
@@ -295,7 +300,6 @@ void DiscoverTab::DrawTop(Canvas &c) {
     }
     { const Canvas::Layer rise = Rise(c, art_start_, 3, 18); c.TextWrap(96, y + 46, 720, 3, e->description, kSmall, kText); }
     DrawButton(c, kButton, tr("discover.view"), ButtonStyle::Primary, area_ == Area::Button);
-    DrawShow(c);
 
     for(s32 i = 0; i < static_cast<s32>(highlights_.size()); ++i) {
         const Entry &item = *highlights_[i];
@@ -313,20 +317,17 @@ void DiscoverTab::Draw(Canvas &c) {
     if(Loading()) {
         c.Skeleton(kPanel.x, kPanel.y, kPanel.w, kPanel.h, 20);
         c.Text(96, 168, tr("browse.loading"), kSmall, kText2);
-        DrawShow(c);
         for(s32 i = 0; i < 5; ++i) { const Box b = ListBox(i); c.Skeleton(b.x, b.y, b.w, b.h, 18); }
         for(s32 i = 0; i < 8; ++i)
             c.Skeleton(kMargin + i * Rail::kStep, kTopRailY + Rail::kCoverDy, Rail::kSize, Rail::kSize, 14);
         return;
     }
     if(highlights_.empty()) {
-        const auto &g = sv_.catalog->Current(Source::Games), &p = sv_.catalog->Current(Source::Ports);
-        DrawShow(c);
-        const bool no_g = !Shows(Source::Games) || g.state == State::NoSource, no_p = !Shows(Source::Ports) || p.state == State::NoSource;
-        if(no_g && no_p)
-            DrawMessage(c, Showing() == 0 ? tr("state.nosource_any") : trf("state.nosource_title", {tr(Showing() == 1 ? "nav.games" : "nav.ports")}), tr("state.nosource_text"), tr("state.open_settings"));
-        else if((!no_g && g.state == State::Error) || (!no_p && p.state == State::Error)) {
-            const auto &l = !no_p && p.state == State::Error ? p : g;
+        const auto failed = std::find_if(kSources.begin(), kSources.end(), [this](Source s) { return Shows(s) && sv_.catalog->Current(s).state == State::Error; });
+        if(std::none_of(kSources.begin(), kSources.end(), [this](Source s) { return InUse(s); }))
+            DrawMessage(c, Showing() == 0 ? tr("state.nosource_any") : trf("state.nosource_title", {TabName(kSources[static_cast<std::size_t>(Showing() - 1)])}), tr("state.nosource_text"), tr("state.open_settings"));
+        else if(failed != kSources.end()) {
+            const auto &l = sv_.catalog->Current(*failed);
             DrawMessage(c, tr("state.error_title"), ErrorText(l.error, l.error_text), tr("state.retry"));
         } else
             DrawMessage(c, tr("state.empty_title"), tr("discover.empty"), tr("state.retry"));

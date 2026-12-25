@@ -70,6 +70,17 @@ bool ReadSources(const json &j, const char *key, std::vector<CatalogSource> &lis
     return true;
 }
 
+// A file from before the Homebrew tab. The store of that tab may have been added by hand
+// to another one, as the README used to say: it moves, or everything would show twice.
+void MoveHomebrewStore(Config &c) {
+    const auto is_it = [](const CatalogSource &s) { return s.url == kHomebrewStore; };
+    for(auto *list : {&c.games, &c.ports}) {
+        const auto it = std::find_if(list->begin(), list->end(), is_it);
+        if(it != list->end()) c.homebrew = {*it};
+        std::erase_if(*list, is_it);
+    }
+}
+
 json ToJson(const std::vector<CatalogSource> &list) {
     json out = json::array();
     for(const auto &s : list) {
@@ -154,10 +165,15 @@ Config Config::Load() {
             AddSource(c.ports, {"", url});
         }
 
+        if(std::vector<CatalogSource> list; ReadSources(j, "homebrew_sources", list)) c.homebrew = std::move(list);
+        else MoveHomebrewStore(c);
+
         if(j.contains("install_to_nand") && j["install_to_nand"].is_boolean())
             c.install_to_nand = j["install_to_nand"].get<bool>();
         if(j.contains("delete_after_install") && j["delete_after_install"].is_boolean())
             c.delete_after_install = j["delete_after_install"].get<bool>();
+        if(j.contains("auto_update") && j["auto_update"].is_boolean())
+            c.auto_update = j["auto_update"].get<bool>();
         c.discover = TextField(j, "discover");
         if(j.contains("language") && j["language"].is_string())
             c.language = j["language"].get<std::string>();
@@ -177,8 +193,10 @@ bool Config::Save() const {
     j["games_url"]       = FirstUrl(games);
     j["games_sources"]   = ToJson(games);
     j["ports_sources"]   = ToJson(ports);
+    j["homebrew_sources"] = ToJson(homebrew);
     j["install_to_nand"] = install_to_nand;
     j["delete_after_install"] = delete_after_install;
+    j["auto_update"]     = auto_update;
     j["language"]        = language;
     if(!discover.empty()) j["discover"] = discover;
 

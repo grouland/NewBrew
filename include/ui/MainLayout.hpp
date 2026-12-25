@@ -3,6 +3,8 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <pu/Plutonium>
 
@@ -38,9 +40,12 @@ private:
     std::array<std::unique_ptr<Screen>, kTabCount> tabs_;
     std::unique_ptr<DetailsTab> details_;
     Canvas::Ref      canvas_;
-    // The labeled ones, first, follow the width of their text on every frame.
+    // The labeled ones, first, follow the width of their text on every frame; the others are icons.
     static constexpr s32 kLabeled = 5;
-    std::array<Box, kTabCount> tab_box_ = {{{}, {}, {}, {}, {}, {1688, 18, 112, 60}, {1808, 18, 64, 60}}};
+    std::array<Box, kTabCount> tab_box_ = {{{}, {}, {}, {}, {}, {1608, 18, 64, 60}, {1688, 18, 112, 60}, {1808, 18, 64, 60}}};
+
+    // The hints of the footer, as last drawn: touching one is the same as its button.
+    std::vector<std::pair<Box, u64>> footer_;
 
     Tab  tab_ = Tab::Discover, previous_ = Tab::Discover;
     bool in_details_ = false;
@@ -48,8 +53,11 @@ private:
     EntryRef launch_;  // the exit dialog is about starting this game
     bool update_ = false;  // or about changing the version of the app
 
-    std::string notice_;      // of the last session, for when the app has opened
-    int         frames_ = 0;  // while it waits
+    // Said one at a time once the app has opened: the last session, a new version.
+    std::vector<std::string> notices_;
+    int  frames_ = 0;             // since it opened, while that matters
+    bool update_stays_ = false;   // the last update did not change this app: not again by itself
+    bool update_refused_ = false; // the user canceled the automatic download
     std::string toast_;
     double      toast_start_ = -100;
 
@@ -79,7 +87,8 @@ private:
     void Toast(const std::string &text) override;
     void LanguageChanged() override;
 
-    Screen &Current() { return in_details_ ? static_cast<Screen &>(*details_) : *tabs_[static_cast<s32>(tab_)]; }
+    std::unique_ptr<Screen> &At(Tab tab) { return tabs_[static_cast<s32>(tab)]; }
+    Screen &Current() { return in_details_ ? static_cast<Screen &>(*details_) : *At(tab_); }
 
     void OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp);
     void OnButtons(u64 k);

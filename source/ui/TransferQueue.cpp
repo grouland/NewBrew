@@ -217,7 +217,7 @@ void TransferQueue::Write() const {
         json o = {{"url", e.url}, {"name", e.name}, {"filename", e.filename}, {"format", e.format}, {"version", e.version},
                   {"sha256", e.sha256}, {"icon", e.icon_url}, {"publisher", e.publisher}, {"catalog", e.catalog},
                   {"size", e.size}, {"exact", e.size_authoritative}, {"title_id", e.title_id}, {"match_id", e.match_id},
-                  {"ports", e.source == Source::Ports}, {"install", t->install}, {"nand", t->to_nand}};
+                  {"source", SourceKey(e.source)}, {"install", t->install}, {"nand", t->to_nand}};
         if(e.headers) o["headers"] = *e.headers;
         if(!e.storage_title.empty()) o["storage_title"] = e.storage_title;
         list.push_back(std::move(o));
@@ -255,7 +255,8 @@ std::size_t TransferQueue::Restore() {
             e->title_id  = o.value("title_id", std::uint64_t{0});
             e->match_id  = o.value("match_id", std::uint64_t{0});
             e->size_authoritative = o.value("exact", false);
-            e->source    = o.value("ports", true) ? Source::Ports : Source::Games;
+            // Up to 1.4.8 it only said whether it was a port.
+            e->source    = ParseSource(o.value("source", "")).value_or(o.value("ports", true) ? Source::Ports : Source::Games);
             e->is_installable = o.value("install", false);
             e->key = e->match_name = Fold(e->name);
             if(o.contains("headers")) e->headers = std::make_shared<const std::vector<std::string>>(o["headers"].get<std::vector<std::string>>());
@@ -469,12 +470,19 @@ void TransferQueue::Forget(std::uint64_t title_id) {
     });
 }
 
+void TransferQueue::ForgetHomebrew(const std::string &path) {
+    std::erase_if(items_, [&](const TransferRef &t) {
+        return t->state == Transfer::State::Done && !t->where.empty() && Fold(path.substr(0, path.find_last_of('/'))) == Fold("sdmc:/" + t->where);
+    });
+}
+
 void TransferQueue::Finish(Lane &lane, Transfer::State state) {
     const TransferRef t = lane.item;
     t->state = state;
     // Most recent last, so the lists follow the order things ended.
     const auto it = std::find(items_.begin(), items_.end(), t);
     if(it != items_.end()) std::rotate(it, it + 1, items_.end());
+    if(state == Transfer::State::Done && t->Installed()) installed_.push_back(t);
     lane = Lane{};
     if(state == Transfer::State::Canceled && t->delete_on_cancel) DeleteFile(t->entry->filename);
 }

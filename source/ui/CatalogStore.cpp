@@ -412,6 +412,11 @@ std::string HostOf(const std::string &url) {
 
 }
 
+std::optional<Source> ParseSource(const std::string &key) {
+    for(const Source s : kSources) if(key == SourceKey(s)) return s;
+    return std::nullopt;
+}
+
 bool SameItem(const Entry &a, const Entry &b) {
     if(a.url == b.url) return true;
     for(const auto &o : a.options) {
@@ -604,7 +609,7 @@ void CatalogStore::Tick() {
         }
         it = jobs_.erase(it);
     }
-    for(const Source s : {Source::Games, Source::Ports}) {
+    for(const Source s : kSources) {
         SourceData &d = At(s);
         if(d.scan_more) { d.scan_more = false; Scan(s); }
         // Joining everything is heavy: not for each folder.
@@ -619,7 +624,7 @@ void CatalogStore::Tick() {
 }
 
 void CatalogStore::ScanFolders() {
-    for(const Source s : {Source::Games, Source::Ports}) At(s).scan = At(s).scan_more = true;
+    for(const Source s : kSources) At(s).scan = At(s).scan_more = true;
 }
 
 std::size_t CatalogStore::ScanLeft() const {
@@ -652,7 +657,7 @@ void CatalogStore::Scan(Source s) {
 void CatalogStore::Reorder(Source s) {
     SourceData &d = At(s);
     if(d.stack.empty()) return;
-    const auto &list = s == Source::Ports ? config_->ports : config_->games;
+    const auto &list = CatalogsOf(*config_, s);
     const auto place = [&](const PartRef &p) {  // the default server, "", comes first
         if(p->catalog.empty()) return std::ptrdiff_t{-1};
         return std::find_if(list.begin(), list.end(), [&](const auto &c) { return c.url == p->catalog; }) - list.begin();
@@ -720,8 +725,8 @@ void CatalogStore::Update(Source s, const PartRef &changed) {
 
 void CatalogStore::Reload(Source s) {
     std::vector<pinx::net::Login> logins;
-    for(const auto *list : {&config_->games, &config_->ports})
-        for(const auto &c : *list) if(c.enabled && (!c.username.empty() || !c.password.empty())) logins.push_back({pinx::catalog::EscapeUrl(c.url), c.username, c.password});
+    for(const Source o : kSources)
+        for(const auto &c : CatalogsOf(*config_, o)) if(c.enabled && (!c.username.empty() || !c.password.empty())) logins.push_back({pinx::catalog::EscapeUrl(c.url), c.username, c.password});
     pinx::net::SetLogins(std::move(logins));
 
     for(auto &job : jobs_) if(job->source == s) job->cancel.store(true);
@@ -742,7 +747,7 @@ void CatalogStore::Reload(Source s) {
         root->parts.push_back(p);
         Fetch(s, p);
     };
-    for(const auto &c : s == Source::Ports ? config_->ports : config_->games) if(c.enabled) add(c.url);
+    for(const auto &c : CatalogsOf(*config_, s)) if(c.enabled) add(c.url);
     Combine(*root);
     d.stack.push_back(root);
     StartJobs();
@@ -829,7 +834,7 @@ const CatalogStore::Part *CatalogStore::Root(Source s, const std::string &catalo
 
 std::string CatalogStore::CatalogName(Source s, const std::string &catalog) const {
     std::unordered_map<std::string, int> used;
-    for(const auto &c : s == Source::Ports ? config_->ports : config_->games) {
+    for(const auto &c : CatalogsOf(*config_, s)) {
         const std::string name = c.name.empty() ? HostOf(c.url) : c.name;
         const int n = ++used[name];
         if(c.url == catalog) return n == 1 ? name : name + " (" + std::to_string(n) + ")";

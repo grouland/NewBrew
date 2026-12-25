@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <functional>
 #include <initializer_list>
 #include <optional>
@@ -16,7 +17,7 @@
 
 namespace pinx::ui {
 
-enum class Tab : s32 { Discover = 0, Games, Ports, Search, Library, Downloads, Settings, Count };
+enum class Tab : s32 { Discover = 0, Games, Ports, Homebrew, Library, Search, Downloads, Settings, Count };
 
 class LibraryStore;
 
@@ -109,6 +110,8 @@ void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 
                CoverStore::Size size = CoverStore::Size::Thumb);
 // Cover of a grid or row: with the focus it rises and light crosses it.
 void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, bool focused);
+// A word on the corner of a cover at |x|, |y|.
+void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text);
 // The blurred cover, asked only when the cover itself is already here.
 SDL_Texture *BlurOf(CoverStore &covers, const std::string &url);
 // Lifts and reveals the |i|-th block of something that opened at |start|.
@@ -139,7 +142,7 @@ class Dialog {
 // Centered message for empty, error and not-configured states. The button, if
 // any, sits at kMessageButton and has the focus.
 constexpr Box kMessageButton{730, 590, 460, 72};
-void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button);
+void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button, bool focused = true);
 
 // A horizontal row of covers: Discover and Search.
 struct Rail {
@@ -156,8 +159,97 @@ struct Rail {
     EntryRef Hit(s32 y0, s32 x, s32 y);  // selects and returns the touched item
 };
 
+// |q| at the start of a word: "acao" finds the genre "Ação", not "Simulação". Both folded.
+bool StartsWord(const std::string &hay, const std::string &q);
+
+// Order of a grid. Items without the sorted field always go last, in name order.
+enum class SortBy : s32 { NameAsc, NameDesc, Newest, Oldest, Largest, Smallest, Count };
+const char *SortKey(SortBy s);
+
+// |entry| gives the Entry of an item of the list, and |date| a number that grows with time.
+template <class T, class EntryOf, class DateOf>
+void SortGrid(std::vector<T> &list, SortBy by, EntryOf entry, DateOf date) {
+    std::stable_sort(list.begin(), list.end(), [&](const T &a, const T &b) {
+        const Entry &x = entry(a), &y = entry(b);
+        if(by == SortBy::NameAsc)  return x.key < y.key;
+        if(by == SortBy::NameDesc) return x.key > y.key;
+        const bool dates = by == SortBy::Newest || by == SortBy::Oldest;
+        const std::uint64_t m = dates ? date(a) : x.size, n = dates ? date(b) : y.size;
+        if((m == 0) != (n == 0)) return n == 0;
+        if(m != n) return by == SortBy::Newest || by == SortBy::Largest ? m > n : m < n;
+        return x.key < y.key;
+    });
+}
+
+// Over a grid, on the right: the search field, the button that clears it and the
+// filters. Of the three only the filters have a shortcut, X; up from the first row
+// gets to them, and touch does too.
+class GridBar {
+    public:
+        static constexpr Box kField{1000, 116, 568, 60}, kClear{1424, 124, 136, 44}, kFilters{1584, 116, 288, 60};
+        enum class Action { None, Changed, Filters };  // Changed: the text is another
+
+        const std::string &Text() const { return text_; }
+        void SetText(const std::string &text);
+        bool Matches(const Entry &e) const { return text_.empty() || e.key.find(folded_) != std::string::npos || StartsWord(e.hay, folded_); }
+
+        bool   Focused() const { return focus_ != Part::None; }
+        void   Enter() { focus_ = Part::Field; }
+        void   Leave() { focus_ = Part::None; }
+        Action OnButton(u64 k);  // while focused; down and B leave it
+        Action OnTap(s32 x, s32 y);
+        Hints  GetHints() const;
+        void   Draw(Canvas &c, const std::string &filters, bool covered) const;
+
+    private:
+        enum class Part { None, Field, Clear, Filters } focus_ = Part::None;
+        std::string text_, folded_;
+        Action Type();
+        Action Use(Part p);
+};
+
+// Panel on the right with what can be marked, in tabs: the filters and the order.
+class FilterPanel {
+    public:
+        struct Option { std::string label; s32 count = -1; bool on = false; };  // negative: no count
+        struct Page {
+            std::string         name;
+            std::vector<Option> options;
+            bool                single = false;  // one at a time
+            std::string         empty = {};      // said when there are no options
+            std::string         reset = {};      // label of the button that undoes the choices; "" = no button
+        };
+
+        bool Open() const { return !pages_.empty(); }
+        // |make| describes the panel, again after each change.
+        void Show(std::function<std::vector<Page>()> make, std::function<void(s32 page, s32 option)> pick, std::function<void(s32 page)> reset);
+        void Close() { pages_.clear(); }
+        void Refresh();
+        void OnButton(u64 k);
+        void OnTap(s32 x, s32 y);
+        void OnDrag(s32 dy);
+        void Draw(Canvas &c);
+
+    private:
+        static constexpr s32 kX = 1232, kRows = 10, kRowH = 72, kRowY = 212;
+        static constexpr Box kReset{1280, 944, 288, 64}, kDone{1584, 944, 288, 64};
+        std::function<std::vector<Page>()> make_;
+        std::function<void(s32, s32)>      pick_;
+        std::function<void(s32)>           reset_;
+        std::vector<Page> pages_;
+        s32 page_ = 0, sel_ = 0, top_ = 0;
+
+        Box  PageBox(s32 i) const;
+        void SetPage(s32 i);
+        void Pick(s32 i);
+        void Reset();
+};
+
+FilterPanel::Page OrderPage(SortBy now);
+
 std::string JoinDot(std::initializer_list<std::string> parts);  // skips empty ones
 std::string KindName(Source s);
+std::string TabName(Source s);
 std::string ErrorText(CatalogStore::Error error, const std::string &detail);
 std::string FormatDate(std::uint64_t yyyymmdd);                 // "" when invalid
 std::string FormatSpeed(double bytes_per_second);

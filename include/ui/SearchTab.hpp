@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -7,7 +10,7 @@
 
 namespace pinx::ui {
 
-// Search over everything both catalogs have loaded, by text or by genre.
+// Search over everything the catalogs have loaded, by text or by genre.
 class SearchTab : public Screen {
     public:
         explicit SearchTab(const Services &sv) : Screen(sv) {}
@@ -19,30 +22,35 @@ class SearchTab : public Screen {
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
         EntryRef Ambient() const override {
-            return mode_ != Mode::Start && focus_ >= 0 && focus_ < 2 && !rails_[focus_].items.empty() ? rails_[focus_].items[rails_[focus_].sel] : nullptr;
+            return mode_ != Mode::Start && focus_ >= 0 && focus_ < kSourceCount && !rails_[focus_].items.empty() ? rails_[focus_].items[rails_[focus_].sel] : nullptr;
         }
 
     private:
         static constexpr Box kField{48, 120, 1824, 80};
         static constexpr s32 kCols = 4, kMaxGenres = 24;
         static constexpr Box GenreBox(s32 i) { return {48 + 462 * (i % kCols), 300 + 112 * (i / kCols), 438, 96}; }
-        static constexpr s32 RailY(s32 i) { return 232 + 372 * i; }
+        static constexpr Box kClear{1688, 132, 152, 56};  // in the field, with something to clear
+        // Two rows fit; the third comes up with the focus.
+        static constexpr s32 kRailY = 232, kRailStep = 372;
+        static constexpr s32 kOnField = -1, kOnClear = -2;
 
         enum class Mode { Start, Text, Genre };
         struct GenreCount { std::string name; s32 count; };
 
-        std::uint32_t revisions_[2] = {};
+        std::array<std::uint32_t, kSourceCount> revisions_{};
         Mode          mode_ = Mode::Start;
         std::string   query_;                 // typed text or genre name
         std::vector<GenreCount> genres_;
-        Rail          rails_[2];              // games, ports
-        s32           focus_ = -1;            // -1 field; else genre or row index
+        Rail          rails_[kSourceCount];   // one for each tab
+        motion::Glide scroll_;
+        s32           focus_ = kOnField;      // or kOnClear; else genre or row index
 
         void Type();
         void Show(Mode mode, const std::string &query);
         void Run();
-        void Clear() { mode_ = Mode::Start; query_.clear(); focus_ = -1; }
-        bool Nothing() const { return mode_ != Mode::Start && rails_[0].items.empty() && rails_[1].items.empty(); }
+        void Clear() { mode_ = Mode::Start; query_.clear(); focus_ = kOnField; }
+        bool Nothing() const { return mode_ != Mode::Start && std::all_of(std::begin(rails_), std::end(rails_), [](const Rail &r) { return r.items.empty(); }); }
+        s32  FirstRail() const { return std::clamp(focus_ - 1, 0, kSourceCount - 2); }
         s32  NextRail(s32 from, s32 d) const;
 };
 

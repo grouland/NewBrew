@@ -5,6 +5,7 @@
 #include <deque>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <app/Config.hpp>
@@ -91,7 +92,12 @@ class TransferQueue {
         // No installation starts while held: a title is being removed.
         void SetHold(bool on) { hold_ = on; }
         bool Installing(std::uint64_t title_id) const;  // it, or something unknown
+        // Files are being written to sdmc:/switch, or maybe.
+        bool Unpacking() const { return lanes_[1].item && lanes_[1].item->stage >= Transfer::Stage::Unpacking; }
         void Forget(std::uint64_t title_id);            // it is no longer installed
+        void ForgetHomebrew(const std::string &path);   // the same for an .nro
+        // What was installed since the last call.
+        std::vector<TransferRef> TakeInstalled() { return std::exchange(installed_, {}); }
 
         TransferRef Find(const std::string &url) const;  // latest state of that item
         // Of any of its options: the one pending, else the best outcome.
@@ -115,6 +121,7 @@ class TransferQueue {
         pinx::download::DownloadManager *downloader_;
         pinx::install::ArchiveInstaller  archives_;
         std::vector<TransferRef>         items_;    // oldest first
+        std::vector<TransferRef>         installed_;  // not taken yet
         bool                             hold_ = false;
         std::string                      kept_;     // addresses in the file, in order
         double                           opened_ = 0;

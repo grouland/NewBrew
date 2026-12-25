@@ -7,6 +7,7 @@
 
 int main(int argc, char *argv[]) {
     pinx::app::Updater::SetSelf(argc > 0 ? argv[0] : nullptr);
+    if(pinx::app::Updater::ApplyPending()) return 0;
     socketInitializeDefault();
     splInitialize();
     splCryptoInitialize();
