@@ -47,10 +47,11 @@
 ### Passo a passo
 
 **1. Baixe o app.** Abra a [última versão](https://github.com/grouland/NewBrew/releases/latest) e, em
-**Assets**, baixe o arquivo `NewBrew.nro`. Os arquivos *Source code* não servem para instalar.
+**Assets**, baixe o arquivo `NewBrew.zip`. Os arquivos *Source code* não servem para instalar.
 
-**2. Copie para o cartão SD.** Desligue o console, ponha o cartão no computador e crie a pasta `NewBrew`
-dentro de `switch`. O arquivo precisa ficar assim:
+**2. Copie para o cartão SD.** Desligue o console, ponha o cartão no computador e descompacte o zip direto na
+pasta `switch`: a pasta `NewBrew` já vem pronta, com o app dentro. Se ela já existir, junte as duas em vez de
+substituir, porque é nela que ficam suas lojas e ajustes. Precisa ficar assim:
 
 ```text
 Cartão SD
@@ -60,6 +61,8 @@ Cartão SD
     └── NewBrew
         └── NewBrew.nro
 ```
+
+Se preferir, baixe só o `NewBrew.nro` e coloque-o você mesmo nessa pasta.
 
 **3. Abra o hbmenu.** Ponha o cartão de volta e ligue o console no Atmosphère. Segure **R** e abra qualquer
 jogo instalado, sem soltar o botão até o menu aparecer. Pelo Álbum também funciona, mas o app tem menos
