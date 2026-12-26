@@ -29,8 +29,7 @@ class LibraryTab : public Screen {
 
     private:
         // The same grid of the catalogs.
-        static constexpr s32 kCols = 6, kRows = 2, kCell = 274;
-        static constexpr s32 kStepX = 310, kStepY = 384, kGridY = 208;
+        static constexpr s32 kCols = Grid::kCols, kRows = Grid::kRows, kGridY = Grid::kY;
 
         enum Page : s32 { Kinds, Order };  // of the panel
         struct Item { Title title; Source kind; };

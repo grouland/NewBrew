@@ -241,13 +241,13 @@ void LibraryTab::OnTap(s32 x, s32 y) {
     if(dialog_.Open()) { dialog_.OnTap(x, y); return; }
     if(!all_.empty()) if(const auto a = bar_.OnTap(x, y); a != GridBar::Action::None) { OnBar(a); return; }
     if(ShowsMessage()) {
-        if(kMessageButton.Has(x, y)) MessageAction();
+        if(MessageButton().Has(x, y)) MessageAction();
         return;
     }
     if(view_.empty()) return;
-    if(x < kMargin || y < kGridY || y >= kFooterY) return;
-    const s32 col = (x - kMargin) / kStepX, i = (top_ + (y - kGridY) / kStepY) * kCols + col;
-    if(col >= kCols || (x - kMargin) % kStepX >= kCell || i >= static_cast<s32>(view_.size())) return;
+    if(x < kMargin || y < kGridY || y >= Bottom()) return;
+    const s32 col = (x - kMargin) / Grid::StepX(), i = (top_ + (y - kGridY) / Grid::StepY()) * kCols + col;
+    if(col >= kCols || (x - kMargin) % Grid::StepX() >= Grid::Cell() || i >= static_cast<s32>(view_.size())) return;
     bar_.Leave();
     Select(i);
     ShowOptions();  // a stray touch must not close the app
@@ -294,43 +294,38 @@ void LibraryTab::Draw(Canvas &c) {
     if(view_.empty()) {
         c.Text(x, 122, tr("browse.loading"), kHead, kText2);
         for(s32 i = 0; i < kCols * 3; ++i)
-            c.Skeleton(kMargin + i % kCols * kStepX, kGridY + i / kCols * kStepY, kCell, kCell, 14);
+            c.Skeleton(kMargin + i % kCols * Grid::StepX(), kGridY + i / kCols * Grid::StepY(), Grid::Cell(), Grid::Cell(), 14);
         return;
     }
 
     const s32 n = static_cast<s32>(view_.size());
     const std::string count = view_.size() != all_.size() ? trf("list.count_filtered", {std::to_string(n), std::to_string(all_.size())})
         : n == 1 ? tr("list.count_one") : trf("list.count", {std::to_string(n)});
-    c.TextFit(x, 122, GridBar::kField.x - x - 16, JoinDot({count, HumanSize(shown_size_), code[0] ? trf("library.no_titles", {code}) : ""}), kHead, kText2);
+    c.TextFit(x, 122, GridBar::FieldBox().x - x - 16, JoinDot({count, HumanSize(shown_size_), code[0] ? trf("library.no_titles", {code}) : ""}), kHead, kText2);
 
-    const s32 off = static_cast<s32>(scroll_.To(static_cast<float>(top_ * kStepY), 24));
-    const s32 from = std::max(0, off - 140) / kStepY * kCols, to = std::min(n, ((off + kFooterY - kGridY) / kStepY + 1) * kCols);
-    c.Clip(0, 188, kScreenW, kFooterY - 188);
+    const s32 off = static_cast<s32>(scroll_.To(static_cast<float>(top_ * Grid::StepY()), 24));
+    const s32 from = std::max(0, off - 140) / Grid::StepY() * kCols, to = std::min(n, ((off + Bottom() - kGridY) / Grid::StepY() + 1) * kCols);
+    c.Clip(0, 188, kScreenW, Bottom() - 188);
     // The focused one last: it covers its neighbors.
     for(const bool front : {false, true}) for(s32 i = from; i < to; ++i) {
         const Entry &e = *view_[i].title.entry;
-        const s32 cx = kMargin + i % kCols * kStepX, cy = kGridY + i / kCols * kStepY;
+        const s32 cx = kMargin + i % kCols * Grid::StepX(), cy = kGridY + i / kCols * Grid::StepY();
         const bool on = i == sel_ && !HasOverlay() && !bar_.Focused();
         if(on != front) continue;
         const bool leaving = sv_.library->Removing() && SameTitle(*sv_.library->Removing(), e);
         const Canvas::Layer rise = Rise(c, shown_at_, std::min((i - from) % kCols + (i - from) / kCols * 2, 9));
         const Canvas::Layer scroll(c, leaving ? 0.45f : 1, 0, static_cast<float>(-off));
-        DrawCard(c, *sv_.covers, e, {cx, cy, kCell, kCell}, 14, on);
+        DrawCard(c, *sv_.covers, e, {cx, cy, Grid::Cell(), Grid::Cell()}, 14, on);
         if(view_[i].kind != Source::Games) DrawBadge(c, cx, cy, KindName(view_[i].kind));
-        if(on) c.TextSlide(cx, cy + 282, kCell, e.name, kSmall, kText);
-        else c.TextFit(cx, cy + 282, kCell, e.name, kSmall, kText);
-        c.TextFit(cx, cy + 319, kCell, leaving ? tr("library.removing") : JoinDot({e.size ? HumanSize(e.size) : "", e.version}), kSmall, kText2);
+        if(on) c.TextSlide(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
+        else c.TextFit(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
+        c.TextFit(cx, cy + Grid::Cell() + 45, Grid::Cell(), leaving ? tr("library.removing") : JoinDot({e.size ? HumanSize(e.size) : "", e.version}), kSmall, kText2);
     }
-    c.FadeDown(0, kFooterY - 90, kScreenW, 90, kBg);
+    c.FadeDown(0, Bottom() - 90, kScreenW, 90, kBg);
     c.Unclip();
     for(s32 i = to; i < std::min(n, to + kCols); ++i) sv_.covers->Get(view_[i].title.entry->icon_url, CoverStore::Size::Thumb);
 
-    const s32 rows = (n + kCols - 1) / kCols;
-    if(rows > kRows) {
-        c.RoundRect(1888, kGridY, 6, 800, 3, {255, 255, 255, 28});
-        const s32 h = std::max(48, 800 * kRows / rows);
-        c.RoundRect(1888, kGridY + (800 - h) * std::min(off, (rows - kRows) * kStepY) / ((rows - kRows) * kStepY), 6, h, 3, kText2);
-    }
+    Grid::DrawScroll(c, (n + kCols - 1) / kCols, off);
 }
 
 }

@@ -120,9 +120,9 @@ void SearchTab::OnButton(u64 k) {
 }
 
 void SearchTab::OnTap(s32 x, s32 y) {
-    if(kField.Has(x, y)) {
+    if(FieldBox().Has(x, y)) {
         focus_ = kOnField;
-        if(mode_ != Mode::Start && kClear.Has(x, y)) Clear();
+        if(mode_ != Mode::Start && ClearBox().Has(x, y)) Clear();
         else Type();
         return;
     }
@@ -131,8 +131,8 @@ void SearchTab::OnTap(s32 x, s32 y) {
             if(GenreBox(i).Has(x, y)) { Show(Mode::Genre, std::string(genres_[i].name)); return; }
         return;
     }
-    if(Nothing()) { if(kMessageButton.Has(x, y)) Type(); return; }
-    if(y >= kFooterY) return;
+    if(Nothing()) { if(MessageButton().Has(x, y)) Type(); return; }
+    if(y >= Bottom()) return;
     const s32 first = FirstRail();
     for(s32 i = first; i < kSourceCount; ++i)
         if(const EntryRef e = rails_[i].Hit(kRailY + kRailStep * (i - first), x, y)) { focus_ = i; sv_.shell->OpenDetails(e); return; }
@@ -151,13 +151,13 @@ Hints SearchTab::GetHints() const {
 }
 
 void SearchTab::Draw(Canvas &c) {
-    DrawTile(c, kField, 40, focus_ == kOnField && !Nothing());
+    DrawTile(c, FieldBox(), 40, focus_ == kOnField && !Nothing());
     c.DrawIcon(Icon::Search, 80, 144, 32, kText2);
     const std::string text = mode_ == Mode::Start ? tr("search.placeholder")
                            : mode_ == Mode::Genre ? trf("search.genre", {query_}) : query_;
-    c.TextFit(128, 135, 1440, text, kHead, mode_ == Mode::Start ? kText2 : kText);
-    if(mode_ == Mode::Start) c.TextRight(1840, 142, std::string(glyph::A) + " " + tr("hints.type"), kSmall, kText2);
-    else DrawPill(c, kClear, tr("list.clear"), PillStyle::Action, focus_ == kOnClear);
+    c.TextFit(128, 135, Right() - 432, text, kHead, mode_ == Mode::Start ? kText2 : kText);
+    if(mode_ == Mode::Start) c.TextRight(Right() - 32, 142, std::string(glyph::A) + " " + tr("hints.type"), kSmall, kText2);
+    else DrawPill(c, ClearBox(), tr("list.clear"), PillStyle::Action, focus_ == kOnClear);
 
     if(mode_ == Mode::Start) {
         if(genres_.empty()) { c.Text(48, 300, tr("search.start"), kBody, kText2); return; }
@@ -165,7 +165,7 @@ void SearchTab::Draw(Canvas &c) {
         for(s32 i = 0; i < static_cast<s32>(genres_.size()); ++i) {
             const Box b = GenreBox(i);
             DrawTile(c, b, 16, i == focus_);
-            c.TextFit(b.x + 24, b.y + 27, 290, genres_[i].name, kBody, kText);
+            c.TextFit(b.x + 24, b.y + 27, b.w - 148, genres_[i].name, kBody, kText);
             c.TextRight(b.x + b.w - 24, b.y + 29, std::to_string(genres_[i].count), kSmall, kText2);
         }
         return;
@@ -177,14 +177,14 @@ void SearchTab::Draw(Canvas &c) {
         return;
     }
     const s32 y0 = kRailY - static_cast<s32>(scroll_.To(static_cast<float>(kRailStep * FirstRail()), 14));
-    c.Clip(0, 212, kScreenW, kFooterY - 212);
+    c.Clip(0, 212, kScreenW, Bottom() - 212);
     for(s32 i = 0; i < kSourceCount; ++i) {
         const s32 y = y0 + kRailStep * i;
-        if(y > -kRailStep && y < kFooterY) rails_[i].Draw(c, *sv_.covers, y, focus_ == i, tr("search.none_here"));
+        if(y > -kRailStep && y < Bottom()) rails_[i].Draw(c, *sv_.covers, y, focus_ == i, tr("search.none_here"));
     }
     c.Unclip();
     // Beside the title of the first row, which is always short.
-    if(!note.empty()) c.TextRight(kRight, kRailY + 3, c.Fit(note, kSmall, 1200), kSmall, kText2);
+    if(!note.empty()) c.TextRight(Right(), kRailY + 3, c.Fit(note, kSmall, Right() - 672), kSmall, kText2);
 }
 
 }

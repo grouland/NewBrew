@@ -26,8 +26,10 @@ class Updater {
 
         ~Updater() { Stop(); }
 
+        // |beta|: pre-releases count too, and the newest of all is the one found.
         // |quiet|: when the app opens. Without network there is nothing to tell.
-        void Check(bool quiet = false);
+        void Check(bool beta, bool quiet = false);
+        bool Beta() const { return beta_.load(); }  // as in the last Check()
         void Download();  // the release found by Check()
         void Cancel() { cancel_.store(true); }
         void Stop();      // cancels and joins; call before the sockets close
@@ -61,13 +63,14 @@ class Updater {
         void Set(State s);
 
         std::thread        worker_;
-        std::atomic<bool>  cancel_{false}, quiet_{false};
+        std::atomic<bool>  cancel_{false}, quiet_{false}, beta_{false};
         mutable std::mutex mtx_;  // guards the two below
         Snapshot           now_;
         std::string        url_, sha256_;
 };
 
-// 1, 0 or -1 as |a| is newer than, the same as or older than |b| ("1.10.0" > "1.9").
+// 1, 0 or -1 as |a| is newer than, the same as or older than |b|:
+// "1.10.0" > "1.10.0-beta.10" > "1.10.0-beta.2" > "1.9".
 int CompareVersions(const std::string &a, const std::string &b);
 
 }

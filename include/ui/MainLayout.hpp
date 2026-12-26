@@ -40,9 +40,18 @@ private:
     std::array<std::unique_ptr<Screen>, kTabCount> tabs_;
     std::unique_ptr<DetailsTab> details_;
     Canvas::Ref      canvas_;
-    // The labeled ones, first, follow the width of their text on every frame; the others are icons.
+    // Under the titles, the first ones have their name and the others are only icons; in the
+    // side menu they are the two groups.
     static constexpr s32 kLabeled = 5;
-    std::array<Box, kTabCount> tab_box_ = {{{}, {}, {}, {}, {}, {1608, 18, 64, 60}, {1688, 18, 112, 60}, {1808, 18, 64, 60}}};
+    std::array<Box, kTabCount> tab_box_;  // as last drawn, in either style
+
+    // Side menu: a rail with the icons that opens over the page, with the names.
+    static constexpr s32 kRailW = 80, kMenuW = 368, kMenuTop = 100;  // the logo, above kMenuTop
+    static constexpr s32 kArrow = 36;  // round button on the edge, beside the logo
+    static constexpr s32 MenuY(s32 i) { return i < kLabeled ? 120 + 76 * i : 840 + 76 * (i - kLabeled); }
+    bool menu_open_ = false;
+    s32  menu_at_ = 0;  // the tab in focus while it is open
+    motion::Glide pill_y_;
 
     // The hints of the footer, as last drawn: touching one is the same as its button.
     std::vector<std::pair<Box, u64>> footer_;
@@ -58,6 +67,7 @@ private:
     int  frames_ = 0;             // since it opened, while that matters
     bool update_stays_ = false;   // the last update did not change this app: not again by itself
     bool update_refused_ = false; // the user canceled the automatic download
+    bool update_again_ = false;  // looks again once what was going on has stopped
     std::string toast_;
     double      toast_start_ = -100;
 
@@ -92,10 +102,13 @@ private:
 
     void OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp);
     void OnButtons(u64 k);
+    void OnMenu(u64 k);
     void OnTap(s32 x, s32 y);
     void OnTouch(const pu::ui::TouchPoint &tp);
     u64  Repeated(u64 kd, u64 kh);
     Services Shared();
+    bool Side() const;  // the style chosen in Settings
+    void ToggleMenu();
     void WatchUpdate();
     void AskExit();
     void Exit();
@@ -107,6 +120,10 @@ private:
     void DrawAmbient(Canvas &c);
     void DrawToast(Canvas &c);
     void DrawHeader(Canvas &c);
+    void DrawMenu(Canvas &c, float open);
+    Canvas::Color TabColor(Canvas &c, s32 i);
+    void DrawPending(Canvas &c, s32 x, s32 y);
+    bool UpdateWaits() const;
     void DrawFooter(Canvas &c);
     void DrawExit(Canvas &c);
 };

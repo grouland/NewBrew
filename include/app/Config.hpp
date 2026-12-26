@@ -38,6 +38,9 @@ struct Config {
     bool delete_after_install = true;  // the downloaded file, once installed
 
     bool auto_update = false;  // a new version is downloaded and takes the place of this one
+    bool beta_updates = false; // pre-releases count as new versions too
+
+    bool side_menu = false;    // the tabs on the left, instead of on the top
 
     std::string discover;  // what Discover shows: "" = everything, "games", "ports", "homebrew"
 

@@ -57,7 +57,7 @@ constexpr u64 ZL = HidNpadButton_ZL, ZR = HidNpadButton_ZR;
 namespace glyph {
 constexpr const char *A = "\xEE\x82\xA0", *B = "\xEE\x82\xA1", *X = "\xEE\x82\xA2", *Y = "\xEE\x82\xA3";
 constexpr const char *L = "\xEE\x82\xA4", *R = "\xEE\x82\xA5", *ZL = "\xEE\x82\xA6", *ZR = "\xEE\x82\xA7";
-constexpr const char *Plus = "\xEE\x82\xB5", *Minus = "\xEE\x82\xB6";
+constexpr const char *Plus = "\xEE\x82\xB5", *Minus = "\xEE\x82\xB6", *StickL = "\xEE\x83\x84";  // the stick, pressed
 }
 
 struct Box {
@@ -140,8 +140,8 @@ class Dialog {
 };
 
 // Centered message for empty, error and not-configured states. The button, if
-// any, sits at kMessageButton and has the focus.
-constexpr Box kMessageButton{730, 590, 460, 72};
+// any, sits at MessageButton() and has the focus.
+inline Box MessageButton() { return {(theme::kMargin + theme::Right()) / 2 - 230, 590, 460, 72}; }
 void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button, bool focused = true);
 
 // A horizontal row of covers: Discover and Search.
@@ -181,12 +181,24 @@ void SortGrid(std::vector<T> &list, SortBy by, EntryOf entry, DateOf date) {
     });
 }
 
+// Six square covers in the width of the page, with two lines of text under each.
+struct Grid {
+    static constexpr s32 kCols = 6, kRows = 2, kY = 208, kGap = 36;
+    static s32 Cell()  { return (theme::Right() - theme::kMargin - kGap * (kCols - 1)) / kCols; }
+    static s32 StepX() { return Cell() + kGap; }
+    static s32 StepY() { return Cell() + 110; }
+    // The bar on the right, for |rows| scrolled by |off| pixels.
+    static void DrawScroll(Canvas &c, s32 rows, s32 off);
+};
+
 // Over a grid, on the right: the search field, the button that clears it and the
 // filters. Of the three only the filters have a shortcut, X; up from the first row
 // gets to them, and touch does too.
 class GridBar {
     public:
-        static constexpr Box kField{1000, 116, 568, 60}, kClear{1424, 124, 136, 44}, kFilters{1584, 116, 288, 60};
+        static Box FieldBox()   { return {theme::Right() - 872, 116, 568, 60}; }
+        static Box ClearBox()   { return {theme::Right() - 448, 124, 136, 44}; }
+        static Box FiltersBox() { return {theme::Right() - 288, 116, 288, 60}; }
         enum class Action { None, Changed, Filters };  // Changed: the text is another
 
         const std::string &Text() const { return text_; }

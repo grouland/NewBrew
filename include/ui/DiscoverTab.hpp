@@ -27,10 +27,12 @@ class DiscoverTab : public Screen {
 
     private:
         static constexpr std::size_t kHighlights = 5, kMaxRails = 6, kMinItems = 4, kRailItems = 24;
-        static constexpr Box kPanel{48, 120, 1384, 520};
-        static constexpr Box kButton{96, 536, 300, 72};
-        static constexpr s32 kTopRailY = 672;
-        static constexpr Box ListBox(s32 i) { return {1456, 120 + 106 * i, 416, 96}; }
+        // The highlight takes the height that the page has to spare.
+        static s32 PanelH()    { return theme::Bottom() - 496; }
+        static Box PanelBox()  { return {48, 120, theme::Right() - 488, PanelH()}; }
+        static Box ButtonBox() { return {96, PanelH() + 16, 300, 72}; }
+        static s32 TopRailY()  { return PanelH() + 152; }
+        static Box ListBox(s32 i) { const s32 h = (PanelH() - 40) / 5; return {theme::Right() - 416, 120 + (h + 10) * i, 416, h}; }
         static constexpr s32 RailY(s32 i) { return 120 + 372 * i; }
 
         static constexpr double kSlideTime = 7;  // seconds of each highlight

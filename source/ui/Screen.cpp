@@ -156,11 +156,11 @@ void Dialog::Draw(Canvas &c) {
 }
 
 void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button, bool focused) {
-    c.TextCenter(kMargin, 400, kRight - kMargin, 61, title, kTitle, kText);
+    c.TextCenter(kMargin, 400, Right() - kMargin, 61, title, kTitle, kText);
     const auto lines = c.Wrap(text, kBody, 1100, 2).lines;
     for(std::size_t i = 0; i < lines.size(); ++i)
-        c.TextCenter(410, 476 + 41 * static_cast<s32>(i), 1100, 41, lines[i], kBody, kText2);
-    if(!button.empty()) DrawButton(c, kMessageButton, button, ButtonStyle::Primary, focused);
+        c.TextCenter((kMargin + Right()) / 2 - 550, 476 + 41 * static_cast<s32>(i), 1100, 41, lines[i], kBody, kText2);
+    if(!button.empty()) DrawButton(c, MessageButton(), button, ButtonStyle::Primary, focused);
 }
 
 void Rail::Draw(Canvas &c, CoverStore &covers, s32 y0, bool focused, const std::string &empty_text) const {
@@ -227,6 +227,13 @@ const char *SortKey(SortBy s) {
     }
 }
 
+void Grid::DrawScroll(Canvas &c, s32 rows, s32 off) {
+    if(rows <= kRows) return;
+    const s32 x = Right() + 16, all = Bottom() - kY - 8, h = std::max(48, all * kRows / rows), end = (rows - kRows) * StepY();
+    c.RoundRect(x, kY, 6, all, 3, {255, 255, 255, 28});
+    c.RoundRect(x, kY + (all - h) * std::min(off, end) / end, 6, h, 3, kText2);
+}
+
 // ---- Bar over a grid --------------------------------------------------------------
 
 void GridBar::SetText(const std::string &text) {
@@ -258,8 +265,8 @@ GridBar::Action GridBar::OnButton(u64 k) {
 }
 
 GridBar::Action GridBar::OnTap(s32 x, s32 y) {
-    if(!text_.empty() && kClear.Has(x, y)) return Use(Part::Clear);
-    return kField.Has(x, y) ? Use(Part::Field) : kFilters.Has(x, y) ? Use(Part::Filters) : Action::None;
+    if(!text_.empty() && ClearBox().Has(x, y)) return Use(Part::Clear);
+    return FieldBox().Has(x, y) ? Use(Part::Field) : FiltersBox().Has(x, y) ? Use(Part::Filters) : Action::None;
 }
 
 Hints GridBar::GetHints() const {
@@ -268,13 +275,14 @@ Hints GridBar::GetHints() const {
 
 void GridBar::Draw(Canvas &c, const std::string &filters, bool covered) const {
     const Part on = covered ? Part::None : focus_;
-    DrawTile(c, kField, kField.h / 2, on == Part::Field);
-    c.DrawIcon(Icon::Search, kField.x + 22, kField.y + 14, 32, kText2);
+    const Box field = FieldBox(), clear = ClearBox();
+    DrawTile(c, field, field.h / 2, on == Part::Field);
+    c.DrawIcon(Icon::Search, field.x + 22, field.y + 14, 32, kText2);
     if(!text_.empty()) {
-        c.TextFit(kField.x + 70, kField.y + 9, kClear.x - kField.x - 86, text_, kBody, kText);
-        DrawPill(c, kClear, tr("list.clear"), PillStyle::Action, on == Part::Clear);
+        c.TextFit(field.x + 70, field.y + 9, clear.x - field.x - 86, text_, kBody, kText);
+        DrawPill(c, clear, tr("list.clear"), PillStyle::Action, on == Part::Clear);
     }
-    DrawPill(c, kFilters, std::string(glyph::X) + "  " + filters, PillStyle::Action, on == Part::Filters);
+    DrawPill(c, FiltersBox(), std::string(glyph::X) + "  " + filters, PillStyle::Action, on == Part::Filters);
 }
 
 // ---- Panel of filters ---------------------------------------------------------------

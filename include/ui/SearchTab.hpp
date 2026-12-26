@@ -26,10 +26,10 @@ class SearchTab : public Screen {
         }
 
     private:
-        static constexpr Box kField{48, 120, 1824, 80};
+        static Box FieldBox() { return {48, 120, theme::Right() - 48, 80}; }
         static constexpr s32 kCols = 4, kMaxGenres = 24;
-        static constexpr Box GenreBox(s32 i) { return {48 + 462 * (i % kCols), 300 + 112 * (i / kCols), 438, 96}; }
-        static constexpr Box kClear{1688, 132, 152, 56};  // in the field, with something to clear
+        static Box GenreBox(s32 i) { const s32 w = (theme::Right() - 120) / kCols; return {48 + (w + 24) * (i % kCols), 300 + 112 * (i / kCols), w, 96}; }
+        static Box ClearBox() { return {theme::Right() - 184, 132, 152, 56}; }  // in the field, with something to clear
         // Two rows fit; the third comes up with the focus.
         static constexpr s32 kRailY = 232, kRailStep = 372;
         static constexpr s32 kOnField = -1, kOnClear = -2;

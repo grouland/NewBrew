@@ -39,7 +39,9 @@ class DetailsTab : public Screen {
         static constexpr Box kAction{48, 696, 480, 84};
         static constexpr Box kDlcs{48, 792, 230, 60}, kUpdates{298, 792, 230, 60};
         static constexpr Box kReader{360, 60, 1200, 960};
-        static constexpr s32 kTextX = 576, kTextW = 1296, kTextEnd = 961;
+        static constexpr s32 kTextX = 576;
+        static s32 TextW()   { return theme::Right() - kTextX; }
+        static s32 TextEnd() { return theme::Bottom() - 55; }
         static constexpr std::size_t kPageLines = 18;
         static constexpr std::size_t kMaxScreenshots = 6;
 

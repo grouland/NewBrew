@@ -27,6 +27,8 @@ constexpr s32 kDragStep = 200, kTapSlack = 24;
 constexpr double kToastTime = 3;
 constexpr int kSettled = 30;  // frames
 constexpr s32 kRepeatDelay = 24, kRepeatEvery = 6;
+constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.homebrew", "nav.library", "nav.search", "nav.downloads", "nav.settings"};
+constexpr Icon kIcons[] = {Icon::Discover, Icon::Games, Icon::Ports, Icon::Homebrew, Icon::Library, Icon::Search, Icon::Downloads, Icon::Settings};
 constexpr u64 kArrows = key::Up | key::Down | key::Left | key::Right;
 
 // Both sticks count as the D-pad.
@@ -42,7 +44,8 @@ u64 JoinSticks(u64 k) {
 u64 KeyOf(const std::string &g) {
     static const std::pair<const char *, u64> kKeys[] = {
         {glyph::A, key::A}, {glyph::B, key::B}, {glyph::X, key::X}, {glyph::Y, key::Y}, {glyph::ZL, key::ZL}, {glyph::ZR, key::ZR},
-        {glyph::L, HidNpadButton_L}, {glyph::R, HidNpadButton_R}, {glyph::Plus, HidNpadButton_Plus}, {glyph::Minus, HidNpadButton_Minus}};
+        {glyph::L, HidNpadButton_L}, {glyph::R, HidNpadButton_R}, {glyph::Plus, HidNpadButton_Plus}, {glyph::Minus, HidNpadButton_Minus},
+        {glyph::StickL, HidNpadButton_StickL}};
     for(const auto &[text, k] : kKeys) if(g == text) return k;
     return 0;
 }
@@ -80,6 +83,8 @@ Services MainLayout::Shared() {
     return {app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, &updater_, this};
 }
 
+bool MainLayout::Side() const { return app_->GetConfig()->side_menu; }
+
 // ---- Shell --------------------------------------------------------------------
 
 void MainLayout::GoTo(Tab tab) {
@@ -91,7 +96,9 @@ void MainLayout::GoTo(Tab tab) {
         return;
     }
     // From the side of the new tab.
-    Enter(tab > tab_ ? 56 : -56, 0);
+    const float from = tab > tab_ ? 56 : -56;
+    if(Side()) Enter(0, from);
+    else Enter(from, 0);
     previous_ = tab_;
     tab_ = tab;
     At(tab)->OnEnter();
@@ -157,7 +164,7 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
         update_stays_ = !update.empty() && update != "ok";
     }
     // The first frames are slow: a notice would be over before anyone saw it.
-    if(frames_ <= kSettled && ++frames_ == kSettled) updater_.Check(true);
+    if(frames_ <= kSettled && ++frames_ == kSettled) updater_.Check(app_->GetConfig()->beta_updates, true);
     if(!notices_.empty() && frames_ >= kSettled && motion::Now() - toast_start_ > kToastTime) {
         Toast(notices_.front());
         notices_.erase(notices_.begin());
@@ -197,6 +204,18 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
 void MainLayout::WatchUpdate() {
     using Updater = pinx::app::Updater;
     using State   = Updater::State;
+    // The user changed which versions count: what was found by the other choice, even
+    // if already downloaded, is not used, and the search starts again.
+    if(const bool beta = app_->GetConfig()->beta_updates; frames_ >= kSettled && (update_again_ || beta != updater_.Beta())) {
+        Updater::SetPending(false, {});
+        update_refused_ = false;
+        update_seen_    = State::Idle;
+        const State now = updater_.GetState();
+        update_again_ = now == State::Checking || now == State::Downloading;  // even if the choice goes back meanwhile
+        if(update_again_) updater_.Cancel();
+        else updater_.Check(beta);
+        return;
+    }
     // The rest, with the notes of the release, only when there is something to see.
     if(const State now = updater_.GetState(); now == update_seen_ && now != State::Available && now != State::Ready) return;
     const auto u = updater_.Get();
@@ -223,7 +242,9 @@ void MainLayout::OnButtons(u64 k) {
         else if(k & key::A) { exit_open_ = false; if(exit_yes_) ExitOrLaunch(); }
         return;
     }
-    if(k & HidNpadButton_Plus) { AskExit(); return; }
+    if(k & HidNpadButton_Plus) { menu_open_ = false; AskExit(); return; }
+    if(menu_open_) { OnMenu(k); return; }
+    if((k & HidNpadButton_StickL) && Side() && !Current().HasOverlay()) { ToggleMenu(); return; }
 
     if(!Current().HasOverlay()) {
         if(k & HidNpadButton_Minus) { GoTo(Tab::Downloads); return; }
@@ -234,6 +255,24 @@ void MainLayout::OnButtons(u64 k) {
         }
     }
     Current().OnButton(k);
+}
+
+void MainLayout::ToggleMenu() {
+    menu_open_ = !menu_open_;
+    menu_at_   = static_cast<s32>(tab_);
+}
+
+// While it is open the screen gets no buttons.
+void MainLayout::OnMenu(u64 k) {
+    if(k & (key::B | HidNpadButton_StickL)) menu_open_ = false;
+    else if(k & key::A) { menu_open_ = false; GoTo(static_cast<Tab>(menu_at_)); }
+    else if(k & HidNpadButton_Minus) { menu_open_ = false; GoTo(Tab::Downloads); }
+    else if(k & (HidNpadButton_L | HidNpadButton_R)) {
+        menu_at_ = (static_cast<s32>(tab_) + ((k & HidNpadButton_R) ? 1 : kTabCount - 1)) % kTabCount;
+        GoTo(static_cast<Tab>(menu_at_));
+    }
+    else if((k & key::Up) && menu_at_ > 0) --menu_at_;
+    else if((k & key::Down) && menu_at_ < kTabCount - 1) ++menu_at_;
 }
 
 void MainLayout::OnTouch(const pu::ui::TouchPoint &tp) {
@@ -249,7 +288,7 @@ void MainLayout::OnTouch(const pu::ui::TouchPoint &tp) {
         touch_y_ = tp.y;
         const s32 dx = touch_x0_ - tp.x, dy = touch_y0_ - tp.y;
         if(std::abs(dx) >= kTapSlack || std::abs(dy) >= kTapSlack) dragged_ = true;
-        if(!dragged_ || exit_open_) return;
+        if(!dragged_ || exit_open_ || menu_open_) return;
         const s32 sx = dx / kDragStep, sy = dy / kDragStep;
         if(sx != step_x_) { Current().OnDrag(sx - step_x_, 0); step_x_ = sx; }
         if(sy != step_y_) { Current().OnDrag(0, sy - step_y_); step_y_ = sy; }
@@ -266,13 +305,16 @@ void MainLayout::OnTap(s32 x, s32 y) {
         else if(kExitNo.Has(x, y) || !kDialog.Has(x, y)) exit_open_ = false;
         return;
     }
-    if(!Current().HasOverlay()) {
-        for(s32 i = 0; i < kTabCount; ++i) if(tab_box_[i].Has(x, y)) { GoTo(static_cast<Tab>(i)); return; }
+    if(Current().HasOverlay()) { Current().OnTap(x, y); return; }
+    for(s32 i = 0; i < kTabCount; ++i) if(tab_box_[i].Has(x, y)) { menu_open_ = false; GoTo(static_cast<Tab>(i)); return; }
+    if(Side()) {
+        const s32 w = menu_open_ ? kMenuW : kRailW;
+        if(y < kMenuTop && x < w + kArrow / 2 + 8) { ToggleMenu(); return; }
+        if(x < w) return;
     }
-    if(!Current().HasOverlay()) {
-        for(const auto &[box, k] : footer_) if(box.Has(x, y)) { OnButtons(k); return; }
-    }
-    Current().OnTap(x, y);
+    for(const auto &[box, k] : footer_) if(box.Has(x, y)) { OnButtons(k); return; }
+    if(menu_open_) { menu_open_ = false; return; }
+    Current().OnTap(x - current_page.dx, y - current_page.dy);
 }
 
 // ---- Exit ---------------------------------------------------------------------
@@ -340,17 +382,23 @@ void MainLayout::Exit() {
 void MainLayout::Draw(Canvas &c) {
     using namespace motion;
     Screen &screen = Current();
+    const bool side = Side();
+    current_page = side ? kBesideMenu : kUnderTitles;
+    const float open = side ? c.Hot(0x3E40, menu_open_) : 0;
     DrawAmbient(c);
     c.Capture();
     {
         const float t = EaseOut(Progress(page_start_, 0.42));
-        const Canvas::Layer page(c, t, (1 - t) * page_dx_, (1 - t) * page_dy_);
-        c.Clip(0, 96, kScreenW, kFooterY - 96);
+        const s32 left = side ? kRailW : 0, top = 96 + current_page.dy;
+        c.Clip(left, top, kScreenW - left, kFooterY - top);
+        const Canvas::Layer page(c, t, static_cast<float>(current_page.dx) + (1 - t) * page_dx_, static_cast<float>(current_page.dy) + (1 - t) * page_dy_);
         screen.Draw(c);
         c.Unclip();
     }
+    if(open > 0) c.Veil(open);
     DrawFooter(c);
-    DrawHeader(c);
+    if(side) DrawMenu(c, open);
+    else DrawHeader(c);
 
     if(screen.HasOverlay()) {
         if(!overlay_shown_) overlay_start_ = Now();
@@ -392,54 +440,111 @@ void MainLayout::DrawToast(Canvas &c) {
     if(age > kToastTime) return;
     const float in = EaseOut(Progress(toast_start_, 0.45)), out = Progress(toast_start_, 0.25, kToastTime - 0.25);
     c.Capture();
-    const Canvas::Layer slide(c, in * (1 - out), (1 - in) * 60 + out * out * 36);
+    const s32 dx = current_page.dx + Right() - 1872;  // against the right side of the page
+    const Canvas::Layer slide(c, in * (1 - out), static_cast<float>(dx) + (1 - in) * 60 + out * out * 36, static_cast<float>(current_page.dy));
     c.Shadow(1212, 108, 660, 72, 16, 24, 0.5f);
     c.Glass(1212, 108, 660, 72, 16, 0.6f);
     c.TextFit(1240, 124, 604, toast_, kSmall, kText);
     c.RoundRect(1228, 174, static_cast<s32>(628 * (1 - age / kToastTime)), 2, 1, kText2);
 }
 
+Canvas::Color MainLayout::TabColor(Canvas &c, s32 i) {
+    const float hot = c.Hot(0x7AB0 + static_cast<std::uint64_t>(i), i == static_cast<s32>(tab_));
+    auto color = kText2;
+    color.r = color.g = static_cast<u8>(motion::Lerp(kText2.r, kText.r, hot));
+    color.b = static_cast<u8>(motion::Lerp(kText2.b, kText.b, hot));
+    return color;
+}
+
+// A new version waits for the user: until it is in place.
+bool MainLayout::UpdateWaits() const {
+    return update_seen_ == pinx::app::Updater::State::Available || update_seen_ == pinx::app::Updater::State::Ready;
+}
+
+// How many downloads are not over yet.
+void MainLayout::DrawPending(Canvas &c, s32 x, s32 y) {
+    const std::size_t n = queue_.PendingCount();
+    if(n == 0) return;
+    c.RoundRect(x, y, 44, 40, 20, kText);
+    c.TextCenter(x, y, 44, 40, n > 9 ? "9+" : std::to_string(n), kSmall, kOnLight);
+}
+
+// |open| goes from the rail (0) to the whole menu (1).
+void MainLayout::DrawMenu(Canvas &c, float open) {
+    const s32 w = static_cast<s32>(motion::Lerp(kRailW, kMenuW, open));
+    c.Shadow(0, 0, w, kScreenH, 0, 60, 0.6f * open);
+    c.Glass(-40, -40, w + 40, kScreenH + 80, 28);
+    c.Clip(0, 0, w, kScreenH);
+    c.DrawIcon(Icon::Logo, 16, 24, 48, {255, 255, 255, 255});  // the only icon with its own colors
+    if(open > 0) {
+        const Canvas::Layer names(c, open);
+        c.Text(80, 23, "NewBrew", kHead, kText);
+    }
+
+    c.Glass(8, static_cast<s32>(pill_y_.To(static_cast<float>(MenuY(static_cast<s32>(tab_))), 16)), w - 16, 64, 20, 0.7f);
+    for(s32 i = 0; i < kTabCount; ++i) {
+        const s32 y = MenuY(i);
+        tab_box_[i] = {0, y, w, 64};
+        const auto color = TabColor(c, i);
+        c.DrawIcon(kIcons[i], 24, y + 16, 32, color);
+        if(open > 0) {
+            const Canvas::Layer names(c, open);
+            c.TextFit(80, y + 11, kMenuW - 80 - 32, tr(kLabels[i]), kBody, color);
+        }
+        if(menu_open_ && i == menu_at_) c.Focus(12, y + 4, w - 24, 56, 16);
+    }
+    if(UpdateWaits()) c.RoundRect(static_cast<s32>(motion::Lerp(52, kMenuW - 54, open)), MenuY(static_cast<s32>(Tab::Settings)) + static_cast<s32>(motion::Lerp(8, 25, open)), 14, 14, 7, kText);
+    const s32 y = MenuY(static_cast<s32>(Tab::Downloads));
+    DrawPending(c, static_cast<s32>(motion::Lerp(34, kMenuW - 76, open)), y + static_cast<s32>(motion::Lerp(-10, 12, open)));
+    if(const auto active = queue_.Active(); !active.empty() && active.front()->Overall() > 0)
+        c.Bar(20, y + 56, w - 40, 4, active.front()->Overall());
+    c.Unclip();
+    // On the edge, so that the logo stays in the column of the icons.
+    const s32 at = w - kArrow / 2, top = 48 - kArrow / 2;
+    c.RoundRect(at, top, kArrow, kArrow, kArrow / 2, kRaised);
+    c.Glass(at, top, kArrow, kArrow, kArrow / 2, 1);
+    c.DrawIcon(menu_open_ ? Icon::Collapse : Icon::Expand, at + 7, top + 7, kArrow - 14, kText);
+}
+
 void MainLayout::DrawHeader(Canvas &c) {
-    static constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.homebrew", "nav.library"};
-    static constexpr Icon kIcons[] = {Icon::Discover, Icon::Games, Icon::Ports, Icon::Homebrew, Icon::Library, Icon::Search, Icon::Downloads, Icon::Settings};
     c.DrawIcon(Icon::Logo, kMargin - 4, 22, 52, {255, 255, 255, 255});  // the only icon with its own colors
     s32 x = 104 + c.Text(104, 23, "NewBrew", kHead, kText) + 24;
     for(s32 i = 0; i < kLabeled; ++i) {
         tab_box_[i] = {x, 18, 68 + c.Width(tr(kLabels[i]), kBody) + 28, 60};
         x += tab_box_[i].w + 8;
     }
+    tab_box_[static_cast<s32>(Tab::Search)]    = {1608, 18, 64, 60};
+    tab_box_[static_cast<s32>(Tab::Downloads)] = {1688, 18, 112, 60};
+    tab_box_[static_cast<s32>(Tab::Settings)]  = {1808, 18, 64, 60};
     // One pill that slides to the current tab.
     Box now = tab_box_[static_cast<s32>(tab_)];
     if(tab_ == Tab::Downloads && queue_.PendingCount() == 0) now.w = 64;  // no counter
     c.Glass(static_cast<s32>(pill_x_.To(static_cast<float>(now.x), 16)), now.y, static_cast<s32>(pill_w_.To(static_cast<float>(now.w), 16)), now.h, now.h / 2, 0.7f);
     for(s32 i = 0; i < kTabCount; ++i) {
         const Box &b = tab_box_[i];
-        const float hot = c.Hot(0x7AB0 + static_cast<std::uint64_t>(i), i == static_cast<s32>(tab_));
-        auto color = kText2;
-        color.r = color.g = static_cast<u8>(motion::Lerp(kText2.r, kText.r, hot));
-        color.b = static_cast<u8>(motion::Lerp(kText2.b, kText.b, hot));
+        const auto color = TabColor(c, i);
         c.DrawIcon(kIcons[i], b.x + (i < kLabeled ? 24 : 16), 32, 32, color);
         if(i < kLabeled) c.Text(b.x + 68, 27, tr(kLabels[i]), kBody, color);
     }
 
-    // A new version waits for the user: until it is in place.
-    if(update_seen_ == pinx::app::Updater::State::Available || update_seen_ == pinx::app::Updater::State::Ready)
+    if(UpdateWaits())
         c.RoundRect(tab_box_[static_cast<s32>(Tab::Settings)].x + 44, 26, 14, 14, 7, kText);
 
-    const std::size_t n = queue_.PendingCount();
-    if(n == 0) return;
-    c.RoundRect(1746, 28, 44, 40, 20, kText);
-    c.TextCenter(1746, 28, 44, 40, n > 9 ? "9+" : std::to_string(n), kSmall, kOnLight);
+    if(queue_.PendingCount() == 0) return;
+    DrawPending(c, 1746, 28);
     const auto active = queue_.Active();
     if(!active.empty() && active.front()->Overall() > 0) c.Bar(1704, 72, 80, 4, active.front()->Overall());
 }
 
 void MainLayout::DrawFooter(Canvas &c) {
-    Hints hints = Current().GetHints();
+    Hints hints;
+    if(menu_open_) hints = {{glyph::A, tr("hints.open")}, {glyph::B, tr("hints.minimize")}};
+    else hints = Current().GetHints();
+    if(Side() && !menu_open_) hints.push_back({glyph::StickL, tr("hints.menu")});
     hints.push_back({std::string(glyph::L) + " " + glyph::R, tr("hints.tabs")});
     hints.push_back({glyph::Plus, tr("hints.exit")});
     footer_.clear();
-    s32 right = kRight;
+    s32 right = current_page.dx + Right();
     for(auto it = hints.rbegin(); it != hints.rend(); ++it) {
         const auto &[buttons, label] = *it;
         const s32 w = c.TextRight(right, 1030, buttons + "  " + label, kSmall, kText2), x = right - w;

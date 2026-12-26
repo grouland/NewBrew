@@ -188,6 +188,10 @@ Config Config::Load() {
             c.delete_after_install = j["delete_after_install"].get<bool>();
         if(j.contains("auto_update") && j["auto_update"].is_boolean())
             c.auto_update = j["auto_update"].get<bool>();
+        if(j.contains("beta_updates") && j["beta_updates"].is_boolean())
+            c.beta_updates = j["beta_updates"].get<bool>();
+        if(j.contains("side_menu") && j["side_menu"].is_boolean())
+            c.side_menu = j["side_menu"].get<bool>();
         c.discover = TextField(j, "discover");
         if(j.contains("language") && j["language"].is_string())
             c.language = j["language"].get<std::string>();
@@ -211,6 +215,8 @@ bool Config::Save() const {
     j["install_to_nand"] = install_to_nand;
     j["delete_after_install"] = delete_after_install;
     j["auto_update"]     = auto_update;
+    j["beta_updates"]    = beta_updates;
+    j["side_menu"]       = side_menu;
     j["language"]        = language;
     if(!discover.empty()) j["discover"] = discover;
 

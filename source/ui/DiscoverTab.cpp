@@ -212,9 +212,9 @@ void DiscoverTab::OnButton(u64 k) {
 void DiscoverTab::OnTap(s32 x, s32 y) {
     if(panel_.Open()) { panel_.OnTap(x, y); return; }
     if(Loading()) return;
-    if(highlights_.empty()) { if(kMessageButton.Has(x, y)) MessageAction(); return; }
+    if(highlights_.empty()) { if(MessageButton().Has(x, y)) MessageAction(); return; }
     if(stay_top_) {
-        if(kPanel.Has(x, y)) { area_ = Area::Button; sv_.shell->OpenDetails(highlights_[shown_]); return; }
+        if(PanelBox().Has(x, y)) { area_ = Area::Button; sv_.shell->OpenDetails(highlights_[shown_]); return; }
         for(s32 i = 0; i < static_cast<s32>(highlights_.size()); ++i) {
             if(!ListBox(i).Has(x, y)) continue;
             area_  = Area::List;
@@ -223,12 +223,12 @@ void DiscoverTab::OnTap(s32 x, s32 y) {
             return;
         }
         if(rails_.empty()) return;
-        if(const EntryRef e = rails_[0].Hit(kTopRailY, x, y)) { area_ = Area::Rails; rail_ = 0; sv_.shell->OpenDetails(e); }
+        if(const EntryRef e = rails_[0].Hit(TopRailY(), x, y)) { area_ = Area::Rails; rail_ = 0; sv_.shell->OpenDetails(e); }
         return;
     }
     const s32 first = FirstRail();
     for(s32 i = 0; i < 3 && first + i < static_cast<s32>(rails_.size()); ++i) {
-        if(y >= kFooterY) return;
+        if(y >= Bottom()) return;
         if(const EntryRef e = rails_[first + i].Hit(RailY(i), x, y)) {
             if(i < 2) rail_ = std::max(1, first + i);
             sv_.shell->OpenDetails(e);
@@ -265,22 +265,24 @@ Hints DiscoverTab::GetHints() const {
 // out of it on the right.
 void DiscoverTab::DrawArt(Canvas &c, const Entry &e, float alpha) {
     if(alpha <= 0) return;
+    const Box panel = PanelBox();
     const float ready = sv_.covers->Fade(e.icon_url, CoverStore::Size::Blur);
-    if(SDL_Texture *blur = BlurOf(*sv_.covers, e.icon_url)) c.Image(blur, kPanel.x, kPanel.y, kPanel.w, kPanel.h, 20, alpha * ready);
+    if(SDL_Texture *blur = BlurOf(*sv_.covers, e.icon_url)) c.Image(blur, panel.x, panel.y, panel.w, panel.h, 20, alpha * ready);
     SDL_Texture *tex = sv_.covers->Get(e.icon_url, CoverStore::Size::Large);
     float fade = sv_.covers->Fade(e.icon_url, CoverStore::Size::Large);
     if(!tex) { tex = sv_.covers->Get(e.icon_url, CoverStore::Size::Thumb); fade = sv_.covers->Fade(e.icon_url, CoverStore::Size::Thumb); }
-    c.ImageFadeLeft(tex, kPanel.x + kPanel.w - 640, kPanel.y, 640, kPanel.h, 20, 0.42f, alpha * fade);
+    c.ImageFadeLeft(tex, panel.x + panel.w - 640, panel.y, 640, panel.h, 20, 0.42f, alpha * fade);
 }
 
 void DiscoverTab::DrawTop(Canvas &c) {
     using namespace motion;
     const EntryRef &e = highlights_[shown_];
-    c.Glass(kPanel.x, kPanel.y, kPanel.w, kPanel.h, 20);
+    const Box panel = PanelBox();
+    c.Glass(panel.x, panel.y, panel.w, panel.h, 20);
     const float t = EaseInOut(Progress(art_start_, 0.6));
     if(old_art_ && t < 1) DrawArt(c, *old_art_, 1);
     if(art_) DrawArt(c, *art_, old_art_ ? t : 1);
-    c.FadeRight(kPanel.x, kPanel.y, 1060, kPanel.h, 20, {0, 0, 0, 225});
+    c.FadeRight(panel.x, panel.y, 1060, panel.h, 20, {0, 0, 0, 225});
     c.Capture();
 
     {
@@ -299,27 +301,28 @@ void DiscoverTab::DrawTop(Canvas &c) {
             e->size ? pinx::app::HumanSize(e->size) : "", e->publisher}), kSmall, kText2);
     }
     { const Canvas::Layer rise = Rise(c, art_start_, 3, 18); c.TextWrap(96, y + 46, 720, 3, e->description, kSmall, kText); }
-    DrawButton(c, kButton, tr("discover.view"), ButtonStyle::Primary, area_ == Area::Button);
+    DrawButton(c, ButtonBox(), tr("discover.view"), ButtonStyle::Primary, area_ == Area::Button);
 
     for(s32 i = 0; i < static_cast<s32>(highlights_.size()); ++i) {
         const Entry &item = *highlights_[i];
         const Box b = ListBox(i);
         const bool on = area_ == Area::List && i == shown_;
         if(i == shown_) DrawTile(c, b, 18, on);
-        DrawCover(c, *sv_.covers, item, {1468, b.y + 12, 72, 72}, 10);
+        DrawCover(c, *sv_.covers, item, {b.x + 12, b.y + (b.h - 72) / 2, 72, 72}, 10);
         const s32 lines = static_cast<s32>(c.Wrap(item.name, kSmall, 300, 2).lines.size());
-        c.TextWrap(1556, b.y + (92 - 37 * lines) / 2, 300, 2, item.name, kSmall, i == shown_ ? kText : kText2);
-        if(i == shown_ && area_ != Area::List) c.Bar(1476, b.y + 89, 376, 3, slide_ / kSlideTime);
+        c.TextWrap(b.x + 100, b.y + (b.h - 4 - 37 * lines) / 2, 300, 2, item.name, kSmall, i == shown_ ? kText : kText2);
+        if(i == shown_ && area_ != Area::List) c.Bar(b.x + 20, b.y + b.h - 7, 376, 3, slide_ / kSlideTime);
     }
 }
 
 void DiscoverTab::Draw(Canvas &c) {
     if(Loading()) {
-        c.Skeleton(kPanel.x, kPanel.y, kPanel.w, kPanel.h, 20);
+        const Box panel = PanelBox();
+        c.Skeleton(panel.x, panel.y, panel.w, panel.h, 20);
         c.Text(96, 168, tr("browse.loading"), kSmall, kText2);
         for(s32 i = 0; i < 5; ++i) { const Box b = ListBox(i); c.Skeleton(b.x, b.y, b.w, b.h, 18); }
         for(s32 i = 0; i < 8; ++i)
-            c.Skeleton(kMargin + i * Rail::kStep, kTopRailY + Rail::kCoverDy, Rail::kSize, Rail::kSize, 14);
+            c.Skeleton(kMargin + i * Rail::kStep, TopRailY() + Rail::kCoverDy, Rail::kSize, Rail::kSize, 14);
         return;
     }
     if(highlights_.empty()) {
@@ -334,17 +337,17 @@ void DiscoverTab::Draw(Canvas &c) {
         return;
     }
     // Highlight and rows are one long page that slides.
-    const s32 y0 = static_cast<s32>(scroll_.To(static_cast<float>(stay_top_ ? kTopRailY : RailY(0) - 372 * FirstRail()), 11));
+    const s32 y0 = static_cast<s32>(scroll_.To(static_cast<float>(stay_top_ ? TopRailY() : RailY(0) - 372 * FirstRail()), 11));
     if(y0 > RailY(0) - 372) {
-        const float gone = static_cast<float>(kTopRailY - y0) / 420;
-        const Canvas::Layer away(c, 1 - gone, 0, static_cast<float>(y0 - kTopRailY));
+        const float gone = static_cast<float>(TopRailY() - y0) / 420;
+        const Canvas::Layer away(c, 1 - gone, 0, static_cast<float>(y0 - TopRailY()));
         if(gone < 1) DrawTop(c);
     }
     for(s32 i = 0; i < static_cast<s32>(rails_.size()); ++i) {
         const s32 y = y0 + 372 * i;
-        if(y > -300 && y < kFooterY) rails_[i].Draw(c, *sv_.covers, y, area_ == Area::Rails && i == rail_);
+        if(y > -300 && y < Bottom()) rails_[i].Draw(c, *sv_.covers, y, area_ == Area::Rails && i == rail_);
     }
-    if(!stay_top_) c.FadeDown(0, kFooterY - 48, kScreenW, 48, kBg);
+    if(!stay_top_) c.FadeDown(0, Bottom() - 48, kScreenW, 48, kBg);
 }
 
 }

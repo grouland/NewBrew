@@ -57,7 +57,7 @@ void SettingsTab::SelectSection(s32 i) {
     i = std::clamp<s32>(i, 0, SectionCount - 1);
     if(i == section_) return;
     section_  = i;
-    option_   = i == Update ? 1 : 0;  // the button, which is what most come for
+    option_   = i == Update ? kUpdateOption : 0;  // the button, which is what most come for
     inside_   = false;
     panel_at_ = motion::Now();
 }
@@ -96,9 +96,16 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
         }
         out.push_back({Kind::Switch, tr("settings.delete_after"), tr("settings.delete_after_help"), "", cfg.delete_after_install,
                        [this] { sv_.config->delete_after_install = !sv_.config->delete_after_install; Save(); }});
+    } else if(section_ == Themes) {
+        for(const bool side : {false, true})
+            out.push_back({Kind::Choice, tr(side ? "settings.menu_side" : "settings.menu_titles"), tr(side ? "settings.menu_side_help" : "settings.menu_titles_help"), "", cfg.side_menu == side,
+                           [this, side] { sv_.config->side_menu = side; Save(); }});
     } else if(section_ == Update) {
         out.push_back({Kind::Switch, tr("update.auto"), tr("update.auto_help"), "", cfg.auto_update,
                        [this] { sv_.config->auto_update = !sv_.config->auto_update; Save(); }});
+        // MainLayout sees the change and looks again.
+        out.push_back({Kind::Switch, tr("update.beta"), tr("update.beta_help"), "", cfg.beta_updates,
+                       [this] { sv_.config->beta_updates = !sv_.config->beta_updates; Save(); }});
     } else if(section_ == Language) {
         for(const char *lang : {"pt-BR", "en-US"}) {
             const bool pt = lang[0] == 'p';
@@ -124,8 +131,8 @@ void SettingsTab::ActUpdate() {
         case Updater::State::Available:   sv_.updater->Download(); break;
         case Updater::State::Downloading: sv_.updater->Cancel(); break;
         case Updater::State::Ready:       sv_.shell->ApplyUpdate(); break;
-        case Updater::State::Failed:      if(u.version.empty()) sv_.updater->Check(); else sv_.updater->Download(); break;
-        default:                          sv_.updater->Check(); break;
+        case Updater::State::Failed:      if(u.version.empty()) sv_.updater->Check(sv_.config->beta_updates); else sv_.updater->Download(); break;
+        default:                          sv_.updater->Check(sv_.config->beta_updates); break;
     }
 }
 
@@ -368,7 +375,7 @@ void SettingsTab::OnTap(s32 x, s32 y) {
         return;
     }
     if(draft_) {
-        if(kSave.Has(x, y)) { SaveForm(); return; }
+        if(SaveBox().Has(x, y)) { SaveForm(); return; }
         for(s32 i = 0; i < FieldCount; ++i) {
             if(!FieldBox(i).Has(x, y)) continue;
             field_ = i;
@@ -388,7 +395,7 @@ void SettingsTab::OnTap(s32 x, s32 y) {
         return;
     }
     for(s32 i = 0; i < SectionCount; ++i) if(SectionBox(i).Has(x, y)) { SelectSection(i); inside_ = false; return; }
-    if(section_ == Update && kUpdateButton.Has(x, y)) { inside_ = true; option_ = 1; Act(); return; }
+    if(section_ == Update && kUpdateButton.Has(x, y)) { inside_ = true; option_ = kUpdateOption; Act(); return; }
     const s32 n = static_cast<s32>(Options().size());
     for(s32 i = 0; i < n; ++i) {
         if(!OptionBox(i).Has(x, y)) continue;
@@ -458,7 +465,7 @@ void SettingsTab::Draw(Canvas &c) {
     if(list_) { DrawList(c); return; }
     static constexpr struct { const char *name; Icon icon; } kSections[SectionCount] = {
         {"settings.sec_stores", Icon::Library}, {"settings.sec_downloads", Icon::Downloads}, {"settings.sec_language", Icon::Settings},
-        {"settings.sec_update", Icon::Discover}, {"settings.sec_about", Icon::Logo}};
+        {"settings.sec_themes", Icon::Themes}, {"settings.sec_update", Icon::Discover}, {"settings.sec_about", Icon::Logo}};
     c.Text(48, 116, tr("nav.settings"), kTitle, kText);
     for(s32 i = 0; i < SectionCount; ++i) {
         const Box b = SectionBox(i);
@@ -477,14 +484,14 @@ void SettingsTab::Draw(Canvas &c) {
 void SettingsTab::DrawPanel(Canvas &c) {
     static constexpr const char *kTitles[SectionCount][2] = {
         {"settings.sec_stores", "settings.stores_text"}, {"settings.dest_title", "settings.dest_text"}, {"settings.sec_language", "settings.language_help"},
-        {"settings.sec_update", "update.text"}, {"settings.sec_about", "settings.about_text"}};
+        {"settings.sec_themes", "settings.themes_text"}, {"settings.sec_update", "update.text"}, {"settings.sec_about", "settings.about_text"}};
     const float t = motion::EaseOut(motion::Progress(panel_at_, 0.32));
     const Canvas::Layer slide(c, t, (1 - t) * 40, 0);
-    c.TextFit(kPanelX, 196, 1356, tr(kTitles[section_][0]), kHead, kText);
-    c.TextFit(kPanelX, 250, 1356, tr(kTitles[section_][1]), kSmall, kText2);
+    c.TextFit(kPanelX, 196, PanelW(), tr(kTitles[section_][0]), kHead, kText);
+    c.TextFit(kPanelX, 250, PanelW(), tr(kTitles[section_][1]), kSmall, kText2);
     if(section_ == Update) DrawUpdate(c, kUpdateY);
     if(section_ == About) { DrawAbout(c, 312); return; }
-    if(section_ == Stores) c.TextWrap(kPanelX, 832, 1356, 4, tr("notice.short"), kSmall, kText2);
+    if(section_ == Stores) c.TextWrap(kPanelX, 832, PanelW(), 4, tr("notice.short"), kSmall, kText2);
 
     const auto all = Options();
     for(s32 i = 0; i < static_cast<s32>(all.size()); ++i) {
@@ -500,7 +507,7 @@ void SettingsTab::DrawPanel(Canvas &c) {
             x += 68;
         } else if(o.kind == Option::Kind::Switch) {
             right -= 88;
-            const float on = c.Hot(0x5E77 + static_cast<std::uint64_t>(section_), o.on);
+            const float on = c.Hot(0x5E77 + static_cast<std::uint64_t>(section_ * 16 + i), o.on);
             c.RoundRect(right, b.y + 32, 88, 48, 24, o.on ? kText : kText3);
             c.RoundRect(right + 5 + static_cast<s32>(40 * on), b.y + 37, 38, 38, 19, o.on ? kOnLight : kRaised);
             right -= 24;
@@ -529,35 +536,40 @@ void SettingsTab::DrawUpdate(Canvas &c, s32 y) {
         line  = tr(kWhy[static_cast<s32>(u.problem)]);
         color = kErr;
     }
-    c.TextFit(kPanelX, y, 1356, line, kBody, color);
+    c.TextFit(kPanelX, y, PanelW(), line, kBody, color);
     const Box &b = kUpdateButton;
     DrawButton(c, b, UpdateLabel(u), u.state == State::Checking ? ButtonStyle::Disabled : u.state == State::Downloading ? ButtonStyle::Secondary : ButtonStyle::Primary, inside_ && OnUpdateButton() && u.state != State::Checking);
     std::string side;
     if(u.state == State::Available) side = pinx::app::HumanSize(u.size);
     else if(u.state == State::Downloading) side = pinx::app::HumanSize(u.done) + " / " + pinx::app::HumanSize(u.size);
     else if(u.state == State::Failed) side = u.detail;
-    c.TextFit(b.x + b.w + 32, b.y + 17, 1356 - b.w - 32, side, kSmall, kText2);
-    if(u.state == State::Downloading) c.Bar(kPanelX, y + 58, 1356, 12, u.size ? static_cast<double>(u.done) / static_cast<double>(u.size) : 0, true);
+    c.TextFit(b.x + b.w + 32, b.y + 17, PanelW() - b.w - 32, side, kSmall, kText2);
+    if(u.state == State::Downloading) c.Bar(kPanelX, y + 58, PanelW(), 12, u.size ? static_cast<double>(u.done) / static_cast<double>(u.size) : 0, true);
 
     if(u.version.empty()) {
-        c.TextWrap(kPanelX, y + 216, 1356, 3, tr("update.help"), kSmall, kText2);
+        c.TextWrap(kPanelX, y + 216, PanelW(), 3, tr("update.help"), kSmall, kText2);
         return;
     }
-    if(!Updater::KnowsSelf()) c.TextFit(kPanelX, y + 196, 1356, trf("update.where", {Updater::Target()}), kSmall, kWarn);
-    c.TextFit(kPanelX, y + 250, 1356, tr("update.news"), kSmall, kText3);
-    c.TextWrap(kPanelX, y + 294, 1356, 7, Notes(u), kSmall, kText2);
+    y += 200;
+    if(!Updater::KnowsSelf()) {
+        c.TextFit(kPanelX, y, PanelW(), trf("update.where", {Updater::Target()}), kSmall, kWarn);
+        y += 50;
+    }
+    c.TextFit(kPanelX, y, PanelW(), tr("update.news"), kSmall, kText3);
+    y += 42;
+    c.TextWrap(kPanelX, y, PanelW(), static_cast<std::size_t>((Bottom() - y) / 37), Notes(u), kSmall, kText2);
 }
 
 void SettingsTab::DrawAbout(Canvas &c, s32 y) {
-    const Box b{kPanelX, y, 1356, 400};
+    const Box b{kPanelX, y, PanelW(), 400};
     DrawTile(c, b, 18, false);
     c.DrawIcon(Icon::Logo, b.x + 40, b.y + 40, 128, {255, 255, 255, 255});
     c.Text(b.x + 208, b.y + 42, "NewBrew", kTitle, kText);
-    c.TextFit(b.x + 208, b.y + 108, 1100, trf("settings.version", {APP_VERSION}), kBody, kText2);
-    c.TextFit(b.x + 40, b.y + 212, 1276, tr("settings.about_help"), kBody, kText);
-    c.TextFit(b.x + 40, b.y + 264, 1276, tr("settings.about_license"), kSmall, kText2);
-    c.TextFit(b.x + 40, b.y + 312, 1276, "github.com/grouland/NewBrew", kSmall, kText2);
-    c.TextWrap(kPanelX, b.y + b.h + 32, 1356, 4, tr("notice.text"), kSmall, kText2);
+    c.TextFit(b.x + 208, b.y + 108, b.w - 256, trf("settings.version", {APP_VERSION}), kBody, kText2);
+    c.TextFit(b.x + 40, b.y + 212, b.w - 80, tr("settings.about_help"), kBody, kText);
+    c.TextFit(b.x + 40, b.y + 264, b.w - 80, tr("settings.about_license"), kSmall, kText2);
+    c.TextFit(b.x + 40, b.y + 312, b.w - 80, "github.com/grouland/NewBrew", kSmall, kText2);
+    c.TextWrap(kPanelX, b.y + b.h + 32, PanelW(), 4, tr("notice.text"), kSmall, kText2);
 }
 
 void SettingsTab::DrawList(Canvas &c) {
@@ -569,12 +581,12 @@ void SettingsTab::DrawList(Canvas &c) {
         const Canvas::Layer rise = Rise(c, shown_at_, r);
         DrawTile(c, b, 18, i == item_ && !HasOverlay());
         if(i == Items() - 1) {
-            c.TextFit(b.x + 32, b.y + 35, 1300, "+  " + tr("settings.add_catalog"), kBody, kText);
+            c.TextFit(b.x + 32, b.y + 35, b.w - 64, "+  " + tr("settings.add_catalog"), kBody, kText);
             continue;
         }
         const std::string id = Sources()[i].url;
         c.TextFit(b.x + 32, b.y + 14, 440, sv_.catalog->CatalogName(s, id), kBody, kText);
-        c.TextFit(b.x + 504, b.y + 16, 1040, id, kSmall, kText2);
+        c.TextFit(b.x + 504, b.y + 16, b.w - 784, id, kSmall, kText2);
         DrawPill(c, OptionsBox(r), std::string(glyph::Y) + "  " + tr("library.options"));
 
         const auto *part = sv_.catalog->Root(s, id);
@@ -593,7 +605,7 @@ void SettingsTab::DrawList(Canvas &c) {
                               part->folders.empty() ? "" : count(part->folders.size(), "list.folder_one", "list.folders"),
                               OneLine(part->message)});
         }
-        c.TextFit(b.x + 32, b.y + 59, 1512, status, kSmall, failed ? kErr : kText2);
+        c.TextFit(b.x + 32, b.y + 59, b.w - 312, status, kSmall, failed ? kErr : kText2);
     }
 }
 
@@ -602,7 +614,7 @@ void SettingsTab::DrawForm(Canvas &c) {
     c.Text(48, 116, tr(editing_ < 0 ? "settings.add_catalog" : "settings.edit_catalog"), kTitle, kText);
     std::string mask;
     if(!d.password.empty()) for(int i = 0; i < 8; ++i) mask += "\xE2\x80\xA2";  // says nothing about its length
-    DrawPill(c, kSave, std::string(glyph::X) + "  " + tr("settings.save"));
+    DrawPill(c, SaveBox(), std::string(glyph::X) + "  " + tr("settings.save"));
     const std::string none = tr("settings.optional");
     const struct { const char *name, *help; std::string value, empty; } rows[FieldCount] = {
         {"settings.protocol", "settings.protocol_help", address_.protocol, ""},
@@ -619,9 +631,9 @@ void SettingsTab::DrawForm(Canvas &c) {
         const Canvas::Layer rise = Rise(c, shown_at_, i);
         DrawTile(c, b, 18, i == field_ && !ask_.Open());
         c.TextFit(b.x + 32, b.y + 21, 250, tr(rows[i].name), kBody, kText);
-        c.TextFit(b.x + 300, b.y + 24, 760, tr(rows[i].help), kSmall, kText2);
         const bool empty = rows[i].value.empty();
-        c.TextRight(1840, b.y + 21, c.Fit(empty ? rows[i].empty : rows[i].value, kBody, 700), kBody, empty ? kText3 : kText);
+        const s32 value = c.TextRight(b.x + b.w - 32, b.y + 21, c.Fit(empty ? rows[i].empty : rows[i].value, kBody, 700), kBody, empty ? kText3 : kText);
+        c.TextFit(b.x + 300, b.y + 24, std::min(760, b.w - 300 - value - 56), tr(rows[i].help), kSmall, kText2);
     }
 }
 

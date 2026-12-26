@@ -26,8 +26,7 @@ class BrowseTab : public Screen {
         EntryRef Ambient() const override { return sel_ < static_cast<s32>(view_.size()) ? view_[sel_] : nullptr; }
 
     private:
-        static constexpr s32 kCols = 6, kRows = 2, kCell = 274;
-        static constexpr s32 kStepX = 310, kStepY = 384, kGridY = 208;
+        static constexpr s32 kCols = Grid::kCols, kRows = Grid::kRows, kGridY = Grid::kY;
 
         enum Page : s32 { Genres, Regions, Order };  // of the panel
 

@@ -160,13 +160,13 @@ void BrowseTab::OnTap(s32 x, s32 y) {
     if(panel_.Open()) { panel_.OnTap(x, y); return; }
     if(HasBar()) if(const auto a = bar_.OnTap(x, y); a != GridBar::Action::None) { OnBar(a); return; }
     if(ShowsMessage()) {
-        if(kMessageButton.Has(x, y)) MessageAction();
+        if(MessageButton().Has(x, y)) MessageAction();
         return;
     }
     if(view_.empty()) return;
-    if(x < kMargin || y < kGridY || y >= kFooterY) return;
-    const s32 col = (x - kMargin) / kStepX, row = (y - kGridY) / kStepY;
-    if(col < kCols && (x - kMargin) % kStepX < kCell) { bar_.Leave(); Activate((top_ + row) * kCols + col); }
+    if(x < kMargin || y < kGridY || y >= Bottom()) return;
+    const s32 col = (x - kMargin) / Grid::StepX(), row = (y - kGridY) / Grid::StepY();
+    if(col < kCols && (x - kMargin) % Grid::StepX() < Grid::Cell()) { bar_.Leave(); Activate((top_ + row) * kCols + col); }
 }
 
 void BrowseTab::OnDrag(s32, s32 dy) {
@@ -198,7 +198,7 @@ void BrowseTab::Draw(Canvas &c) {
     if(l.state == State::Loading) {
         c.Text(x, 122, tr("browse.loading"), kHead, kText2);
         for(s32 i = 0; i < kCols * 3; ++i)
-            c.Skeleton(kMargin + i % kCols * kStepX, kGridY + i / kCols * kStepY, kCell, kCell, 14);
+            c.Skeleton(kMargin + i % kCols * Grid::StepX(), kGridY + i / kCols * Grid::StepY(), Grid::Cell(), Grid::Cell(), 14);
         return;
     }
     if(HasBar()) {
@@ -223,22 +223,22 @@ void BrowseTab::Draw(Canvas &c) {
     if(l.loading > 0) count = JoinDot({count, tr("browse.loading")});
     else if(l.failed > 0)
         count = JoinDot({count, l.failed == 1 ? tr("list.failed_one") : trf("list.failed", {std::to_string(l.failed)})});
-    c.TextFit(x, 122, GridBar::kField.x - x - 16, count, kHead, kText2);
+    c.TextFit(x, 122, GridBar::FieldBox().x - x - 16, count, kHead, kText2);
 
     const s32 n = static_cast<s32>(view_.size());
-    const s32 off = static_cast<s32>(scroll_.To(static_cast<float>(top_ * kStepY), 24));
-    const s32 from = std::max(0, off - 140) / kStepY * kCols, to = std::min(n, ((off + kFooterY - kGridY) / kStepY + 1) * kCols);
-    c.Clip(0, 188, kScreenW, kFooterY - 188);
+    const s32 off = static_cast<s32>(scroll_.To(static_cast<float>(top_ * Grid::StepY()), 24));
+    const s32 from = std::max(0, off - 140) / Grid::StepY() * kCols, to = std::min(n, ((off + Bottom() - kGridY) / Grid::StepY() + 1) * kCols);
+    c.Clip(0, 188, kScreenW, Bottom() - 188);
     // The focused one last: it covers its neighbors.
     for(const bool front : {false, true}) for(s32 i = from; i < to; ++i) {
         const Entry &e = *view_[i];
-        const s32 cx = kMargin + i % kCols * kStepX, cy = kGridY + i / kCols * kStepY;
+        const s32 cx = kMargin + i % kCols * Grid::StepX(), cy = kGridY + i / kCols * Grid::StepY();
         const bool on = i == sel_ && !panel_.Open() && !bar_.Focused();
         if(on != front) continue;
         // On arrival the cards come one after the other.
         const Canvas::Layer rise = Rise(c, shown_at_, std::min((i - from) % kCols + (i - from) / kCols * 2, 9));
         const Canvas::Layer scroll(c, 1, 0, static_cast<float>(-off));
-        DrawCard(c, *sv_.covers, e, {cx, cy, kCell, kCell}, 14, on);
+        DrawCard(c, *sv_.covers, e, {cx, cy, Grid::Cell(), Grid::Cell()}, 14, on);
 
         if(!e.is_directory) {
             const TransferRef t = sv_.queue->Find(e);
@@ -246,28 +246,23 @@ void BrowseTab::Draw(Canvas &c) {
                 : t->state == Transfer::State::Done ? tr(t->Installed() ? "badge.installed" : "badge.downloaded") : "";
             if(!badge.empty()) DrawBadge(c, cx, cy, badge);
         }
-        if(on) c.TextSlide(cx, cy + 282, kCell, e.name, kSmall, kText);
-        else c.TextFit(cx, cy + 282, kCell, e.name, kSmall, kText);
+        if(on) c.TextSlide(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
+        else c.TextFit(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
         std::string first = e.is_directory ? tr("list.folder")
             : source_ == Source::Ports ? e.ported_from : e.genres.empty() ? "" : e.genres.front();
         const std::string size = e.size ? pinx::app::HumanSize(e.size) : "";
         if(first.empty() && size.empty())
             for(const char ch : e.format) first += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         // A long genre is cut, never the size.
-        if(!first.empty() && !size.empty()) first = c.Fit(first, kSmall, kCell - c.Width(" · " + size, kSmall));
-        c.Text(cx, cy + 319, JoinDot({first, size}), kSmall, kText2);
+        if(!first.empty() && !size.empty()) first = c.Fit(first, kSmall, Grid::Cell() - c.Width(" · " + size, kSmall));
+        c.Text(cx, cy + Grid::Cell() + 45, JoinDot({first, size}), kSmall, kText2);
     }
-    c.FadeDown(0, kFooterY - 90, kScreenW, 90, kBg);
+    c.FadeDown(0, Bottom() - 90, kScreenW, 90, kBg);
     c.Unclip();
     // The next row is asked last, so it is ready when the user scrolls.
     for(s32 i = to; i < std::min(n, to + kCols); ++i) sv_.covers->Get(view_[i]->icon_url, CoverStore::Size::Thumb);
 
-    const s32 rows = (n + kCols - 1) / kCols;
-    if(rows > kRows) {
-        c.RoundRect(1888, kGridY, 6, 800, 3, {255, 255, 255, 28});
-        const s32 h = std::max(48, 800 * kRows / rows);
-        c.RoundRect(1888, kGridY + (800 - h) * std::min(off, (rows - kRows) * kStepY) / ((rows - kRows) * kStepY), 6, h, 3, kText2);
-    }
+    Grid::DrawScroll(c, (n + kCols - 1) / kCols, off);
 }
 
 // ---- Filters --------------------------------------------------------------------

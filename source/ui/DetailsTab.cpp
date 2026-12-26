@@ -423,7 +423,7 @@ void DetailsTab::OnTap(s32 x, s32 y) {
     else if(kAction.Has(x, y) && GetAction().what != Action::None) { focus_ = Focus::Action; Act(); }
     else if(HasAddOns() && kDlcs.Has(x, y)) { focus_ = Focus::Dlcs; ActivateFocus(); }
     else if(HasAddOns() && kUpdates.Has(x, y)) { focus_ = Focus::Updates; ActivateFocus(); }
-    else if(cut_ && x >= kTextX && y >= kCover.y && y < kFooterY) { reading_ = true; page_ = 0; }
+    else if(cut_ && x >= kTextX && y >= kCover.y && y < Bottom()) { reading_ = true; page_ = 0; }
 }
 
 void DetailsTab::OnDrag(s32 dx, s32 dy) {
@@ -474,8 +474,8 @@ void DetailsTab::Draw(Canvas &c) {
 
     { const Canvas::Layer rise = Rise(c, opened_, 1); c.Text(kTextX, 184, KindName(e.source), kSmall, kText2); }
     s32 y = 224;
-    const bool title_cut = c.Wrap(e.name, kHuge, kTextW, 2).cut;
-    { const Canvas::Layer rise = Rise(c, opened_, 2); y += 76 * c.TextWrap(kTextX, y, kTextW, 2, e.name, kHuge, kText) + 16; }
+    const bool title_cut = c.Wrap(e.name, kHuge, TextW(), 2).cut;
+    { const Canvas::Layer rise = Rise(c, opened_, 2); y += 76 * c.TextWrap(kTextX, y, TextW(), 2, e.name, kHuge, kText) + 16; }
 
     std::string from;
     for(const auto &o : e.options) {
@@ -491,24 +491,24 @@ void DetailsTab::Draw(Canvas &c) {
     for(const auto &[label, value] : facts) {
         if(value.empty()) continue;
         const Canvas::Layer rise = Rise(c, opened_, 3 + n / 2);
-        const s32 x = n % 2 ? 1232 : kTextX, fy = y + n / 2 * 44;
+        const s32 x = n % 2 ? kTextX + TextW() / 2 + 8 : kTextX, fy = y + n / 2 * 44;
         c.TextFit(x, fy, 210, tr(label), kSmall, kText3);
-        c.TextFit(x + 220, fy, 400, value, kSmall, kText);
+        c.TextFit(x + 220, fy, TextW() / 2 - 248, value, kSmall, kText);
         ++n;
     }
     y += (n + 1) / 2 * 44 + 24;
 
     const s32 notes_h = e.notes.empty() ? 0 : 20 + 37 * 4;
-    const std::size_t lines = static_cast<std::size_t>(std::max(1, (kTextEnd - y - notes_h) / 41));
+    const std::size_t lines = static_cast<std::size_t>(std::max(1, (TextEnd() - y - notes_h) / 41));
     const std::string &desc = e.description.empty() ? tr("details.no_description") : e.description;
-    cut_ = title_cut || c.Wrap(desc, kBody, kTextW, lines).cut;
+    cut_ = title_cut || c.Wrap(desc, kBody, TextW(), lines).cut;
     const Canvas::Layer rise = Rise(c, opened_, 7);
-    y += 41 * c.TextWrap(kTextX, y, kTextW, lines, desc, kBody, e.description.empty() ? kText2 : kText);
+    y += 41 * c.TextWrap(kTextX, y, TextW(), lines, desc, kBody, e.description.empty() ? kText2 : kText);
     if(!e.notes.empty()) {
         y += 20;
         c.Text(kTextX, y, tr("details.notes"), kSmall, kText3);
-        cut_ = cut_ || c.Wrap(e.notes, kSmall, kTextW, 3).cut;
-        c.TextWrap(kTextX, y + 37, kTextW, 3, e.notes, kSmall, kText2);
+        cut_ = cut_ || c.Wrap(e.notes, kSmall, TextW(), 3).cut;
+        c.TextWrap(kTextX, y + 37, TextW(), 3, e.notes, kSmall, kText2);
     }
 }
 

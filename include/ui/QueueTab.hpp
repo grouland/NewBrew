@@ -24,8 +24,13 @@ class QueueTab : public Screen {
         EntryRef Ambient() const override { return active_.empty() ? nullptr : active_[Target()]->entry; }
 
     private:
-        static constexpr s32 kCardH = 240, kCardStep = 256, kCardW = 1352;
+        static constexpr s32 kCardH = 240, kCardStep = 256;
         static constexpr s32 kRowStep = 96, kRowH = 88;
+        // The cards and rows, their text, and the column on the right.
+        static constexpr s32 kTextX = 288, kSideW = 440;
+        static s32 CardW()     { return theme::Right() - 520; }
+        static s32 TextRight() { return theme::Right() - 496; }
+        static s32 SideX()     { return theme::Right() - kSideW; }
 
         enum class Area { Card, Pills, Rows };
 
@@ -46,11 +51,11 @@ class QueueTab : public Screen {
         s32 Cards() const { return active_.size() > 1 ? 2 : 1; }
         s32 PillsY() const { return 200 + kCardStep * Cards(); }
         s32 RowsY() const { return PillsY() + 76; }
-        s32 VisibleRows() const { return Cards() > 1 ? 2 : 5; }
-        Box CardBox(s32 i) const { return {48, 200 + kCardStep * i, kCardW, kCardH}; }
-        Box CancelBox(s32 i) const { return {1136, 224 + kCardStep * i, 240, 64}; }
+        s32 VisibleRows() const { return (theme::Bottom() - RowsY() + 8) / kRowStep; }
+        Box CardBox(s32 i) const { return {48, 200 + kCardStep * i, CardW(), kCardH}; }
+        Box CancelBox(s32 i) const { return {TextRight() - 240, 224 + kCardStep * i, 240, 64}; }
         Box PillBox(s32 i) const { return {48 + 316 * i, PillsY(), 300, 60}; }
-        Box RowBox(s32 i) const { return {48, RowsY() + kRowStep * i, kCardW, kRowH}; }
+        Box RowBox(s32 i) const { return {48, RowsY() + kRowStep * i, CardW(), kRowH}; }
 
         s32  Rows() const { return static_cast<s32>(pill_ == kFiles ? files_.size() : rows_.size()); }
         void Refresh();

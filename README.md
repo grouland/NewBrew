@@ -87,10 +87,11 @@ sem cadastrar nada:
 
 O app avisa quando há uma versão nova. Vá até **Ajustes → Atualização** e aperte **A** em **Baixar a versão**.
 Se preferir, ligue a **Atualização automática**: a versão nova é baixada sozinha e já abre na próxima vez.
+Para receber também as versões de teste, ligue **Versões beta** (a partir da 1.6.1). Elas chegam antes, mas podem ter falhas.
 Suas lojas, a fila e os ajustes são mantidos.
 
 <p align="center">
-  <img src=".github/readme/instalar-3-atualizacao.jpg" alt="Ajustes, seção Atualização: a chave da atualização automática e o botão de verificar" width="70%">
+  <img src=".github/readme/instalar-3-atualizacao.jpg" alt="Ajustes, seção Atualização: as chaves da atualização automática e das versões beta e o botão de verificar" width="70%">
 </p>
 
 ## Controles

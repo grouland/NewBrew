@@ -13,7 +13,7 @@
 
 namespace pinx::ui {
 
-enum class Icon : s32 { Discover, Games, Ports, Search, Downloads, Settings, Check, Folder, Logo, Library, Homebrew };
+enum class Icon : s32 { Discover, Games, Ports, Search, Downloads, Settings, Check, Folder, Logo, Library, Homebrew, Themes, Expand, Collapse };
 
 // The only element of the layout: the whole interface is painted from its
 // OnRender. Plutonium's own Rectangle ignores the corner radius and its Image

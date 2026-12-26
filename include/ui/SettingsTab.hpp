@@ -26,11 +26,13 @@ class SettingsTab : public Screen {
 
     private:
         using Updater = pinx::app::Updater;
-        enum Section : s32 { Stores, Downloads, Language, Update, About, SectionCount };
+        enum Section : s32 { Stores, Downloads, Language, Themes, Update, About, SectionCount };
         static constexpr Box SectionBox(s32 i) { return {48, 200 + 100 * i, 420, 88}; }
         static constexpr s32 kPanelX = 516;
-        static constexpr Box OptionBox(s32 i) { return {kPanelX, 312 + 124 * i, 1356, 112}; }
-        static constexpr s32 kUpdateY = 448;  // under the switch
+        static s32 PanelW() { return theme::Right() - kPanelX; }
+        static Box OptionBox(s32 i) { return {kPanelX, 312 + 124 * i, PanelW(), 112}; }
+        static constexpr s32 kUpdateOption = 2;  // its button, after the switches
+        static constexpr s32 kUpdateY = 324 + 124 * kUpdateOption;
         static constexpr Box kUpdateButton{kPanelX, kUpdateY + 104, 560, 72};
 
         // A line of the panel: something to choose, to turn on or to open.
@@ -42,11 +44,11 @@ class SettingsTab : public Screen {
         };
 
         // List of catalogs
-        static constexpr Box RowBox(s32 i) { return {48, 200 + 124 * i, 1824, 112}; }
+        static Box RowBox(s32 i) { return {48, 200 + 124 * i, theme::Right() - 48, 112}; }
         static constexpr s32 kListRows = 6;
-        static constexpr Box OptionsBox(s32 i) { return {1624, 224 + 124 * i, 224, 64}; }
-        static constexpr Box FieldBox(s32 i) { return {48, 192 + 92 * i, 1824, 84}; }
-        static constexpr Box kSave{1640, 108, 232, 64};
+        static Box OptionsBox(s32 i) { return {theme::Right() - 248, 224 + 124 * i, 224, 64}; }
+        static Box FieldBox(s32 i) { return {48, 192 + 92 * i, theme::Right() - 48, 84}; }
+        static Box SaveBox() { return {theme::Right() - 232, 108, 232, 64}; }
         static constexpr Box kDialog{560, 380, 800, 320};
         static constexpr Box kYes{608, 596, 336, 72}, kNo{976, 596, 336, 72};
 
@@ -81,7 +83,7 @@ class SettingsTab : public Screen {
         std::vector<Option> Options();
         // The button of Update comes after its options.
         s32  Focusable() { return static_cast<s32>(Options().size()) + (section_ == Update ? 1 : 0); }
-        bool OnUpdateButton() const { return section_ == Update && option_ == 1; }
+        bool OnUpdateButton() const { return section_ == Update && option_ == kUpdateOption; }
         bool HasOptions() const { return section_ != About; }
         void SelectSection(s32 i);
         void Act();

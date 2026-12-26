@@ -1,5 +1,6 @@
 #include <app/Updater.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -20,7 +21,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr char kRelease[] = "https://api.github.com/repos/grouland/NewBrew/releases/latest";
+constexpr char kStable[]  = "https://api.github.com/repos/grouland/NewBrew/releases/latest";  // never a pre-release
+constexpr char kEvery[]   = "https://api.github.com/repos/grouland/NewBrew/releases?per_page=10";
 constexpr char kFiles[]   = "https://github.com/grouland/NewBrew/releases/download/";
 constexpr char kTag[]     = "newbrew-v";
 constexpr char kAsset[]   = "NewBrew.nro";
@@ -67,20 +69,29 @@ bool IsNro(const std::string &path) {
     return in.good() && h.magic == NROHEADER_MAGIC && h.size <= fs::file_size(path, ec) && !ec;
 }
 
-std::string ReleaseUrl() {
-#ifdef PNX_TEST_INPUT
+// The address of a simulated release, in the test version.
+std::string TestUrl() {
     std::string url;
+#ifdef PNX_TEST_INPUT
     if(std::ifstream in(Config::Dir() + "/teste_atualizacao.txt"); in >> url) return url;
 #endif
-    return kRelease;
+    return url;
 }
 
-bool FromTest() { return ReleaseUrl() != kRelease; }
+bool FromTest() { return !TestUrl().empty(); }
+
+std::string ReleaseUrl(bool beta) {
+    if(const std::string url = TestUrl(); !url.empty()) return beta ? url + "?per_page=10" : url;
+    return beta ? kEvery : kStable;
+}
 
 }
 
 int CompareVersions(const std::string &a, const std::string &b) {
-    const char *p = a.c_str(), *q = b.c_str();
+    constexpr char kNumbers[] = "0123456789.";
+    const std::size_t cut_a = std::min(a.find_first_not_of(kNumbers), a.size()), cut_b = std::min(b.find_first_not_of(kNumbers), b.size());
+    const std::string core_a = a.substr(0, cut_a), core_b = b.substr(0, cut_b);
+    const char *p = core_a.c_str(), *q = core_b.c_str();
     while(*p || *q) {
         char *pe = nullptr, *qe = nullptr;
         const unsigned long x = std::strtoul(p, &pe, 10), y = std::strtoul(q, &qe, 10);
@@ -88,7 +99,24 @@ int CompareVersions(const std::string &a, const std::string &b) {
         p = *pe ? pe + 1 : pe;
         q = *qe ? qe + 1 : qe;
     }
-    return 0;
+    // "-beta.1" comes before the version it leads to.
+    p = a.c_str() + cut_a;
+    q = b.c_str() + cut_b;
+    if(!*p || !*q) return (*p ? 0 : 1) - (*q ? 0 : 1);
+    const auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    while(*p && *q) {
+        if(digit(*p) && digit(*q)) {
+            char *pe = nullptr, *qe = nullptr;
+            const unsigned long x = std::strtoul(p, &pe, 10), y = std::strtoul(q, &qe, 10);
+            if(x != y) return x > y ? 1 : -1;
+            p = pe;
+            q = qe;
+            continue;
+        }
+        const int x = std::tolower(static_cast<unsigned char>(*p++)), y = std::tolower(static_cast<unsigned char>(*q++));
+        if(x != y) return x > y ? 1 : -1;
+    }
+    return (*p ? 1 : 0) - (*q ? 1 : 0);
 }
 
 // ---- Thread -----------------------------------------------------------------
@@ -129,7 +157,7 @@ void Updater::Fail(Problem p, const std::string &detail) {
     now_.detail  = detail;
 }
 
-void Updater::Check(bool quiet) {
+void Updater::Check(bool beta, bool quiet) {
     const State s = Get().state;
     if(s == State::Checking || s == State::Downloading) return;
     {
@@ -137,6 +165,7 @@ void Updater::Check(bool quiet) {
         now_ = {};
         now_.state = State::Checking;
     }
+    beta_.store(beta);
     quiet_.store(quiet);
     Start(&Updater::RunCheck);
 }
@@ -147,7 +176,7 @@ void Updater::RunCheck() {
     opts.stall_timeout_s = 20;
     opts.extra_headers   = {"Accept: application/vnd.github+json"};
     opts.cancel          = [this] { return cancel_.load(); };
-    const auto res = net::Get(ReleaseUrl(), opts);
+    const auto res = net::Get(ReleaseUrl(beta_.load()), opts);
     if(cancel_.load()) { Set(State::Idle); return; }
     if(!res.success) { Fail(res.bad_tls ? Problem::Certificate : Problem::Network, res.error); return; }
 
@@ -155,27 +184,44 @@ void Updater::RunCheck() {
     const auto text = [](const nlohmann::json &o, const char *key) {
         return o.is_object() && o.contains(key) && o[key].is_string() ? o[key].get<std::string>() : std::string();
     };
-    const std::string tag = text(j, "tag_name");
-    if(tag.rfind(kTag, 0) != 0) { Fail(Problem::Answer); return; }
-    const std::string version = tag.substr(std::strlen(kTag));
-    if(CompareVersions(version, APP_VERSION) <= 0) { Set(State::Latest); return; }
+    Snapshot found;
+    std::string url, sha256;
+    bool known = false, unusable = false;  // a release of this app; a newer one that cannot be installed
+    const auto look = [&](const nlohmann::json &release) {
+        const std::string tag = text(release, "tag_name");
+        if(tag.rfind(kTag, 0) != 0) return;
+        known = true;
+        const std::string version = tag.substr(std::strlen(kTag));
+        if(CompareVersions(version, found.version.empty() ? APP_VERSION : found.version) <= 0) return;
+        if(release.contains("assets") && release["assets"].is_array()) for(const auto &a : release["assets"]) {
+            if(text(a, "name") != kAsset) continue;
+            const std::string from = text(a, "browser_download_url"), digest = text(a, "digest");
+            const bool ours = from.rfind(kFiles, 0) == 0 || FromTest();
+            // An app that cannot be checked is not installed.
+            if(!ours || digest.size() != 71 || digest.rfind("sha256:", 0) != 0 || !a.contains("size") || !a["size"].is_number_unsigned()) break;
+            url           = from;
+            sha256        = digest.substr(7);
+            found.version = version;
+            found.notes   = text(release, "body");
+            found.size    = a["size"].get<std::uint64_t>();
+            found.state   = State::Available;
+            return;
+        }
+        unusable = true;
+    };
+    // Their order is the one of publication, which may not be the one of the versions.
+    if(j.is_array()) for(const auto &release : j) look(release);
+    else look(j);
 
-    if(j.contains("assets") && j["assets"].is_array()) for(const auto &a : j["assets"]) {
-        if(text(a, "name") != kAsset) continue;
-        const std::string url = text(a, "browser_download_url"), digest = text(a, "digest");
-        const bool ours = url.rfind(kFiles, 0) == 0 || FromTest();
-        // An app that cannot be checked is not installed.
-        if(!ours || digest.size() != 71 || digest.rfind("sha256:", 0) != 0 || !a.contains("size") || !a["size"].is_number_unsigned()) break;
-        std::lock_guard<std::mutex> lk(mtx_);
-        url_         = url;
-        sha256_      = digest.substr(7);
-        now_.version = version;
-        now_.notes   = text(j, "body");
-        now_.size    = a["size"].get<std::uint64_t>();
-        now_.state   = State::Available;
+    if(found.state != State::Available) {
+        if(known && !unusable) Set(State::Latest);
+        else Fail(Problem::Answer);
         return;
     }
-    Fail(Problem::Answer);
+    std::lock_guard<std::mutex> lk(mtx_);
+    url_    = url;
+    sha256_ = sha256;
+    now_    = found;
 }
 
 void Updater::Download() {
