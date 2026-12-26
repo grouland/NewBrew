@@ -1,6 +1,7 @@
 #include <install/CryptoUtils.hpp>
 #include <install/NcaStructs.hpp>
 
+#include <algorithm>
 #include <cstring>
 
 #include <switch.h>
@@ -19,6 +20,20 @@ const unsigned char kHeaderKeySource[0x20] = {
     0x1C, 0x9B, 0x7B, 0xFA, 0xF6, 0x28, 0x18, 0x3D,
     0x71, 0xF6, 0x4D, 0x73, 0xF1, 0x50, 0xB9, 0xD2
 };
+
+// Of the applications, the first of the three.
+constexpr unsigned char kKeyAreaSource[0x10] = {
+    0x7F, 0x59, 0x97, 0x1E, 0x62, 0x9F, 0x36, 0xA1,
+    0x30, 0x98, 0x06, 0x6F, 0x21, 0x44, 0xC3, 0x0D
+};
+
+bool DeriveSectionKey(const NcaHeader &header, unsigned char (&out)[0x10]) {
+    if(header.kaek_index != 0) return false;
+    u8 kek[0x10] = {};
+    const u32 generation = std::max(header.crypto_type, header.crypto_type2);
+    return R_SUCCEEDED(splCryptoGenerateAesKek(kKeyAreaSource, generation, 0, kek)) &&
+           R_SUCCEEDED(splCryptoGenerateAesKey(kek, header.encrypted_keys[2], out));
+}
 
 bool DeriveHeaderKey(HeaderKey &out) {
     u8 kek[0x10] = {};

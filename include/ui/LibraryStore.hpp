@@ -36,7 +36,8 @@ class LibraryStore {
 
         void Tick();    // every frame, on any screen
         void Reload();  // what is shown stays until the new list is ready
-        // Game, updates and DLC; saves stay. Of a homebrew, the .nro or its |folder|.
+        // Game, updates and DLC; saves stay. Of a homebrew, the .nro or its |folder|,
+        // and its shortcuts in the HOME menu.
         void Remove(const EntryRef &title, const std::string &folder = "");
         void Stop();    // before the services are closed
 
@@ -52,7 +53,15 @@ class LibraryStore {
         void Remember(const Entry &item, const std::string &where);  // |where|: see Transfer
 
         // The end of a removal, delivered once.
-        struct Outcome { EntryRef title; Result rc = 0; };
+        struct Outcome {
+            EntryRef title;
+            Result   rc = 0;
+            bool     folder_left = false;  // the app is gone; |rc| is about its folder
+            // Of a homebrew, its shortcuts in the HOME menu: the ones erased, and why another was not.
+            std::vector<std::uint64_t> shortcuts;
+            Result   shortcut_rc = 0;
+            bool     shortcut_running = false;  // this app was opened from it
+        };
         // Nothing was erased: there is another app in the folder, or it is not to be touched.
         static constexpr Result kRefused = MAKERESULT(Module_Libnx, LibnxError_BadInput);
         bool TakeOutcome(Outcome &out);
@@ -78,8 +87,13 @@ class LibraryStore {
         // Written by the thread, read after |busy_| goes off.
         std::vector<Title> read_;
         Result             read_rc_ = 0, remove_rc_ = 0;
+        bool               folder_left_ = false;
+        std::vector<std::uint64_t> shortcuts_;
+        Result             shortcut_rc_ = 0;
+        bool               shortcut_running_ = false;
 
         void Start(const EntryRef &remove, const std::string &folder = "");
+        void RemoveShortcuts(const std::string &nro);
         void Read();
         void ReadTitles();
         void ReadHomebrew();

@@ -11,6 +11,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <catalog/IdTable.hpp>
+
 namespace pinx::catalog {
 namespace {
 
@@ -166,24 +168,12 @@ bool IsSiteTag(std::string_view tag) {
            std::all_of(tag.begin() + dot + 1, tag.end(), [](unsigned char c) { return std::isalpha(c) != 0; });
 }
 
-std::unordered_map<std::uint64_t, std::string> ReadGameIcons() {
-    std::unordered_map<std::uint64_t, std::string> icons;
-    std::vector<char> buffer(256 * 1024);  // before |in|, which uses it until the end
-    std::ifstream in;
-    in.rdbuf()->pubsetbuf(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    in.open("romfs:/title-icons.tsv");
-    for(std::string line; std::getline(in, line);) {
-        constexpr std::size_t hex_id_length = 16, icon_length = 64;
-        if(line.ends_with('\r')) line.pop_back();
-        if(line.size() != hex_id_length + 1 + icon_length || line[hex_id_length] != '\t') continue;
-        std::uint64_t id = 0;
-        const char *end = line.data() + hex_id_length;
-        const auto result = std::from_chars(line.data(), end, id, 16);
-        if(result.ec != std::errc{} || result.ptr != end) continue;
-        const auto hex = [](unsigned char c) { return std::isxdigit(c) != 0; };
-        if(std::all_of(line.begin() + hex_id_length + 1, line.end(), hex)) icons.emplace(id, line.substr(hex_id_length + 1));
-    }
-    return icons;
+// The name of the icon of the game, 64 hexadecimal digits.
+std::string_view GameIcon(std::uint64_t id) {
+    static const IdTable icons("romfs:/title-icons.tsv");
+    const auto name = icons.Find(id);
+    const auto hex = [](unsigned char c) { return std::isxdigit(c) != 0; };
+    return name.size() == 64 && std::all_of(name.begin(), name.end(), hex) ? name : std::string_view{};
 }
 
 struct TitleMeta {
@@ -407,14 +397,13 @@ std::string PackageTitle(const std::string &filename, const std::string &format)
 
 std::string GameCoverUrl(std::uint64_t title_id) {
     if((title_id >> 56) != 1) return "";
-    static const auto icons = ReadGameIcons();  // accessed by catalog workers only
-    auto icon = icons.find(title_id);
-    if(icon == icons.end()) {
+    auto icon = GameIcon(title_id);
+    if(icon.empty()) {
         const auto suffix = title_id & 0xFFF;
-        if(suffix == 0x800) icon = icons.find(title_id ^ 0x800);  // update
-        else if(suffix > 0 && suffix < 0x800) icon = icons.find((title_id ^ 0x1000) & ~0xFFFULL);  // DLC
+        if(suffix == 0x800) icon = GameIcon(title_id ^ 0x800);  // update
+        else if(suffix > 0 && suffix < 0x800) icon = GameIcon((title_id ^ 0x1000) & ~0xFFFULL);  // DLC
     }
-    return icon == icons.end() ? "" : std::string(kGameCoverCdn) + icon->second + ".jpg";
+    return icon.empty() ? "" : std::string(kGameCoverCdn) + std::string(icon) + ".jpg";
 }
 
 namespace {

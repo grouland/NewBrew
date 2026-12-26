@@ -99,63 +99,12 @@ static bool ReEncryptAndWrite(const SequentialWriteCallback &write_cb,
     return true;
 }
 
-class PlaceholderBufferedWriter {
-    public:
-        PlaceholderBufferedWriter(ContentStorage &storage, const NcmContentId &nca_id)
-            : storage_(storage), nca_id_(nca_id) {
-            buffer_.reserve(kBufferedWriteSize);
-        }
-
-        bool Write(const std::uint8_t *data, std::size_t size) {
-            std::size_t offset = 0;
-            while(offset < size) {
-                const auto chunk = std::min<std::size_t>(
-                    kBufferedWriteSize - buffer_.size(), size - offset);
-                buffer_.insert(buffer_.end(), data + offset, data + offset + chunk);
-                offset += chunk;
-                if(buffer_.size() >= kBufferedWriteSize) {
-                    if(!Flush()) return false;
-                }
-            }
-            return true;
-        }
-
-        bool Flush() {
-            if(buffer_.empty()) return true;
-            if(!storage_.WritePlaceholder(nca_id_, write_offset_,
-                                           buffer_.data(), buffer_.size())) {
-                return false;
-            }
-            write_offset_ += buffer_.size();
-            buffer_.clear();
-            return true;
-        }
-
-        std::uint64_t GetWrittenSize() const {
-            return write_offset_ + buffer_.size();
-        }
-
-    private:
-        static constexpr std::size_t kBufferedWriteSize = 1024 * 1024;
-        ContentStorage &storage_;
-        NcmContentId nca_id_{};
-        std::vector<std::uint8_t> buffer_;
-        std::uint64_t write_offset_ = 0;
-};
-
 #if PINX_HAS_ZSTD
 
-// |begin| receives the start of the NCA, stored as it was, before anything is
-// written, and may change it. False stops.
-static bool DecodeNcz(
-    const NczRangeReader &reader,
-    std::uint64_t entry_offset,
-    std::uint64_t entry_size,
-    const std::function<bool(std::vector<std::uint8_t> &)> &begin,
-    const NczWrite &write,
-    const NczProgressCallback &progress_callback,
-    const NczStopCallback &stop_callback,
-    std::vector<NczSectionEntry> *sections = nullptr) {
+bool DecompressNcz(const RangeReader &reader, std::uint64_t entry_offset, std::uint64_t entry_size,
+                   const NczWrite &write, const NczOptions &options) {
+    const auto &progress_callback = options.progress;
+    const auto &stop_callback     = options.stop;
 
     const std::size_t max_prefix = static_cast<std::size_t>(
         std::min<std::uint64_t>(kNczModernPrefix, entry_size));
@@ -213,7 +162,7 @@ static bool DecodeNcz(
         const std::size_t sz = sizeof(NczSectionEntry) * crypto.sections.size();
         const std::uint64_t off = entry_offset + ncz_hdr_off + sizeof(NczSectionHeader);
         if(!ReadExact(off, sz, crypto.sections.data())) return false;
-        if(sections) *sections = crypto.sections;
+        if(options.sections) *options.sections = crypto.sections;
     }
 
     const std::uint64_t sections_end_off =
@@ -236,10 +185,18 @@ static bool DecodeNcz(
                                 && (blk_hdr.block_size_exponent >= 14)
                                 && (blk_hdr.block_size_exponent <= 24);
 
+    if(options.blocks) *options.blocks = is_block_based;
     prefix_buf.resize(prefix_size);
-    if(!begin(prefix_buf)) return false;
-    bool ok = write(prefix_buf.data(), prefix_size);
-    std::uint64_t nca_write_offset = prefix_size;
+    // Only at the start of a block can it go on; a single stream has to be read again.
+    std::uint32_t first_blk = 0;
+    if(is_block_based && options.from >= prefix_size) {
+        const std::uint64_t past = options.from - prefix_size, block = 1ull << blk_hdr.block_size_exponent;
+        if(past % block == 0 && past / block < blk_hdr.total_blocks) first_blk = static_cast<std::uint32_t>(past / block);
+    }
+    const std::uint64_t from = first_blk > 0 ? options.from : 0;
+    if(options.begin && !options.begin(from)) return false;
+    bool ok = from > 0 || write(prefix_buf.data(), prefix_size);
+    std::uint64_t nca_write_offset = std::max<std::uint64_t>(from, prefix_size);
     if(progress_callback) progress_callback(0, entry_size);
 
     if(is_block_based) {
@@ -251,14 +208,16 @@ static bool DecodeNcz(
         }
         if(ok) {
             const std::uint32_t block_sz = 1u << blk_hdr.block_size_exponent;
-            const std::uint64_t blk_data_abs =
+            std::uint64_t blk_data_abs =
                 sizes_abs + static_cast<std::uint64_t>(blk_hdr.total_blocks) * sizeof(std::uint32_t);
+            for(std::uint32_t i = 0; i < first_blk; i++) blk_data_abs += blk_sizes[i];
+            if(blk_data_abs > entry_offset + entry_size) return false;
             const std::uint64_t body_size = (entry_offset + entry_size) - blk_data_abs;
 
             std::vector<std::uint8_t> block_accum;
             block_accum.reserve(block_sz);
             auto dec_buf = std::make_unique<std::uint8_t[]>(block_sz);
-            std::uint32_t cur_blk = 0;
+            std::uint32_t cur_blk = first_blk;
             std::uint64_t body_received = 0;
 
             const bool rd_ok = reader(blk_data_abs, body_size,
@@ -356,94 +315,9 @@ static bool DecodeNcz(
     return ok;
 }
 
-bool DecompressNcz(const NczRangeReader &reader, std::uint64_t entry_offset, std::uint64_t entry_size,
-                   const NczWrite &write, NczStopCallback stop_callback, std::vector<NczSectionEntry> *sections) {
-    return DecodeNcz(reader, entry_offset, entry_size, [](std::vector<std::uint8_t> &) { return true; },
-                     write, {}, stop_callback, sections);
-}
-
-bool DecompressNczFromRangeReaderToStorage(
-    const NczRangeReader &reader,
-    std::uint64_t entry_offset,
-    std::uint64_t entry_size,
-    ContentStorage &storage,
-    const NcmContentId &nca_id,
-    const HeaderKey &header_key,
-    NczProgressCallback progress_callback,
-    NczStopCallback stop_callback) {
-
-    std::uint64_t nca_size = 0;
-    bool created = false, prefix_done = false;
-    PlaceholderBufferedWriter writer(storage, nca_id);
-    // As in a plain NCA: its ID is the start of the SHA-256 of the original file.
-    Sha256Context sha{};
-    sha256ContextCreate(&sha);
-
-    bool ok = DecodeNcz(reader, entry_offset, entry_size, [&](std::vector<std::uint8_t> &prefix_buf) {
-        NcaHeader raw_hdr{};
-        std::memcpy(&raw_hdr, prefix_buf.data(), kNcaHeaderSize);
-        NcaHeader dec_hdr = raw_hdr;
-        DecryptNcaHeader(&dec_hdr, kNcaHeaderSize, header_key);
-        if(dec_hdr.magic != kMagicNca3 || dec_hdr.nca_size == 0) return false;
-
-        nca_size = dec_hdr.nca_size;
-        sha256ContextUpdate(&sha, prefix_buf.data(), prefix_buf.size());  // before it is changed
-        if(dec_hdr.distribution != 0) {
-            dec_hdr.distribution = 0;
-            EncryptNcaHeader(&dec_hdr, kNcaHeaderSize, header_key);
-            std::memcpy(prefix_buf.data(), &dec_hdr, kNcaHeaderSize);
-        }
-
-        // Clear any prior full registration under this ID before creating the
-        // placeholder, so Register() below writes fresh bytes instead of no-opping
-        // against stale content from an earlier attempt.
-        storage.Delete(nca_id);
-        storage.DeletePlaceholder(nca_id);
-        if(!storage.CreatePlaceholder(nca_id, nca_size)) return false;
-        created = true;
-        return true;
-    }, [&](const std::uint8_t *data, std::size_t size) {
-        if(prefix_done) sha256ContextUpdate(&sha, data, size);
-        prefix_done = true;  // the first write is the prefix, already counted
-        return writer.Write(data, size);
-    },
-       progress_callback, stop_callback);
-    if(!created) return false;
-
-    const bool flush_ok = writer.Flush();
-    ok = ok && flush_ok;
-    if(ok && writer.GetWrittenSize() != nca_size) ok = false;
-    if(ok) {
-        std::uint8_t digest[SHA256_HASH_SIZE]{};
-        sha256ContextGetHash(&sha, digest);
-        ok = std::memcmp(digest, &nca_id, sizeof(nca_id)) == 0;
-    }
-
-    if(!ok) {
-        storage.DeletePlaceholder(nca_id);
-        storage.Delete(nca_id);
-        return false;
-    }
-    if(!storage.Register(nca_id, nca_id)) {
-        storage.DeletePlaceholder(nca_id);
-        storage.Delete(nca_id);
-        return false;
-    }
-    storage.DeletePlaceholder(nca_id);
-    if(progress_callback) progress_callback(entry_size, entry_size);
-    return true;
-}
-
 #else
 
-bool DecompressNcz(const NczRangeReader &, std::uint64_t, std::uint64_t, const NczWrite &, NczStopCallback, std::vector<NczSectionEntry> *) {
-    return false;
-}
-
-bool DecompressNczFromRangeReaderToStorage(
-    const NczRangeReader &, std::uint64_t, std::uint64_t,
-    ContentStorage &, const NcmContentId &, const HeaderKey &,
-    NczProgressCallback, NczStopCallback) {
+bool DecompressNcz(const RangeReader &, std::uint64_t, std::uint64_t, const NczWrite &, const NczOptions &) {
     return false;
 }
 

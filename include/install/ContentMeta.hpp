@@ -21,6 +21,7 @@ class ContentMeta {
         NcmContentMetaKey           GetContentMetaKey() const;
         std::uint64_t               GetApplicationId() const;  // the game it belongs to
         std::vector<NcmContentInfo> GetContentInfos() const;
+        std::uint32_t               GetRequiredSystemVersion() const;  // 0 = none
 
         bool GetInstallContentMeta(ByteBuffer &out,
                                    const NcmContentInfo &cnmt_content_info,

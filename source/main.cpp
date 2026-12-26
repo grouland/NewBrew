@@ -3,12 +3,30 @@
 #include <install/es_ipc.h>
 #include <install/NcmWrapper.hpp>
 #include <install/ns_ext_ipc.h>
+#include <net/HttpClient.hpp>
 #include <ui/MainApplication.hpp>
+
+// The usual buffers hold a fast network back: with little room for what arrives, the other
+// side stops and waits. An applet has little memory, and keeps the usual ones.
+static void StartSockets() {
+    const auto type = appletGetAppletType();
+    if(type == AppletType_Application || type == AppletType_SystemApplication) {
+        SocketInitConfig big = *socketGetDefaultInitConfig();
+        big.tcp_rx_buf_size     = 128 * 1024;
+        big.tcp_rx_buf_max_size = 4 * 1024 * 1024;
+        big.sb_efficiency       = 8;
+        big.num_bsd_sessions    = 6;  // stores, covers, a download and an installation at once
+        if(R_SUCCEEDED(socketInitialize(&big))) return;
+        big.num_bsd_sessions = 3;
+        if(R_SUCCEEDED(socketInitialize(&big))) return;
+    }
+    socketInitializeDefault();
+}
 
 int main(int argc, char *argv[]) {
     pinx::app::Updater::SetSelf(argc > 0 ? argv[0] : nullptr);
     if(pinx::app::Updater::ApplyPending()) return 0;
-    socketInitializeDefault();
+    StartSockets();
     splInitialize();
     splCryptoInitialize();
     ncmInitialize();
@@ -16,7 +34,8 @@ int main(int argc, char *argv[]) {
     nsInitialize();
     nsextInitialize();
 
-    pinx::install::CanInstall();  // asked once, before the threads
+    // Asked once, before the threads. What cannot install is an emulator.
+    pinx::net::SetLargeReads(pinx::install::CanInstall());
     pinx::install::CleanupStalePlaceholders();
 
     auto renderer_opts = pu::ui::render::RendererInitOptions(SDL_INIT_EVERYTHING,

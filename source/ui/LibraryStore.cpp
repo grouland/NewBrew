@@ -14,10 +14,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <app/Erase.hpp>
 #include <app/Files.hpp>
 #include <app/Nro.hpp>
 #include <app/Updater.hpp>
 #include <install/ArchiveInstaller.hpp>
+#include <install/Forwarders.hpp>
 
 // From libnx. 1: the end of the app closes its process, instead of going back to hbmenu.
 extern "C" u32 __nx_applet_exit_mode;
@@ -70,22 +72,24 @@ int CountNros(const std::string &folder) {
     return ec ? -1 : n;
 }
 
-Result RemoveHomebrew(const std::string &path, const std::string &folder) {
-    constexpr Result kRefused = LibraryStore::kRefused, kFailed = MAKERESULT(Module_Libnx, LibnxError_IoError);
+// |left|: the .nro is gone, but its folder is not.
+Result RemoveHomebrew(const std::string &path, const std::string &folder, bool &left) {
+    constexpr Result kRefused = LibraryStore::kRefused;
     const auto allowed = [](const std::string &p) {
         return p.starts_with(kSwitch + "/") && p.size() > kSwitch.size() + 1 && pinx::install::SafePath(p.substr(kCard.size())) &&
                !pinx::install::ProtectedPath(p.substr(kCard.size())) && !pinx::install::ProtectedPath(p.substr(kCard.size()) + "/");
     };
-    std::error_code ec;
     if(!allowed(path)) return kRefused;
+    // Another app may be deeper in it, or have come since the list was read.
+    if(!folder.empty() && (!allowed(folder) || ParentOf(folder) != kSwitch || ParentOf(path) != folder || CountNros(folder) != 1)) return kRefused;
+    // The app first: when it cannot be erased, its files stay with it.
+    const Result rc = pinx::app::EraseFile(path);
+    if(R_FAILED(rc)) return rc;
     if(!folder.empty()) {
-        // Another app may be deeper in it, or have come since the list was read.
-        if(!allowed(folder) || ParentOf(folder) != kSwitch || ParentOf(path) != folder || CountNros(folder) != 1) return kRefused;
-        std::filesystem::remove_all(folder, ec);
-        return ec ? kFailed : 0;
+        const Result rest = pinx::app::EraseFolder(folder);
+        left = R_FAILED(rest);
+        return rest;
     }
-    std::filesystem::remove(path, ec);
-    if(ec) return kFailed;
     if(ParentOf(path) != kSwitch) rmdir(ParentOf(path).c_str());  // only when empty
     return 0;
 }
@@ -156,9 +160,13 @@ void LibraryStore::Start(const EntryRef &remove, const std::string &folder) {
     again_ = false;
     stop_.store(false);
     busy_.store(true);
+    folder_left_ = shortcut_running_ = false;
+    shortcuts_.clear();
+    shortcut_rc_ = 0;
     worker_ = std::thread([this, remove, folder] {
         if(remove && IsHomebrew(*remove)) {
-            remove_rc_ = RemoveHomebrew(remove->url, folder);
+            remove_rc_ = RemoveHomebrew(remove->url, folder, folder_left_);
+            if(R_SUCCEEDED(remove_rc_) || folder_left_) RemoveShortcuts(remove->url);
         } else if(remove) {
 #ifdef PNX_TEST_INPUT
             const auto lines = TestLines();
@@ -176,6 +184,18 @@ void LibraryStore::Start(const EntryRef &remove, const std::string &folder) {
         Read();
         busy_.store(false);
     });
+}
+
+// They would open nothing.
+void LibraryStore::RemoveShortcuts(const std::string &nro) {
+    for(const std::uint64_t id : pinx::install::ForwardersOf(nro)) {
+        Entry title;
+        title.title_id = id;
+        // hbmenu, or another app that opens homebrew, may have come from one of them.
+        if(IsRunning(title)) { shortcut_running_ = true; continue; }
+        const Result rc = pinx::install::RemoveForwarder(id);
+        if(R_SUCCEEDED(rc)) shortcuts_.push_back(id); else shortcut_rc_ = rc;
+    }
 }
 
 void LibraryStore::Stop() {
@@ -298,11 +318,14 @@ void LibraryStore::Tick() {
     if(!worker_.joinable() || busy_.load()) return;
     worker_.join();
     if(removing_) {
-        outcome_ = {removing_, remove_rc_};
+        outcome_ = {removing_, remove_rc_, folder_left_, shortcuts_, shortcut_rc_, shortcut_running_};
         // Another app may still be in the same folder.
         const std::string key = OriginKey(*removing_);
         const bool last = std::none_of(read_.begin(), read_.end(), [&](const Title &t) { return OriginKey(*t.entry) == key; });
-        if(R_SUCCEEDED(remove_rc_) && last && origins_.erase(key)) SaveOrigins();
+        if((R_SUCCEEDED(remove_rc_) || folder_left_) && last && origins_.erase(key)) SaveOrigins();
+        std::size_t gone = 0;
+        for(const auto id : shortcuts_) gone += origins_.erase(Hex(id & ~0x1FFFULL));
+        if(gone) SaveOrigins();
         removing_.reset();
     }
     if(!stop_.load()) {

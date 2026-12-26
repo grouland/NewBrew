@@ -6,7 +6,11 @@
 #include <string>
 #include <vector>
 
+#include <app/Problem.hpp>
+
 namespace pinx::net {
+
+using app::Problem;
 
 struct HttpResponse {
     bool        success     = false;
@@ -16,7 +20,12 @@ struct HttpResponse {
     std::string effective_url;  // final address after redirects
     bool        no_host = false;  // the name was not found: no internet or a wrong address
     bool        bad_tls = false;  // no secure connection, or not to who it should be
+    std::string etag, last_modified;  // to ask later whether it changed; the answer may be a 304
 };
+
+// How much is taken from a plain HTTP connection at a time. The emulator returns nothing
+// when asked for much; the console is faster with it.
+void SetLargeReads(bool on);
 
 // User and password of a store.
 struct Login {
@@ -40,6 +49,7 @@ struct HttpOptions {
     std::vector<std::string> extra_headers;  // e.g. "Accept: application/json"
 
     std::function<bool()> cancel;  // return true to abort the transfer
+    std::function<void(std::uint64_t got, std::uint64_t total)> progress;  // Get(): as sent; total 0 = not known
 };
 
 // Blocking HTTP(S) GET that accumulates the response body in memory.
@@ -56,6 +66,7 @@ struct DownloadResult {
     long          status_code = 0;
     std::uint64_t bytes       = 0;
     std::string   error;
+    Problem       problem     = Problem::None;
     bool          bad_tls     = false;
 };
 
@@ -75,6 +86,7 @@ struct StreamResult {
     long          status_code  = 0;
     std::uint64_t bytes        = 0;
     std::string   error;
+    Problem       problem      = Problem::None;
 };
 
 // Issues a Range GET for bytes [offset, offset+size) and calls |write_fn| with

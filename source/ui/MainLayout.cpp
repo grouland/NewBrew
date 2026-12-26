@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <utility>
 
+#include <app/Format.hpp>
 #include <app/I18n.hpp>
 #include <catalog/GameMetadata.hpp>
 #include <ui/BrowseTab.hpp>
@@ -24,7 +25,7 @@ using pinx::i18n::trf;
 namespace {
 
 constexpr s32 kDragStep = 200, kTapSlack = 24;
-constexpr double kToastTime = 3;
+constexpr double kUpdatedTime = 4;
 constexpr int kSettled = 30;  // frames
 constexpr s32 kRepeatDelay = 24, kRepeatEvery = 6;
 constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.homebrew", "nav.library", "nav.search", "nav.downloads", "nav.settings"};
@@ -122,9 +123,9 @@ void MainLayout::Enter(float dx, float dy) {
     page_dy_ = dy;
 }
 
-void MainLayout::Toast(const std::string &text) {
-    toast_        = text;
-    toast_start_  = motion::Now();
+void MainLayout::Show(Notice notice) {
+    toast_       = std::move(notice);
+    toast_start_ = motion::Now();
 }
 
 void MainLayout::LanguageChanged() {
@@ -157,16 +158,16 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     if(closing_ || !app_->IsShown()) return;
     if(!restored_) {
         restored_ = true;
-        if(const std::size_t n = queue_.Restore()) notices_.push_back(n == 1 ? tr("dl.restored_one") : trf("dl.restored", {std::to_string(n)}));
+        if(const std::size_t n = queue_.Restore()) notices_.push_back({n == 1 ? tr("dl.restored_one") : trf("dl.restored", {std::to_string(n)})});
         const std::string update = pinx::app::Updater::TakeResult(app_->GetConfig()->auto_update);
-        if(update == "ok") notices_.push_back(trf("update.done", {APP_VERSION}));
-        else if(!update.empty()) notices_.push_back(tr(update == "failed" ? "update.not_replaced" : "update.elsewhere"));
+        if(update == "ok") notices_.push_back({trf("update.done", {APP_VERSION})});
+        else if(!update.empty()) notices_.push_back({tr(update == "failed" ? "update.not_replaced" : "update.elsewhere")});
         update_stays_ = !update.empty() && update != "ok";
     }
     // The first frames are slow: a notice would be over before anyone saw it.
     if(frames_ <= kSettled && ++frames_ == kSettled) updater_.Check(app_->GetConfig()->beta_updates, true);
-    if(!notices_.empty() && frames_ >= kSettled && motion::Now() - toast_start_ > kToastTime) {
-        Toast(notices_.front());
+    if(!notices_.empty() && frames_ >= kSettled && motion::Now() - toast_start_ > ToastTime()) {
+        Show(std::move(notices_.front()));
         notices_.erase(notices_.begin());
     }
 #ifdef PNX_TEST_INPUT
@@ -184,16 +185,35 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     catalog_.Tick();
     queue_.Tick();
     library_.Tick();
+    // An item that fails, or that may not open, says so on any screen.
+    for(const auto &t : queue_.TakeNews()) {
+        if(t->state == Transfer::State::Failed)
+            notices_.push_back({trf("dl.toast_failed", {t->entry->name}), ProblemText(t->problem), kErr});
+        else notices_.push_back({t->entry->name, Sentence(NoticesText(*t)), kWarn});
+    }
     for(const auto &t : queue_.TakeInstalled()) library_.Remember(*t->entry, t->where);
     // On any screen: the user may leave before it ends.
     if(LibraryStore::Outcome end; library_.TakeOutcome(end)) {
-        if(R_SUCCEEDED(end.rc)) {
+        if(R_SUCCEEDED(end.rc) || end.folder_left) {
             if(IsHomebrew(*end.title)) queue_.ForgetHomebrew(end.title->url);
             else queue_.Forget(end.title->title_id);
         }
-        Toast(R_SUCCEEDED(end.rc) ? trf("library.removed", {end.title->name})
-              : end.rc == LibraryStore::kRefused ? tr("library.refused")
-                                  : trf("library.remove_failed", {std::to_string(2000 + R_MODULE(end.rc)) + "-" + std::to_string(R_DESCRIPTION(end.rc))}));
+        // As the console writes them, to look it up.
+        const auto code = [](Result rc) {
+            char text[16];
+            std::snprintf(text, sizeof(text), "%04d-%04d", static_cast<int>(2000 + R_MODULE(rc)), static_cast<int>(R_DESCRIPTION(rc)));
+            return std::string(text);
+        };
+        for(const auto id : end.shortcuts) queue_.Forget(id);
+        if(R_SUCCEEDED(end.rc) || end.folder_left) {
+            // The app is gone: what stayed of it goes under that.
+            const bool stayed = end.shortcut_running || R_FAILED(end.shortcut_rc);
+            std::string more = end.folder_left ? trf("library.folder_left", {code(end.rc)}) : "";
+            if(stayed) more += (more.empty() ? "" : ". ") + (end.shortcut_running ? tr("library.shortcut_running") : trf("library.shortcut_left", {code(end.shortcut_rc)}));
+            else if(more.empty() && !end.shortcuts.empty()) more = tr("library.shortcut_removed");
+            Show({trf("library.removed", {end.title->name}), more, stayed || end.folder_left ? kWarn : kText2});
+        }
+        else Toast(end.rc == LibraryStore::kRefused ? tr("library.refused") : trf("library.remove_failed", {code(end.rc)}));
     }
     queue_.SetHold(library_.Removing() != nullptr);
     WatchUpdate();
@@ -229,9 +249,9 @@ void MainLayout::WatchUpdate() {
     if(u.state == State::Ready) Updater::SetPending(automatic, u);
 
     if(before == u.state || tab_ == Tab::Settings) return;
-    if(u.state == State::Available && before == State::Checking) notices_.push_back(trf("update.found_toast", {u.version}));
-    else if(u.state == State::Ready) notices_.push_back(automatic ? trf("update.pending_toast", {u.version}) : tr("update.ready_toast"));
-    else if(u.state == State::Failed) notices_.push_back(tr("update.failed_toast"));
+    if(u.state == State::Available && before == State::Checking) notices_.push_back({trf("update.found_toast", {u.version})});
+    else if(u.state == State::Ready) notices_.push_back({automatic ? trf("update.pending_toast", {u.version}) : tr("update.ready_toast")});
+    else if(u.state == State::Failed) notices_.push_back({tr("update.failed_toast")});
 }
 
 void MainLayout::OnButtons(u64 k) {
@@ -437,15 +457,20 @@ void MainLayout::DrawAmbient(Canvas &c) {
 void MainLayout::DrawToast(Canvas &c) {
     using namespace motion;
     const double age = Now() - toast_start_;
-    if(age > kToastTime) return;
-    const float in = EaseOut(Progress(toast_start_, 0.45)), out = Progress(toast_start_, 0.25, kToastTime - 0.25);
+    const double time = ToastTime();
+    if(age > time) return;
+    // Two reasons may need a second line.
+    const s32 lines = toast_.detail.empty() ? 0 : static_cast<s32>(c.Wrap(toast_.detail, kSmall, 604, 2).lines.size());
+    const s32 h = 72 + lines * 40;
+    const float in = EaseOut(Progress(toast_start_, 0.45)), out = Progress(toast_start_, 0.25, time - 0.25);
     c.Capture();
     const s32 dx = current_page.dx + Right() - 1872;  // against the right side of the page
     const Canvas::Layer slide(c, in * (1 - out), static_cast<float>(dx) + (1 - in) * 60 + out * out * 36, static_cast<float>(current_page.dy));
-    c.Shadow(1212, 108, 660, 72, 16, 24, 0.5f);
-    c.Glass(1212, 108, 660, 72, 16, 0.6f);
-    c.TextFit(1240, 124, 604, toast_, kSmall, kText);
-    c.RoundRect(1228, 174, static_cast<s32>(628 * (1 - age / kToastTime)), 2, 1, kText2);
+    c.Shadow(1212, 108, 660, h, 16, 24, 0.5f);
+    c.Glass(1212, 108, 660, h, 16, 0.6f);
+    c.TextFit(1240, 124, 604, toast_.text, kSmall, kText);
+    if(lines > 0) c.TextWrap(1240, 164, 604, 2, toast_.detail, kSmall, toast_.color);
+    c.RoundRect(1228, 102 + h, static_cast<s32>(628 * (1 - age / time)), 2, 1, kText2);
 }
 
 Canvas::Color MainLayout::TabColor(Canvas &c, s32 i) {
@@ -561,6 +586,49 @@ void MainLayout::DrawFooter(Canvas &c) {
         }
         right = x - 36;
     }
+    if(!menu_open_) DrawStatus(c, current_page.dx + kMargin, right - 12);
+}
+
+// The stores open with what they sent the last time and are brought up to date while the
+// app is used: this tells it, and stays when one could not be.
+void MainLayout::DrawStatus(Canvas &c, s32 x, s32 right) {
+    using namespace motion;
+    using Error = CatalogStore::Error;
+    const bool busy = catalog_.Busy();
+    if(busy != was_busy_) {
+        (busy ? busy_since_ : rested_at_) = Now();
+        if(busy) { status_bar_ = {}; refreshed_ = 0; }
+        was_busy_ = busy;
+    }
+    if(busy) {
+        const auto a = catalog_.Now();
+        refreshed_ = std::max(refreshed_, a.stores);
+        const Canvas::Layer in(c, Progress(busy_since_, 0.3, 0.2));
+        c.Bar(x, 1044, 160, 8, std::max(0.04, static_cast<double>(status_bar_.To(static_cast<float>(a.ratio * 160), 8)) / 160), true);
+        const std::string what = a.stores > 1 ? trf("status.updating_n", {std::to_string(std::min(a.done + 1, a.total)), std::to_string(a.total)})
+                                              : trf(a.opening ? "status.opening" : "status.updating", {a.name});
+        c.TextFit(x + 180, 1030, right - x - 180, JoinDot({what, a.bytes > 0 ? pinx::app::HumanSize(a.bytes) : ""}), kSmall, kText2);
+        return;
+    }
+
+    const auto troubles = catalog_.Troubles();
+    if(troubles.empty()) {
+        const double age = Now() - rested_at_;
+        if(age > kUpdatedTime || refreshed_ == 0) return;
+        const Canvas::Layer out(c, 1 - Progress(rested_at_, 0.4, kUpdatedTime - 0.4));
+        c.DrawIcon(Icon::Check, x, 1034, 28, kOk);
+        c.TextFit(x + 40, 1030, right - x - 40, tr(refreshed_ == 1 ? "status.updated_one" : "status.updated"), kSmall, kText2);
+        return;
+    }
+    const auto &[source, part] = troubles.front();
+    const bool kept = part->state == CatalogStore::State::Ready;
+    const Error error = kept ? part->stale : part->error;
+    const std::string why = tr(error == Error::NoHost ? "status.nohost" : error == Error::Login ? "status.login" : error == Error::Forbidden ? "status.forbidden"
+                             : error == Error::Invalid ? "status.invalid" : error == Error::Locked ? "status.locked" : error == Error::Page ? "status.page" : error == Error::Server ? "status.server" : "status.network");
+    const std::string name = catalog_.CatalogName(source, part->catalog);
+    std::string text = kept ? trf("status.saved_list", {name, why, FormatDay(part->time)}) : trf("status.failed", {name, why});
+    if(troubles.size() > 1) text += " " + trf("status.more", {std::to_string(troubles.size() - 1)});
+    c.TextFit(x, 1030, right - x, text, kSmall, kept ? kWarn : kErr);
 }
 
 void MainLayout::DrawExit(Canvas &c) {

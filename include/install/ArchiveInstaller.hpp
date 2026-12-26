@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <install/InstallTypes.hpp>
 
@@ -44,7 +45,8 @@ class ArchiveInstaller {
             bool          installed = false;
             std::string   where;           // folder of the homebrew; empty for packages
             std::string   error, warning;  // in English, like the other managers
-            bool          no_space = false;  // failed only for lack of room: the file is good
+            Problem       problem = Problem::None;  // why it failed
+            std::vector<InstallNotice> notices;     // of the packages in it
         };
 
         ArchiveInstaller() = default;
@@ -62,7 +64,7 @@ class ArchiveInstaller {
         State Homebrew(const Request &req);
         State Archive(const Request &req);
         void Remove(const Request &req);  // the downloaded file
-        State Fail(const std::string &msg, bool no_space = false);
+        State Fail(const std::string &msg, Problem why);
 
         std::thread                worker;
         std::atomic<bool>          cancel_flag{false}, busy{false};
@@ -71,7 +73,9 @@ class ArchiveInstaller {
         std::atomic<std::uint32_t> part{0}, parts{1};
 
         mutable std::mutex str_mtx;
-        bool               installed = false, no_space = false;
+        bool               installed = false;
+        Problem            problem = Problem::None;
+        std::vector<InstallNotice> notices;
         std::string        where, error, warning;
 };
 

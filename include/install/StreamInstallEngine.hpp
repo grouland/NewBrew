@@ -13,6 +13,7 @@ struct StreamInstallRequest {
     std::string         url;
     net::HttpOptions    http_opts;
     InstallConfig       install_config;
+    NoticeCallback      on_notice = {};
 };
 
 // Install an NSP/NSZ file directly from a URL without writing to the SD card.

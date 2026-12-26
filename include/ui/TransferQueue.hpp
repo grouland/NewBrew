@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -36,6 +37,9 @@ struct Transfer {
     std::uint64_t done = 0, total = 0;  // of the current stage
     std::uint32_t part = 0, parts = 1;  // package of an archive, from 0
     std::string   error, warning;    // detail from the managers, in English
+    pinx::app::Problem problem = pinx::app::Problem::None;  // why it failed
+    bool          kept = false;      // it failed, and part of it is already here
+    std::vector<pinx::install::InstallNotice> notices;      // what the user should know, also while it runs
 
     // Measured while active, in bytes per second. Negative: not known yet.
     double speed = 0, peak = 0, average = 0;
@@ -44,6 +48,8 @@ struct Transfer {
 
     bool   Installed() const { return install || processed; }
     bool   Moving() const { return stage != Stage::Verifying && stage != Stage::WaitingInstall; }
+    // Trying again goes on from what is already in the console or on the card.
+    bool   GoesOn() const { return state == State::Failed && kept; }
     bool   Pending() const { return state == State::Waiting || state == State::Active; }
     double Ratio() const { return total ? static_cast<double>(done) / static_cast<double>(total) : 0; }
     std::vector<Step> Steps() const;
@@ -80,7 +86,10 @@ class TransferQueue {
         // kept to continue later, unless |delete_file|.
         void Cancel(const TransferRef &t, bool delete_file = false);
         void CancelAll();
-        // What was pending when the app closed goes back to the line; returns how many.
+        void Remove(const TransferRef &t);  // one that ended leaves the lists, with what it left halfway
+        bool Retry(const TransferRef &t);
+        // What was pending when the app closed goes back to the line, and a package that
+        // failed, to the failures; returns how many are in the line.
         std::size_t Restore();
         void Keep();  // on the way out, before CancelAll()
         void Stop() { archives_.shutdown(); }  // before the services are closed
@@ -98,6 +107,8 @@ class TransferQueue {
         void ForgetHomebrew(const std::string &path);   // the same for an .nro
         // What was installed since the last call.
         std::vector<TransferRef> TakeInstalled() { return std::exchange(installed_, {}); }
+        // What the user should be told now, on any screen: items that failed, or that got a new notice.
+        std::vector<TransferRef> TakeNews() { return std::exchange(news_, {}); }
 
         TransferRef Find(const std::string &url) const;  // latest state of that item
         // Of any of its options: the one pending, else the best outcome.
@@ -121,15 +132,19 @@ class TransferQueue {
         pinx::download::DownloadManager *downloader_;
         pinx::install::ArchiveInstaller  archives_;
         std::vector<TransferRef>         items_;    // oldest first
-        std::vector<TransferRef>         installed_;  // not taken yet
+        std::vector<TransferRef>         installed_, news_;  // not taken yet
         bool                             hold_ = false;
+        bool                             tidy_ = false;  // there may be leftovers of who is gone
         std::string                      kept_;     // addresses in the file, in order
         double                           opened_ = 0;
         bool                             leaving_ = false;
         std::array<Lane, 2>              lanes_;    // 0 = install, 1 = download
 
         std::string PendingUrls() const;
-        void Write() const;
+        void Write(bool only_failed = false) const;
+        void Tell(const TransferRef &t) { if(std::find(news_.begin(), news_.end(), t) == news_.end()) news_.push_back(t); }
+        void SetNotices(const TransferRef &t, const std::vector<pinx::install::InstallNotice> &notices);
+        bool Tidy();
         void PollInstall(Lane &lane);
         void PollDownload(Lane &lane);
         void PollArchive(Lane &lane);

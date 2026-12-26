@@ -9,6 +9,8 @@
 
 namespace pinx::download {
 
+using app::Problem;
+
 DownloadManager::~DownloadManager() {
     shutdown();
 }
@@ -30,6 +32,7 @@ bool DownloadManager::start(const Request &req) {
     {
         std::lock_guard<std::mutex> lock(str_mtx);
         error.clear();
+        problem = Problem::None;
     }
 
     worker = std::thread(&DownloadManager::run, this, req);
@@ -53,20 +56,22 @@ DownloadManager::Snapshot DownloadManager::snapshot() const {
     s.done  = done.load();
     s.total = total.load();
     std::lock_guard<std::mutex> lock(str_mtx);
-    s.error = error;
+    s.error   = error;
+    s.problem = problem;
     return s;
 }
 
 void DownloadManager::run(Request req) {
     const std::string part = req.dest_path + ".part";
 
-    auto finish_fail = [&](const std::string &msg, bool purge) {
+    auto finish_fail = [&](Problem why, const std::string &msg, bool purge) {
         if(purge) {
             std::remove(part.c_str());
         }
         {
             std::lock_guard<std::mutex> lock(str_mtx);
-            error = msg;
+            error   = msg;
+            problem = why;
         }
         state.store(State::Failed);
         busy.store(false);
@@ -93,7 +98,7 @@ void DownloadManager::run(Request req) {
             req.expected_size > existing_part_size ? req.expected_size - existing_part_size : 0;
         const std::uint64_t freeb = FreeBytes("sdmc:/");
         if(freeb > 0 && freeb < remaining) {
-            finish_fail("not enough free space on the SD card", false);  // goes on once there is room
+            finish_fail(Problem::Space, "not enough free space on the SD card", false);  // goes on once there is room
             return;
         }
     }
@@ -131,7 +136,7 @@ void DownloadManager::run(Request req) {
         return;
     }
     if(!dr.success) {
-        finish_fail(dr.error.empty() ? "download failed" : dr.error, false);
+        finish_fail(dr.problem == Problem::None ? Problem::Other : dr.problem, dr.error.empty() ? "download failed" : dr.error, false);
         return;
     }
 
@@ -143,12 +148,12 @@ void DownloadManager::run(Request req) {
             return;
         }
         if(got.empty() || got != req.expected_sha256) {
-            finish_fail("integrity check failed (sha256 mismatch)", true);
+            finish_fail(Problem::Damaged, "integrity check failed (sha256 mismatch)", true);
             return;
         }
     }
     else if(req.expected_size > 0 && dr.bytes != req.expected_size) {
-        finish_fail("size mismatch (expected " + std::to_string(req.expected_size) +
+        finish_fail(Problem::Damaged, "size mismatch (expected " + std::to_string(req.expected_size) +
                     ", got " + std::to_string(dr.bytes) + ")", true);
         return;
     }
@@ -156,7 +161,7 @@ void DownloadManager::run(Request req) {
     std::remove(req.dest_path.c_str());
     std::filesystem::rename(part, req.dest_path, ec);
     if(ec) {
-        finish_fail("could not finalize file: " + ec.message(), false);
+        finish_fail(Problem::Storage, "could not finalize file: " + ec.message(), false);
         return;
     }
 

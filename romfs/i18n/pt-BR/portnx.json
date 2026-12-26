@@ -19,7 +19,6 @@
     },
     "browse": {
         "loading": "Carregando...",
-        "fetch_failed": "Falha ao carregar: ",
         "invalid_index": "Índice inválido: ",
         "thread_error": "Não foi possível iniciar a conexão."
     },
@@ -79,7 +78,9 @@
         "login_text": "Autenticação exigida. Confira usuário e senha",
         "forbidden_text": "O servidor negou acesso ao índice",
         "page_text": "O endereço abriu uma página da web. Confira o caminho do índice da loja.",
-        "nohost_text": "Servidor não encontrado. Confira a internet e o endereço."
+        "nohost_text": "Servidor não encontrado. Confira a internet e o endereço.",
+        "server_text": "O servidor da loja respondeu com erro. Confira o endereço em Ajustes ou tente mais tarde.",
+        "network_text": "A loja não respondeu. Confira a internet e tente de novo."
     },
     "search": {
         "placeholder": "Buscar jogos, portados e homebrews",
@@ -144,8 +145,6 @@
         "progress": "{0}% · {1} de {2}",
         "position": "{0}º na fila",
         "canceled": "Cancelado por você",
-        "no_reason": "Motivo não informado",
-        "failed_with": "Falhou: {0}",
         "done_warning": "Concluído, porém: {0}",
         "no_data": "Sem receber dados",
         "idle_title": "Nada em andamento",
@@ -193,7 +192,10 @@
         "file_complete": "Completo",
         "restored": "{0} itens voltaram à fila",
         "restored_one": "1 item voltou à fila",
-        "dequeue": "Tirar da fila"
+        "dequeue": "Tirar da fila",
+        "toast_failed": "Falhou: {0}",
+        "remove": "Tirar da lista",
+        "close": "Fechar"
     },
     "settings": {
         "language_help": "Muda os textos do app na hora.",
@@ -338,12 +340,16 @@
         "all_kinds": "Marcar todos",
         "delete": "Excluir",
         "delete_title": "Excluir {0}?",
-        "delete_text": "O arquivo {0} será apagado do cartão SD.",
-        "delete_folder_text": "Ele fica na pasta {0}, que pode ter dados salvos e outros arquivos dele. Excluindo só o app, a pasta continua no cartão.",
+        "delete_text": "O arquivo {0} será apagado do cartão SD, e o atalho dele na tela inicial, se houver, também.",
+        "delete_folder_text": "Ele fica na pasta {0}, que pode ter dados salvos e outros arquivos dele. Excluindo só o app, a pasta continua no cartão. O atalho na tela inicial, se houver, é apagado nos dois casos.",
         "delete_folder": "Excluir a pasta inteira",
         "delete_nro": "Excluir só o app (.nro)",
         "no_titles": "jogos não lidos ({0})",
-        "refused": "Nada foi excluído: há outro app nessa pasta"
+        "refused": "Nada foi excluído: há outro app nessa pasta",
+        "folder_left": "A pasta dele ficou no cartão: erro {0}",
+        "shortcut_removed": "Atalho da tela inicial apagado",
+        "shortcut_left": "O atalho ficou na tela inicial: erro {0}",
+        "shortcut_running": "O atalho ficou na tela inicial: o NewBrew foi aberto por ele"
     },
     "update": {
         "text": "Baixa a versão mais nova do NewBrew direto do GitHub e troca o app.",
@@ -390,5 +396,58 @@
         "legacy": "Legado",
         "demo": "Demonstração",
         "other": "Outros"
+    },
+    "problem": {
+        "network": "A conexão caiu",
+        "nohost": "O servidor não foi encontrado",
+        "login": "O servidor recusou o acesso",
+        "missing": "O arquivo não está mais no servidor",
+        "server": "O servidor respondeu com erro",
+        "space": "Não há espaço livre suficiente",
+        "storage": "Não foi possível gravar",
+        "damaged": "O arquivo está danificado",
+        "format": "O arquivo não é de um tipo que o app instala",
+        "memory": "Faltou memória",
+        "system": "O console recusou o conteúdo",
+        "other": "Motivo não informado",
+        "network_help": "Confira a internet e tente de novo.",
+        "nohost_help": "Confira a internet e o endereço da loja.",
+        "login_help": "Confira o usuário e a senha da loja em Ajustes.",
+        "missing_help": "Procure o item em outra loja.",
+        "server_help": "O problema é do servidor. Tente de novo mais tarde.",
+        "space_help": "Libere espaço ou mude o destino em Ajustes.",
+        "storage_help": "Reinicie o console. Se repetir, verifique o cartão SD.",
+        "damaged_help": "Tente de novo. Se repetir, o arquivo da loja está com defeito.",
+        "format_help": "Procure o item em outra loja.",
+        "memory_help": "Abra o app segurando R ao iniciar um jogo, e não pelo Álbum.",
+        "system_help": "Reinicie o console e tente de novo.",
+        "other_help": "Tente de novo.",
+        "goes_on": "continua de onde parou",
+        "goes_on_help": "O que já chegou está guardado: a próxima tentativa continua de onde parou.",
+        "detail": "Detalhe: {0}"
+    },
+    "install_notice": {
+        "tickets": "um tíquete não foi aceito, e o jogo pode não abrir",
+        "firmware": "pede o sistema {0} e o console está no {1}: pode não abrir",
+        "nobase": "o jogo base não está instalado",
+        "older": "o console já tem uma versão mais nova"
+    },
+    "status": {
+        "updating": "Atualizando {0}",
+        "opening": "Abrindo {0}",
+        "updating_n": "Atualizando as lojas · {0} de {1}",
+        "updated": "Lojas atualizadas",
+        "updated_one": "Loja atualizada",
+        "saved_list": "{0}: {1} · lista de {2}",
+        "failed": "{0}: {1}",
+        "more": "(+{0})",
+        "network": "sem resposta",
+        "server": "erro no servidor",
+        "nohost": "servidor não encontrado",
+        "login": "login recusado",
+        "forbidden": "acesso negado",
+        "invalid": "índice com erro",
+        "locked": "índice criptografado",
+        "page": "não é um índice"
     }
 }

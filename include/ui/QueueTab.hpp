@@ -64,6 +64,7 @@ class QueueTab : public Screen {
         void AskDelete();
         bool HasOptions() const;   // the item in focus
         void AskOptions();
+        void AskFailed(const TransferRef &t);  // why, and what can be done
         void SetPill(s32 p);
         s32  Target() const { return area_ == Area::Card ? card_ : 0; }
         TransferRef FocusedRow() const { return row_ < static_cast<s32>(rows_.size()) ? rows_[row_] : nullptr; }

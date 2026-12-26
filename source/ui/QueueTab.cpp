@@ -125,18 +125,38 @@ void QueueTab::AskDelete() {
 }
 
 bool QueueTab::HasOptions() const {
-    if(area_ == Area::Rows) return row_ < Rows() && (pill_ == 0 || FileOfRow());
+    if(area_ == Area::Rows) return row_ < Rows() && (pill_ <= 1 || FileOfRow());
     return !active_.empty() && !active_[Target()]->cancel_requested;
 }
 
 void QueueTab::AskOptions() {
     if(!HasOptions() || hold_ > 0) return;
     if(area_ != Area::Rows) { CancelActive(Target()); return; }
+    if(pill_ == 1) { AskFailed(rows_[row_]); return; }
     if(pill_ != 0) { AskDelete(); return; }
     const TransferRef t = rows_[row_];
     dialog_.Ask(t->entry->name, tr("dl.waiting"), {tr("dl.dequeue"), tr("hints.cancel")}, [this, t](s32) {
         // It may have started while the question was open.
         if(t->state == TState::Waiting) sv_.queue->Cancel(t);
+        Refresh();
+    });
+}
+
+void QueueTab::AskFailed(const TransferRef &t) {
+    std::string text = tr("dl.canceled");
+    if(t->state == TState::Failed) {
+        text = ProblemText(t->problem) + ". " + ProblemHelp(t->problem);
+        if(t->GoesOn()) text += " " + tr("problem.goes_on_help");
+        if(!t->error.empty()) text += "\n" + trf("problem.detail", {t->error});
+    }
+    std::vector<std::string> labels{tr("state.retry"), tr("dl.remove")};
+    const bool file = FileOfRow() != nullptr;
+    if(file) labels.push_back(tr("dl.delete"));
+    labels.push_back(tr("dl.close"));
+    dialog_.Ask(t->entry->name, text, std::move(labels), [this, t](s32 pick) {
+        if(pick == 0) sv_.queue->Retry(t);
+        else if(pick == 1) sv_.queue->Remove(t);
+        else if(FocusedRow() == t) AskDelete();
         Refresh();
     });
 }
@@ -264,7 +284,8 @@ void QueueTab::DrawCard(Canvas &c, s32 i) {
         : stalled                          ? tr("dl.no_data")
         : t.install || t.stage == Stage::Installing ? trf(pinx::install::CanInstall() ? "dl.installing_to" : "dl.saving_to", {TargetName(t.to_nand)}) : tr("dl.downloading_to");
     const std::string which = t.parts > 1 ? trf("dl.part", {std::to_string(t.part + 1), std::to_string(t.parts)}) : "";
-    c.TextFit(288, b.y + 74, TextRight() - kTextX - 264, JoinDot({status, which}), kSmall, stalled ? kWarn : kText2);
+    const std::string notices = NoticesText(t);
+    c.TextFit(288, b.y + 74, TextRight() - kTextX - 264, JoinDot({status, which, notices}), kSmall, stalled || !notices.empty() ? kWarn : kText2);
 
     const Box x = CancelBox(i);
     c.Glass(x.x, x.y, x.w, x.h, 14, on ? 1 : 0.35f);
@@ -290,12 +311,15 @@ void QueueTab::DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index) {
     if(t.state == TState::Waiting) right = trf("dl.position", {std::to_string(index + 1)});
     else if(t.state == TState::Canceled) { detail = tr("dl.canceled"); right = tr("state.retry"); }
     else if(t.state == TState::Failed) {
-        detail = t.error.empty() ? tr("dl.no_reason") : trf("dl.failed_with", {t.error});
+        detail = JoinDot({ProblemText(t.problem), t.GoesOn() ? tr("problem.goes_on") : ProblemHelp(t.problem)});
         color  = kErr;
         right  = tr("state.retry");
     } else {
         right = e.size ? HumanSize(e.size) : "";
-        if(!t.warning.empty()) { detail = trf("dl.done_warning", {t.warning}); color = kWarn; }
+        if(const std::string notices = NoticesText(t); !t.warning.empty() || !notices.empty()) {
+            detail = trf("dl.done_warning", {notices.empty() ? t.warning : notices});
+            color  = kWarn;
+        }
         else detail = JoinDot({KindName(e.source), t.Installed() ? trf("dl.installed_to", {t.where.empty() ? TargetName(t.to_nand) : "/" + t.where}) : tr("dl.saved_to")});
     }
     const s32 text_w = TextRight() - c.Width(right, kSmall) - 32 - 148;

@@ -9,6 +9,7 @@
 #include <SDL2/SDL_image.h>
 #include <pu/Plutonium>
 
+#include <app/FolderLimit.hpp>
 #include <app/Nro.hpp>
 #include <catalog/IndexParser.hpp>
 #include <net/HttpClient.hpp>
@@ -18,11 +19,14 @@ namespace pinx::ui {
 namespace {
 
 constexpr const char *kDir = "sdmc:/switch/NewBrew/icons";
+constexpr std::uint64_t kMaxOnCard = 256ull * 1024 * 1024;
 constexpr std::size_t kMaxTextures = 72;           // about 24 MB of thumbnails
 constexpr std::size_t kMaxScreenshotTextures = 2;
 constexpr long        kMaxFile     = 16 * 1024 * 1024;
 constexpr std::uint32_t kRetryFrames = 60 * 30;
 constexpr s32 kBlurSide = 64, kScreenshotW = 1152, kScreenshotH = 648;
+
+pinx::app::FolderLimit g_limit(kDir, kMaxOnCard);
 
 std::string CachePath(const std::string &url) {
     std::uint64_t h = 14695981039346656037ULL;
@@ -343,6 +347,7 @@ bool CoverStore::Fetch(const std::string &url, const std::string &path, const Re
         std::fclose(f);
         std::remove(path.c_str());
         if(!ok || std::rename(tmp.c_str(), path.c_str()) != 0) std::remove(tmp.c_str());
+        else g_limit.Added(res.body.size());
     }
     return true;
 }

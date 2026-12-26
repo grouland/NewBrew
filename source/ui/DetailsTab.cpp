@@ -464,7 +464,13 @@ void DetailsTab::Draw(Canvas &c) {
         DrawButton(c, kUpdates, AddOnLabel(Focus::Updates), ButtonStyle::Secondary, focus_ == Focus::Updates && !HasOverlay());
     }
     c.TextFit(48, dest_y, 480, trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}), kSmall, kText2);
-    if(space_.ok) {
+    const TransferRef now = sv_.queue->Find(e);
+    const std::string notices = now && now->state == Transfer::State::Active ? NoticesText(*now) : "";
+    if(now && now->state == Transfer::State::Failed) {
+        c.TextWrap(48, dest_y + 37, 480, 3, ProblemText(now->problem) + ". " + ProblemHelp(now->problem), kSmall, kErr);
+    } else if(!notices.empty()) {
+        c.TextWrap(48, dest_y + 37, 480, 3, Sentence(notices), kSmall, kWarn);
+    } else if(space_.ok) {
         c.TextFit(48, dest_y + 37, 480, trf("details.free", {pinx::app::HumanSize(space_.free)}), kSmall, kText2);
         std::uint64_t need = e.size;  // of the smallest option
         for(const auto &o : e.options) if(o->size) need = std::min(need, o->size);

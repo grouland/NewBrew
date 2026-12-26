@@ -7,6 +7,8 @@
 #include <thread>
 #include <vector>
 
+#include <app/Problem.hpp>
+
 namespace pinx::download {
 
 // Runs one download at a time on a worker thread: free-space guard, streaming
@@ -31,6 +33,7 @@ class DownloadManager {
             std::uint64_t done  = 0;
             std::uint64_t total = 0;
             std::string   error;
+            app::Problem  problem = app::Problem::None;
         };
 
         DownloadManager() = default;
@@ -53,6 +56,7 @@ class DownloadManager {
 
         mutable std::mutex str_mtx;
         std::string        error;
+        app::Problem       problem = app::Problem::None;
 };
 
 }

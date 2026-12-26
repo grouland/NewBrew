@@ -37,6 +37,7 @@ class BrowseTab : public Screen {
         std::vector<EntryRef> view_;   // folders first, then the filtered files
         s32  files_total_ = 0, files_shown_ = 0;
         s32  sel_ = 0, top_ = 0;       // selected item, first visible row
+        bool touched_ = false;         // the user already moved in this list
         motion::Glide scroll_;
         double shown_at_ = 0;           // when the current list appeared
         struct Position { std::string url; s32 sel, top; std::string text; };

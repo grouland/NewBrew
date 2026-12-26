@@ -5,6 +5,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <install/InstallTypes.hpp>
 #include <net/HttpClient.hpp>
@@ -28,13 +29,18 @@ class InstallManager {
             std::uint64_t bytes_done  = 0;
             std::uint64_t bytes_total = 0;
             bool          busy        = false;  // goes off after |state| says how it ended
-            std::string   error, warning;
+            std::string   error;
+            Problem       problem = Problem::None;
+            bool          kept = false;  // it failed, and the next try goes on from there
+            std::vector<InstallNotice> notices;  // also while it runs
         };
 
         InstallManager() = default;
         ~InstallManager();
 
         bool start(const Request &req);  // false while another one is going on
+        // Deletes what installations of any other package left halfway in the console.
+        bool tidy(std::vector<std::string> keep_urls);  // the same
         void cancel();
         void shutdown();                 // cancel + join (call before app exit)
         Snapshot snapshot() const;
@@ -49,8 +55,11 @@ class InstallManager {
         std::atomic<std::uint64_t> bytes_done{0};
         std::atomic<std::uint64_t> bytes_total{0};
 
-        mutable std::mutex str_mtx;  // guards the two below
-        std::string        error, warning;
+        mutable std::mutex str_mtx;  // guards what is below
+        std::string        error;
+        Problem            problem = Problem::None;
+        bool               kept = false;
+        std::vector<InstallNotice> notices;
 };
 
 }

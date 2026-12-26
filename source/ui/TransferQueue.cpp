@@ -18,6 +18,7 @@ using IState = pinx::install::InstallManager::State;
 using DState = pinx::download::DownloadManager::State;
 using AState = pinx::install::ArchiveInstaller::State;
 using Stage  = Transfer::Stage;
+using pinx::app::Problem;
 
 const std::string kFolder = "sdmc:/switch/NewBrew/downloads/";
 const std::string kKept   = "sdmc:/switch/NewBrew/queue.json";
@@ -58,6 +59,7 @@ std::uint64_t BaseTitle(std::uint64_t id) { return id & ~0x1FFFULL; }
 pinx::install::InstallConfig ConfigFor(const Transfer &t) {
     pinx::install::InstallConfig c;
     c.dest_storage_id = t.to_nand ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
+    c.keep_parts      = t.install;  // what comes out of an archive is there only for a moment
     if(pinx::install::CanInstall()) return c;
     c.folder = pinx::install::kGamesFolder;
     // Named after the game: the file of a catalog is often only its ID.
@@ -75,6 +77,10 @@ pinx::install::InstallConfig ConfigFor(const Transfer &t) {
     c.file_name = name;
     return c;
 }
+
+// What the queue remembers after the app is closed: what is still to be done and the
+// packages that failed, which may have a good part of them in the console.
+bool Lasts(const Transfer &t) { return t.Pending() || (t.install && t.state == Transfer::State::Failed); }
 
 // Bytes of the complete file of |e|, when it is there and only needs installing.
 std::uint64_t ReadyArchive(const Entry &e) {
@@ -150,6 +156,7 @@ bool TransferQueue::Add(const EntryRef &entry) {
 void TransferQueue::Cancel(const TransferRef &t, bool delete_file) {
     if(t->state == Transfer::State::Waiting) {
         items_.erase(std::find(items_.begin(), items_.end(), t));
+        tidy_ = tidy_ || t->install;
     } else if(t->state == Transfer::State::Active) {
         t->cancel_requested = true;
         t->delete_on_cancel = delete_file;
@@ -157,6 +164,20 @@ void TransferQueue::Cancel(const TransferRef &t, bool delete_file) {
         else if(t->stage <= Stage::Verifying) downloader_->cancel();
         else archives_.cancel();
     }
+}
+
+void TransferQueue::Remove(const TransferRef &t) {
+    if(t->Pending()) return;
+    std::erase(items_, t);
+    tidy_ = tidy_ || t->install;
+}
+
+bool TransferQueue::Retry(const TransferRef &t) {
+    if(t->state != Transfer::State::Failed && t->state != Transfer::State::Canceled) return false;
+    const bool nand = t->to_nand;
+    if(!Add(t->entry)) return false;
+    items_.back()->to_nand = nand;  // where the first part already is
+    return true;
 }
 
 void TransferQueue::CancelAll() {
@@ -197,6 +218,7 @@ std::size_t TransferQueue::PendingCount() const {
 }
 
 void TransferQueue::Tick() {
+    if(tidy_ && Tidy()) tidy_ = false;
     for(std::size_t i = 0; i < lanes_.size(); ++i) {
         const bool install = i == 0;
         if(lanes_[i].item) install ? PollInstall(lanes_[i]) : PollDownload(lanes_[i]);
@@ -213,20 +235,29 @@ void TransferQueue::Tick() {
 
 std::string TransferQueue::PendingUrls() const {
     std::string out;
-    for(const auto &t : items_) if(t->Pending()) out += t->entry->url + "\n";
+    for(const auto &t : items_) if(Lasts(*t)) out += (t->Pending() ? "" : "!") + t->entry->url + "\n";
     return out;
 }
 
-void TransferQueue::Write() const {
+// What an installation left in the console belongs to who may still go on from it.
+bool TransferQueue::Tidy() {
+    if(leaving_ || lanes_[0].item || (lanes_[1].item && lanes_[1].item->stage >= Stage::Unpacking)) return false;
+    std::vector<std::string> keep;
+    for(const auto &t : items_) if(t->install && Lasts(*t)) keep.push_back(t->entry->url);
+    return installer_->tidy(std::move(keep));
+}
+
+void TransferQueue::Write(bool only_failed) const {
     using json = nlohmann::json;
     json list = json::array();
     for(const auto &t : items_) {
-        if(!t->Pending()) continue;
+        if(!Lasts(*t) || (only_failed && t->Pending())) continue;
         const Entry &e = *t->entry;
         json o = {{"url", e.url}, {"name", e.name}, {"filename", e.filename}, {"format", e.format}, {"version", e.version},
                   {"sha256", e.sha256}, {"icon", e.icon_url}, {"publisher", e.publisher}, {"catalog", e.catalog},
                   {"size", e.size}, {"exact", e.size_authoritative}, {"title_id", e.title_id}, {"match_id", e.match_id},
                   {"source", SourceKey(e.source)}, {"install", t->install}, {"nand", t->to_nand}};
+        if(t->state == Transfer::State::Failed) { o["failed"] = static_cast<unsigned>(t->problem); o["error"] = t->error; o["kept"] = t->kept; }
         if(e.headers) o["headers"] = *e.headers;
         if(!e.storage_title.empty()) o["storage_title"] = e.storage_title;
         list.push_back(std::move(o));
@@ -237,6 +268,7 @@ void TransferQueue::Write() const {
 
 std::size_t TransferQueue::Restore() {
     opened_ = Now();
+    tidy_   = true;
     const auto list = nlohmann::json::parse(pinx::app::ReadWhole(kKept), nullptr, false);
     // It is only written again after a while: an item that brings the app down
     // right away does not come back every time.
@@ -269,10 +301,15 @@ std::size_t TransferQueue::Restore() {
             if(o.contains("headers")) e->headers = std::make_shared<const std::vector<std::string>>(o["headers"].get<std::vector<std::string>>());
             if(!Add(e)) continue;
             items_.back()->to_nand = o.value("nand", false) && pinx::install::CanInstall();
-            ++n;
+            if(!o.contains("failed")) { ++n; continue; }
+            items_.back()->state   = Transfer::State::Failed;
+            items_.back()->problem = static_cast<Problem>(std::min(o.value("failed", 0u), static_cast<unsigned>(Problem::Other)));
+            items_.back()->error   = o.value("error", "");
+            items_.back()->kept    = o.value("kept", false);
         }
         catch(const std::exception &) {}  // written by hand or cut short
     }
+    Write(true);  // these do not start by themselves
     return n;
 }
 
@@ -336,14 +373,22 @@ void TransferQueue::SetStage(Lane &lane, Stage stage) {
     t.stalled = false;
 }
 
+void TransferQueue::SetNotices(const TransferRef &t, const std::vector<pinx::install::InstallNotice> &notices) {
+    if(t->notices == notices) return;
+    t->notices = notices;
+    if(!notices.empty()) Tell(t);
+}
+
 void TransferQueue::PollInstall(Lane &lane) {
     Transfer &t = *lane.item;
     const auto s = installer_->snapshot();
+    SetNotices(lane.item, s.notices);
     t.done  = s.bytes_done;
     t.total = s.bytes_total;
     if((s.state == IState::Done || s.state == IState::Failed) && !s.busy) {
-        t.warning = s.warning;
-        t.error   = s.state == IState::Failed ? s.error : std::string();
+        t.error   = s.error;
+        t.problem = s.problem;
+        t.kept    = s.kept;
         Finish(lane, s.state == IState::Done ? Transfer::State::Done
                      : t.cancel_requested    ? Transfer::State::Canceled
                                              : Transfer::State::Failed);
@@ -370,7 +415,10 @@ void TransferQueue::PollDownload(Lane &lane) {
         return;
     }
     if(s.state == DState::Failed || s.state == DState::Canceled) {
-        t.error = s.error;
+        t.error   = s.error;
+        t.problem = s.problem;
+        struct stat part{};
+        t.kept    = stat((kFolder + t.entry->filename + ".part").c_str(), &part) == 0 && part.st_size > 0;
         Finish(lane, s.state == DState::Canceled ? Transfer::State::Canceled : Transfer::State::Failed);
         return;
     }
@@ -392,6 +440,7 @@ void TransferQueue::PollArchive(Lane &lane) {
     }
 
     const auto s = archives_.snapshot();
+    SetNotices(lane.item, s.notices);
     t.done  = s.done;
     t.total = s.total;
     t.part  = s.part;
@@ -405,9 +454,10 @@ void TransferQueue::PollArchive(Lane &lane) {
             Finish(lane, Transfer::State::Done);
             return;
         case AState::Failed:
-            t.error = s.error;
+            t.error   = s.error;
+            t.problem = s.problem;
             // A bad file has to be downloaded again; one that did not fit, not.
-            if(!s.no_space) std::remove(OriginPath(t.entry->filename).c_str());
+            if(s.problem == Problem::Damaged || s.problem == Problem::Format) std::remove(OriginPath(t.entry->filename).c_str());
             Finish(lane, Transfer::State::Failed);
             return;
         case AState::Canceled:
@@ -488,6 +538,8 @@ void TransferQueue::Finish(Lane &lane, Transfer::State state) {
     const auto it = std::find(items_.begin(), items_.end(), t);
     if(it != items_.end()) std::rotate(it, it + 1, items_.end());
     if(state == Transfer::State::Done && t->Installed()) installed_.push_back(t);
+    if(state == Transfer::State::Failed) Tell(t);
+    tidy_ = tidy_ || t->install;
     lane = Lane{};
     if(state == Transfer::State::Canceled && t->delete_on_cancel) DeleteFile(t->entry->filename);
 }

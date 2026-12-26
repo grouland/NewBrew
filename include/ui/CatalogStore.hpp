@@ -34,6 +34,7 @@ struct Entry;
 using EntryRef = std::shared_ptr<const Entry>;
 using HeaderList = std::shared_ptr<const std::vector<std::string>>;
 
+// A new field also goes to EntryPack.cpp, and changes its format.
 struct Entry {
     std::string name, url, icon_url, filename, format, version, sha256;
     std::string storage_title;        // original name when the display title was cleaned
@@ -86,7 +87,7 @@ std::string Fold(const std::string &s);
 class CatalogStore {
     public:
         enum class State { NoSource, Loading, Ready, Error };
-        enum class Error { None, Network, Invalid, Locked, Thread, Login, Forbidden, Page, NoHost };
+        enum class Error { None, Network, Invalid, Locked, Thread, Login, Forbidden, Page, NoHost, Server };
 
         // One index, as a catalog sent it.
         struct Part {
@@ -97,6 +98,14 @@ class CatalogStore {
             std::string error_text;  // detail from the network or the parser, in English
             std::string message;     // text sent by the server
             std::vector<EntryRef> folders, files;
+
+            // It opens with what the store sent the last time, kept on the card, and asks
+            // for it again meanwhile. What is here stays if that fails.
+            bool          refreshing = false;
+            Error         stale = Error::None;  // why it could not be brought up to date
+            std::string   stale_text;
+            std::uint64_t time = 0;             // when the store sent this, in seconds
+            std::string   base_url, etag, last_modified, digest;  // of the index here
         };
         using PartRef = std::shared_ptr<Part>;
 
@@ -145,6 +154,21 @@ class CatalogStore {
         void ScanFolders();
         std::size_t ScanLeft() const;  // still loading or waiting
 
+        // What is being asked of the stores right now, for the bar in the footer.
+        struct Activity {
+            std::size_t   done = 0, total = 0;  // indexes, since everything was last at rest
+            double        ratio = 0;            // counting also what has come of each one
+            std::uint64_t bytes = 0;            // of the ones on the way
+            std::string   name;                 // one of the stores
+            bool          opening = false;      // it has nothing to show yet
+            std::size_t   stores = 0;           // how many different ones
+        };
+        Activity Now() const;
+        bool     Busy() const { return !jobs_.empty(); }
+        // The indexes in use that failed or are not up to date.
+        struct Trouble { Source source; const Part *part; };
+        std::vector<Trouble> Troubles() const;
+
         // Follows the order of the settings, without the network.
         void Reorder(Source s);
 
@@ -172,7 +196,9 @@ class CatalogStore {
         // Waits for its turn. The search opens folders by itself, after all the rest;
         // what the user is looking at goes before everything.
         enum class Turn { Search, Normal, First };
+        std::size_t round_ = 0, round_done_ = 0;  // see Activity
         void Fetch(Source s, const PartRef &target, Turn turn = Turn::Normal);
+        std::string UserOf(Source s, const std::string &catalog) const;
         void StartJobs();
         void Scan(Source s);
         void Update(Source s, const PartRef &changed);

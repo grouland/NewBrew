@@ -140,7 +140,7 @@ void Dialog::OnTap(s32 x, s32 y) {
 
 void Dialog::Draw(Canvas &c) {
     const s32 n = static_cast<s32>(options_.size());
-    const auto lines = c.Wrap(text_, kBody, 768, 5).lines;
+    const auto lines = c.Wrap(text_, kBody, 768, 8).lines;
     const s32 h = 108 + 41 * static_cast<s32>(lines.size()) + 28 + 84 * n + 36;
     area_ = {528, (kScreenH - h) / 2, 864, h};
 
@@ -404,16 +404,55 @@ std::string KindName(Source s) { return tr(s == Source::Games ? "kind.game" : s 
 std::string TabName(Source s) { return tr(std::string("nav.") + SourceKey(s)); }
 
 std::string ErrorText(CatalogStore::Error error, const std::string &detail) {
+    const std::string more = detail.empty() ? "" : " (" + detail + ")";
     switch(error) {
         case CatalogStore::Error::Locked:  return tr("state.locked_text");
         case CatalogStore::Error::Thread:  return tr("browse.thread_error");
         case CatalogStore::Error::Invalid: return tr("browse.invalid_index") + detail;
-        case CatalogStore::Error::Login:   return tr("state.login_text") + (detail.empty() ? "" : " (" + detail + ")");
-        case CatalogStore::Error::Forbidden: return tr("state.forbidden_text") + (detail.empty() ? "" : " (" + detail + ")");
+        case CatalogStore::Error::Login:   return tr("state.login_text") + more;
+        case CatalogStore::Error::Forbidden: return tr("state.forbidden_text") + more;
         case CatalogStore::Error::NoHost:  return tr("state.nohost_text");
         case CatalogStore::Error::Page:    return tr("state.page_text");
-        default:                           return tr("browse.fetch_failed") + detail;
+        case CatalogStore::Error::Server:  return tr("state.server_text") + more;
+        default:                           return tr("state.network_text") + more;
     }
+}
+
+std::string Sentence(std::string s) {
+    if(!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
+static const char *ProblemKey(pinx::app::Problem p) {
+    using P = pinx::app::Problem;
+    switch(p) {
+        case P::Network: return "network";
+        case P::NoHost:  return "nohost";
+        case P::Login:   return "login";
+        case P::Missing: return "missing";
+        case P::Server:  return "server";
+        case P::Space:   return "space";
+        case P::Storage: return "storage";
+        case P::Damaged: return "damaged";
+        case P::Format:  return "format";
+        case P::Memory:  return "memory";
+        case P::System:  return "system";
+        default:         return "other";
+    }
+}
+
+std::string ProblemText(pinx::app::Problem p) { return tr(std::string("problem.") + ProblemKey(p)); }
+std::string ProblemHelp(pinx::app::Problem p) { return tr(std::string("problem.") + ProblemKey(p) + "_help"); }
+
+std::string NoticesText(const Transfer &t) {
+    using Kind = pinx::install::InstallNotice::Kind;
+    std::string out;
+    for(const auto &n : t.notices) {
+        const std::string text = n.kind == Kind::Firmware ? trf("install_notice.firmware", {n.need, n.have})
+                               : tr(n.kind == Kind::NoBase ? "install_notice.nobase" : n.kind == Kind::Older ? "install_notice.older" : "install_notice.tickets");
+        out += (out.empty() ? "" : "; ") + text;
+    }
+    return out;
 }
 
 std::string FormatDate(std::uint64_t d) {
@@ -424,6 +463,13 @@ std::string FormatDate(std::uint64_t d) {
     std::snprintf(ms, sizeof(ms), "%02u", m);
     std::snprintf(ds, sizeof(ds), "%02u", day);
     return trf("format.date", {ys, ms, ds});
+}
+
+std::string FormatDay(std::uint64_t seconds) {
+    TimeCalendarTime day{};
+    TimeCalendarAdditionalInfo more{};
+    if(R_FAILED(timeToCalendarTimeWithMyRule(seconds, &day, &more))) return "";
+    return FormatDate(day.year * 10000ull + day.month * 100ull + day.day);
 }
 
 std::string FormatSpeed(double v) {

@@ -19,7 +19,6 @@
     },
     "browse": {
         "loading": "Loading...",
-        "fetch_failed": "Failed to load: ",
         "invalid_index": "Invalid index: ",
         "thread_error": "Could not start the connection."
     },
@@ -79,7 +78,9 @@
         "login_text": "Authentication required. Check your username and password",
         "forbidden_text": "The server denied access to the index",
         "page_text": "The address opened a web page. Check the path to the store index.",
-        "nohost_text": "Server not found. Check the internet connection and the address."
+        "nohost_text": "Server not found. Check the internet connection and the address.",
+        "server_text": "The store's server answered with an error. Check the address in Settings or try again later.",
+        "network_text": "The store did not answer. Check the internet and try again."
     },
     "search": {
         "placeholder": "Search games, ports and homebrew",
@@ -144,8 +145,6 @@
         "progress": "{0}% · {1} of {2}",
         "position": "No. {0} in queue",
         "canceled": "Canceled by you",
-        "no_reason": "No reason given",
-        "failed_with": "Failed: {0}",
         "done_warning": "Completed, but: {0}",
         "no_data": "No data coming in",
         "idle_title": "Nothing in progress",
@@ -193,7 +192,10 @@
         "file_complete": "Complete",
         "restored": "{0} items are back in the queue",
         "restored_one": "1 item is back in the queue",
-        "dequeue": "Take out of the queue"
+        "dequeue": "Take out of the queue",
+        "toast_failed": "Failed: {0}",
+        "remove": "Remove from the list",
+        "close": "Close"
     },
     "settings": {
         "language_help": "Changes the texts of the app right away.",
@@ -338,12 +340,16 @@
         "all_kinds": "Select all",
         "delete": "Delete",
         "delete_title": "Delete {0}?",
-        "delete_text": "The file {0} will be erased from the SD card.",
-        "delete_folder_text": "It is in the folder {0}, which may have saves and other files of its own. Deleting only the app keeps the folder on the card.",
+        "delete_text": "The file {0} will be erased from the SD card, and so will its HOME Menu shortcut, if there is one.",
+        "delete_folder_text": "It is in the folder {0}, which may have saves and other files of its own. Deleting only the app keeps the folder on the card. Its HOME Menu shortcut, if there is one, is erased either way.",
         "delete_folder": "Delete the whole folder",
         "delete_nro": "Delete only the app (.nro)",
         "no_titles": "games not read ({0})",
-        "refused": "Nothing was deleted: there is another app in it"
+        "refused": "Nothing was deleted: there is another app in it",
+        "folder_left": "Its folder is still on the card: error {0}",
+        "shortcut_removed": "HOME Menu shortcut erased",
+        "shortcut_left": "Its shortcut is still in the HOME Menu: error {0}",
+        "shortcut_running": "Its shortcut is still in the HOME Menu: NewBrew was opened from it"
     },
     "update": {
         "text": "Downloads the newest NewBrew straight from GitHub and replaces the app.",
@@ -390,5 +396,58 @@
         "legacy": "Legacy",
         "demo": "Demo",
         "other": "Other"
+    },
+    "problem": {
+        "network": "The connection dropped",
+        "nohost": "The server was not found",
+        "login": "The server refused access",
+        "missing": "The file is no longer on the server",
+        "server": "The server answered with an error",
+        "space": "Not enough free space",
+        "storage": "Could not write the data",
+        "damaged": "The file is damaged",
+        "format": "The file is not of a kind the app installs",
+        "memory": "Out of memory",
+        "system": "The console refused the content",
+        "other": "No reason given",
+        "network_help": "Check the internet and try again.",
+        "nohost_help": "Check the internet and the address of the store.",
+        "login_help": "Check the user and password of the store in Settings.",
+        "missing_help": "Look for the item in another store.",
+        "server_help": "The problem is on the server. Try again later.",
+        "space_help": "Free some space or change the destination in Settings.",
+        "storage_help": "Restart the console. If it happens again, check the SD card.",
+        "damaged_help": "Try again. If it happens again, the file of the store is faulty.",
+        "format_help": "Look for the item in another store.",
+        "memory_help": "Open the app holding R while starting a game, not from the Album.",
+        "system_help": "Restart the console and try again.",
+        "other_help": "Try again.",
+        "goes_on": "goes on from where it stopped",
+        "goes_on_help": "What already arrived is kept: the next try goes on from where it stopped.",
+        "detail": "Detail: {0}"
+    },
+    "install_notice": {
+        "tickets": "a ticket was not accepted, and the game may not open",
+        "firmware": "it asks for system {0} and the console has {1}: it may not open",
+        "nobase": "the base game is not installed",
+        "older": "the console already has a newer version"
+    },
+    "status": {
+        "updating": "Updating {0}",
+        "opening": "Opening {0}",
+        "updating_n": "Updating the stores · {0} of {1}",
+        "updated": "Stores updated",
+        "updated_one": "Store updated",
+        "saved_list": "{0}: {1} · list from {2}",
+        "failed": "{0}: {1}",
+        "more": "(+{0})",
+        "network": "no answer",
+        "server": "server error",
+        "nohost": "server not found",
+        "login": "login refused",
+        "forbidden": "access denied",
+        "invalid": "faulty index",
+        "locked": "encrypted index",
+        "page": "not an index"
     }
 }

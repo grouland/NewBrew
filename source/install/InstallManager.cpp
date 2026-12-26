@@ -1,4 +1,5 @@
 #include <install/InstallManager.hpp>
+#include <install/Leftovers.hpp>
 #include <install/StreamInstallEngine.hpp>
 
 namespace pinx::install {
@@ -18,10 +19,23 @@ bool InstallManager::start(const Request &req) {
     {
         std::lock_guard<std::mutex> lk(str_mtx);
         error.clear();
-        warning.clear();
+        problem = Problem::None;
+        kept = false;
+        notices.clear();
     }
     state.store(State::Running);
     worker = std::thread([this, req] { run(req); });
+    return true;
+}
+
+bool InstallManager::tidy(std::vector<std::string> keep_urls) {
+    bool expected = false;
+    if(!busy.compare_exchange_strong(expected, true)) return false;
+    if(worker.joinable()) worker.join();
+    worker = std::thread([this, keep_urls = std::move(keep_urls)] {
+        leftovers::KeepOnly(keep_urls);
+        busy.store(false);
+    });
     return true;
 }
 
@@ -42,21 +56,29 @@ InstallManager::Snapshot InstallManager::snapshot() const {
     s.bytes_total = bytes_total.load();
     std::lock_guard<std::mutex> lk(str_mtx);
     s.error   = error;
-    s.warning = warning;
+    s.problem = problem;
+    s.kept    = kept;
+    s.notices = notices;
     return s;
 }
 
 void InstallManager::run(const Request &req) {
-    const InstallResult result = StreamInstallFromUrl({req.url, req.http_opts, req.install_config},
+    const InstallResult result = StreamInstallFromUrl({req.url, req.http_opts, req.install_config,
+        [this](const InstallNotice &n) {
+            std::lock_guard<std::mutex> lk(str_mtx);
+            notices.push_back(n);
+        }},
         [this](const InstallProgress &p) {
             bytes_done.store(p.bytes_done);
             bytes_total.store(p.bytes_total);
         },
         [this] { return cancel_flag.load(); });
+    const bool goes_on = !result.success && leftovers::Kept(req.url) >= 8 * 1024 * 1024;  // less is not worth a word
     {
         std::lock_guard<std::mutex> lk(str_mtx);
+        kept    = goes_on;
         error   = result.success ? "" : result.error_message;
-        warning = result.warning;
+        problem = result.problem;
     }
     state.store(result.success ? State::Done : State::Failed);
     busy.store(false);

@@ -63,13 +63,25 @@ private:
     bool update_ = false;  // or about changing the version of the app
 
     // Said one at a time once the app has opened: the last session, a new version.
-    std::vector<std::string> notices_;
+    struct Notice {
+        std::string text, detail = {};  // the detail goes under it, in |color|
+        Canvas::Color color = theme::kText2;
+    };
+    std::vector<Notice> notices_;
     int  frames_ = 0;             // since it opened, while that matters
     bool update_stays_ = false;   // the last update did not change this app: not again by itself
     bool update_refused_ = false; // the user canceled the automatic download
     bool update_again_ = false;  // looks again once what was going on has stopped
-    std::string toast_;
+    Notice      toast_;
     double      toast_start_ = -100;
+    // What needs to be read stays longer.
+    double      ToastTime() const { return toast_.detail.empty() ? 3 : 7; }
+
+    // Left side of the footer: what is going on with the stores.
+    bool        was_busy_ = false;
+    double      busy_since_ = -100, rested_at_ = -100;
+    std::size_t refreshed_ = 0;  // stores of the last time
+    motion::Glide status_bar_;
 
     // Movement
     double      page_start_ = 0, overlay_start_ = 0, exit_start_ = 0;
@@ -94,7 +106,8 @@ private:
     void CloseDetails() override;
     void Launch(const EntryRef &title) override;
     void ApplyUpdate() override;
-    void Toast(const std::string &text) override;
+    void Toast(const std::string &text) override { Show({text}); }
+    void Show(Notice notice);
     void LanguageChanged() override;
 
     std::unique_ptr<Screen> &At(Tab tab) { return tabs_[static_cast<s32>(tab)]; }
@@ -125,6 +138,7 @@ private:
     void DrawPending(Canvas &c, s32 x, s32 y);
     bool UpdateWaits() const;
     void DrawFooter(Canvas &c);
+    void DrawStatus(Canvas &c, s32 x, s32 right);
     void DrawExit(Canvas &c);
 };
 

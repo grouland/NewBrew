@@ -1,6 +1,8 @@
 #include <net/HttpClient.hpp>
 #include <net/CurlRuntime.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -25,15 +27,42 @@ size_t WriteToString(char *ptr, size_t size, size_t nmemb, void *userdata) {
 
 struct CancelControl {
     std::function<bool()> cb;
+    std::function<void(std::uint64_t, std::uint64_t)> progress;
 };
 
-int XferCancel(void *userdata, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-    auto *c = reinterpret_cast<CancelControl *>(userdata);
-    if((c == nullptr) || !c->cb) {
-        return 0;
-    }
-    return c->cb() ? 1 : 0;
+int XferCancel(void *userdata, curl_off_t total, curl_off_t now, curl_off_t, curl_off_t) {
+    const auto &c = *static_cast<CancelControl *>(userdata);
+    if(c.progress) c.progress(static_cast<std::uint64_t>(std::max<curl_off_t>(now, 0)), static_cast<std::uint64_t>(std::max<curl_off_t>(total, 0)));
+    return c.cb && c.cb() ? 1 : 0;
 }
+
+// What tells one edition of an answer from another.
+size_t EditionHeaders(char *buffer, size_t size, size_t nitems, void *userdata) {
+    auto &res = *static_cast<HttpResponse *>(userdata);
+    const std::string line(buffer, size * nitems);
+    if(line.rfind("HTTP/", 0) == 0) { res.etag.clear(); res.last_modified.clear(); }  // of a redirect
+    const auto colon = line.find(':');
+    if(colon == std::string::npos) return size * nitems;
+    std::string name = line.substr(0, colon);
+    for(char &c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    std::string *out = name == "etag" ? &res.etag : name == "last-modified" ? &res.last_modified : nullptr;
+    if(out == nullptr) return size * nitems;
+    const auto a = line.find_first_not_of(" \t", colon + 1), b = line.find_last_not_of(" \t\r\n");
+    *out = a == std::string::npos || b < a ? "" : line.substr(a, b - a + 1);
+    return size * nitems;
+}
+
+Problem ProblemOf(CURLcode rc, long status) {
+    if(rc == CURLE_ABORTED_BY_CALLBACK) return Problem::Canceled;
+    if(rc == CURLE_COULDNT_RESOLVE_HOST) return Problem::NoHost;
+    if(rc == CURLE_OUT_OF_MEMORY) return Problem::Memory;
+    if(rc != CURLE_OK) return Problem::Network;
+    if(status == 401 || status == 403) return Problem::Login;
+    if(status == 404 || status == 410) return Problem::Missing;
+    return Problem::Server;
+}
+
+std::atomic<bool> g_large_reads{false};
 
 // Looks at the head of the answer to a request for a part of the file.
 struct RangeHeaderControl {
@@ -158,7 +187,7 @@ struct curl_slist *HeadersFor(const std::vector<std::string> &all, bool same_ser
     for(const auto &h : all) {
         std::string name = h.substr(0, h.find(':'));
         for(char &c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if(same_server || name == "accept" || name == "user-agent" || name == "referer") out = curl_slist_append(out, h.c_str());
+        if(same_server || name == "accept" || name == "user-agent" || name == "referer" || name == "if-none-match" || name == "if-modified-since") out = curl_slist_append(out, h.c_str());
     }
     return out;
 }
@@ -180,7 +209,7 @@ CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_writ
         // Over HTTPS the emulator does not report what it has already deciphered: a
         // read that leaves some behind waits forever, so each one takes all it can.
         // Over plain HTTP large reads return nothing there; 16 KB is curl's own size.
-        curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, (url.rfind("https:", 0) == 0 ? 512L : 16L) * 1024L);
+        curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, (g_large_reads.load() || url.rfind("https:", 0) == 0 ? 512L : 16L) * 1024L);
         const CURLcode rc = curl_easy_perform(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
         curl_slist_free_all(headers);
@@ -192,6 +221,8 @@ CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_writ
 }
 
 }
+
+void SetLargeReads(bool on) { g_large_reads.store(on); }
 
 void SetLogins(std::vector<Login> logins) {
     std::lock_guard<std::mutex> lk(g_logins_mtx);
@@ -234,8 +265,11 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
     }
 
 
-    CancelControl cancel_ctrl{opts.cancel};
-    if(cancel_ctrl.cb) {
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, EditionHeaders);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &res);
+
+    CancelControl cancel_ctrl{opts.cancel, opts.progress};
+    if(cancel_ctrl.cb || cancel_ctrl.progress) {
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, XferCancel);
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &cancel_ctrl);
@@ -310,6 +344,7 @@ static DownloadResult DownloadOnce(const std::string &url, const std::string &de
     CURL *curl = handle.Get();
     if(curl == nullptr) {
         res.error = "curl init failed";
+        res.problem = Problem::Memory;
         return res;
     }
 
@@ -324,6 +359,7 @@ static DownloadResult DownloadOnce(const std::string &url, const std::string &de
     std::FILE *fp = std::fopen(dest_path.c_str(), resume_from ? "ab" : "wb");
     if(fp == nullptr) {
         res.error = "cannot open destination file";
+        res.problem = Problem::Storage;
         return res;
     }
     // curl delivers a few KB at a time; the card is much faster with large writes.
@@ -381,11 +417,13 @@ static DownloadResult DownloadOnce(const std::string &url, const std::string &de
         if(res.status_code == 416 && header_ctrl.whole == resume_from) res.success = true;
         else {
             res.error = "the server cannot continue this download";
+            res.problem = Problem::Server;
             restart = !header_ctrl.page;  // the file itself may still be continued later
         }
     }
     else if(rc == CURLE_OK && !closed) {
         res.error = "could not write to the SD card";
+        res.problem = Problem::Storage;
     }
     else if(rc == CURLE_OK && (res.status_code == 200 || res.status_code == 206)) {
         res.success = true;
@@ -402,6 +440,8 @@ static DownloadResult DownloadOnce(const std::string &url, const std::string &de
             err << "HTTP " << res.status_code;
         }
         res.error = err.str();
+        // curl says it could not write; every other cause is of the connection.
+        res.problem = rc == CURLE_WRITE_ERROR ? Problem::Storage : ProblemOf(rc, res.status_code);
     }
 
     return res;
@@ -462,7 +502,7 @@ StreamResult HttpStreamRange(const std::string &url,
 
     const CurlHandle handle;
     CURL *curl = handle.Get();
-    if(!curl) { res.error = "curl init failed"; return res; }
+    if(!curl) { res.error = "curl init failed"; res.problem = Problem::Memory; return res; }
 
     if(size > 0) {
         char range_buf[64];
@@ -517,14 +557,17 @@ StreamResult HttpStreamRange(const std::string &url,
     }
     if(header_ctrl.rejected) {
         res.error = "server does not support HTTP range requests";
+        res.problem = Problem::Server;
         return res;
     }
     if(rc == CURLE_ABORTED_BY_CALLBACK) {
         res.error = "canceled";
+        res.problem = Problem::Canceled;
         return res;
     }
     if(rc != CURLE_OK) {
         res.error = curl_easy_strerror(rc);
+        res.problem = ProblemOf(rc, 0);
         return res;
     }
     if((header_ctrl.require_partial && res.status_code == 206) ||
@@ -534,6 +577,7 @@ StreamResult HttpStreamRange(const std::string &url,
         std::ostringstream err;
         err << "HTTP " << res.status_code;
         res.error = err.str();
+        res.problem = ProblemOf(CURLE_OK, res.status_code);
     }
     return res;
 }

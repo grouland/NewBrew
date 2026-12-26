@@ -3,24 +3,34 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <ctime>
+#include <sys/stat.h>
 #include <fstream>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include <app/I18n.hpp>
+#include <catalog/IndexCache.hpp>
 #include <catalog/IndexParser.hpp>
 #include <catalog/GameMetadata.hpp>
 #include <catalog/TinfoilDecryptor.hpp>
 #include <net/HttpClient.hpp>
+#include <ui/EntryPack.hpp>
 #include <ui/Motion.hpp>
 
 namespace pinx::ui {
 namespace {
 
 constexpr std::size_t kStack = 2 * 1024 * 1024;
-constexpr std::size_t kMaxRunning = 2;  // the console has few network sessions
-constexpr std::size_t kMaxScan    = 80; // folders of each tab the search opens by itself
+constexpr std::size_t kMaxScan = 80;  // folders of each tab the search opens by itself
+
+// Indexes read at a time. As an applet there is little memory for them.
+std::size_t MaxRunning() {
+    static const auto type = appletGetAppletType();
+    return type == AppletType_Application || type == AppletType_SystemApplication ? 4 : 2;
+}
 
 std::string PrettyFolder(const std::string &raw) {
     std::string s = Unescape(raw);
@@ -49,10 +59,12 @@ std::vector<std::string> SplitGenres(const std::string &genre) {
     return out;
 }
 
+std::string GameTdbPath() { return pinx::app::Config::Dir() + "/gametdb.tsv"; }
+
 std::string GameTdbCover(std::uint64_t id) {
     static const auto codes = [] {
         std::unordered_map<std::uint64_t, std::string> out;
-        std::ifstream file(pinx::app::Config::Dir() + "/gametdb.tsv");
+        std::ifstream file(GameTdbPath());
         for(std::string line; std::getline(file, line);) {
             if(line.ends_with('\r')) line.pop_back();
             if(line.size() != 22 || line[16] != '\t') continue;
@@ -101,10 +113,10 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
         (e->format == "nsp" || e->format == "nsz" || e->format == "xci" || e->format == "xcz");
     if(e->is_installable && (e->title_id >> 56) == 1) {
         const auto id = e->title_id;
-        const auto exact = pinx::catalog::OfflineGameMetadata(id);
+        const auto exact = pinx::catalog::OfflineGameMetadata(id, false);
         const auto suffix = id & 0xFFF;
         const auto base = suffix == 0x800 ? id ^ 0x800 : suffix > 0 && suffix < 0x800 ? (id ^ 0x1000) & ~0xFFFULL : id;
-        const auto base_meta = base != id ? pinx::catalog::OfflineGameMetadata(base) : nullptr;
+        const auto base_meta = base != id ? pinx::catalog::OfflineGameMetadata(base, false) : nullptr;
         const auto metadata = exact && !exact->genre.empty() ? exact : base_meta;
         if(exact && e->name_from_filename && !exact->name.empty() && !(id & 0x1FFF)) e->name = exact->name;
         if(metadata && e->genre.empty() && !metadata->genre.empty()) {
@@ -487,64 +499,65 @@ struct CatalogStore::Job {
     Turn                     turn = Turn::Normal;
     Source                   source;
     PartRef                  target;
-    std::string              url, catalog;
+    std::string              url, catalog, user;
     HeaderList               headers;
+    bool                     from_card = false;  // what is kept is enough: the store is asked later
+    std::string              etag, last_modified, digest;  // of what the target has
     pinx::catalog::GenreNames genres;  // translated here: the thread cannot call tr()
     std::atomic<bool>        cancel{false};
     std::atomic<bool>        done{false};
+    std::atomic<std::uint64_t> got{0}, size{0};  // of the answer on the way
 
     // Written by the worker before |done|, read by the UI thread after it.
+    bool                  kept = false;       // it came from the card
+    bool                  unchanged = false;  // the target already has the same
+    pinx::catalog::index_cache::Saved index;  // without the body
     Error                 error = Error::None;
     std::string           error_text, message;
     std::vector<EntryRef> folders, files;
 };
 
+namespace {
+
+// All that MakeEntry uses besides the index: the app, its language and the files the user
+// may have put on the card.
+std::string ListStamp(const pinx::catalog::GenreNames &genres) {
+    std::string all = std::to_string(kEntryPackFormat) + "\n" APP_VERSION "\n" + (pinx::catalog::PortugueseMetadata() ? "pt" : "en");
+    for(const auto &[key, name] : genres) all += "\n" + key + "=" + name;
+    for(const std::string &path : {GameTdbPath(), std::string(pinx::catalog::UserMetadataPath())}) {
+        struct stat st{};
+        if(stat(path.c_str(), &st) != 0) st = {};
+        all += "\n" + std::to_string(st.st_size) + " " + std::to_string(st.st_mtime);
+    }
+    return pinx::catalog::index_cache::Digest(all);
+}
+
+}
+
 CatalogStore::CatalogStore(const pinx::app::Config *config) : config_(config) {}
 CatalogStore::~CatalogStore() { Stop(); }
 
 void CatalogStore::Worker(void *arg) {
+    namespace cache = pinx::catalog::index_cache;
     auto &job = *static_cast<Job *>(arg);
-    const auto run = [&] {
-        pinx::net::HttpOptions opts;
-        opts.verify_tls         = false;
-        opts.timeout_ms         = 120000;  // a big index on a slow network
-        opts.stall_timeout_s    = 20;
-        opts.body_limit         = 96 * 1024 * 1024;  // a few KB may unpack to more than there is
-        opts.connect_timeout_ms = 8000;
-        opts.extra_headers.push_back("Accept: application/json");
-        if(job.headers) opts.extra_headers.insert(opts.extra_headers.end(), job.headers->begin(), job.headers->end());
-        opts.cancel = [&job] { return job.cancel.load(); };
-
-        pinx::net::HttpResponse res = pinx::net::Get(job.url, opts);
-        if(job.cancel.load()) return;
-        const std::string &base_url = res.effective_url.empty() ? job.url : res.effective_url;
-        if(!res.success) {
-            if(res.status_code == 401) job.error = Error::Login;
-            else if(res.status_code == 403) job.error = Error::Forbidden;
-            else job.error = res.no_host ? Error::NoHost : Error::Network;
-            job.error_text = res.error;
-            // The store may say why, in the index format.
-            const auto start = res.body.find_first_not_of(" \t\r\n");
-            if((job.error == Error::Login || job.error == Error::Forbidden) && start != std::string::npos && res.body[start] == '{') {
-                const auto said = pinx::catalog::ParseIndex(res.body, base_url);
-                if(!said.ok) job.error_text += " · " + said.error;
-            }
-            return;
-        }
-        if(res.body.compare(0, 7, "TINFOIL") == 0) {
-            auto plain = pinx::catalog::TryTinfoilDecrypt(res.body);
+    const std::string stamp = ListStamp(job.genres);
+    bool encrypted = false;
+    const auto read = [&](std::string body, const std::string &base_url) {
+        if(body.compare(0, 7, "TINFOIL") == 0) {
+            encrypted = true;
+            auto plain = pinx::catalog::TryTinfoilDecrypt(body);
             if(!plain) {
                 job.error = Error::Locked;
                 return;
             }
-            res.body = std::move(*plain);
+            body = std::move(*plain);
         }
-        if(const auto start = res.body.find_first_not_of(" \t\r\n"); start != std::string::npos && res.body[start] == '<') {
+        if(const auto start = body.find_first_not_of(" \t\r\n"); start != std::string::npos && body[start] == '<') {
             job.error = Error::Page;
             return;
         }
-        const auto parsed = pinx::catalog::ParseIndex(res.body, base_url, job.genres, job.url);
-        std::string().swap(res.body);
+        const auto parsed = pinx::catalog::ParseIndex(body, base_url, job.genres, job.url);
+        std::string().swap(body);
         if(!parsed.ok) {
             job.error      = Error::Invalid;
             job.error_text = parsed.error;
@@ -555,6 +568,96 @@ void CatalogStore::Worker(void *arg) {
             if(job.cancel.load()) return;
             EntryRef e = MakeEntry(item, job.source, job.catalog);
             (e->is_directory ? job.folders : job.files).push_back(std::move(e));
+        }
+    };
+    // The next time it opens with the items as they are now.
+    const auto keep_list = [&] {
+        // The language may have changed in the middle.
+        if(encrypted || job.error != Error::None || job.cancel.load() || ListStamp(job.genres) != stamp) return;
+        try {
+            EntryList list{job.message, job.folders, job.files};
+            cache::SaveList(job.url, job.user, stamp, job.index.digest, PackEntries(list));
+        }
+        catch(const std::exception &) {}  // no memory for it: the index is there
+    };
+    const auto open_list = [&] {
+        try {
+            EntryList list;
+            auto kept = cache::LoadList(job.url, job.user, stamp);
+            if(!kept || !UnpackEntries(kept->bytes, job.source, job.catalog, list)) return false;
+            job.index   = std::move(kept->index);
+            job.message = std::move(list.message);
+            job.folders = std::move(list.folders);
+            job.files   = std::move(list.files);
+            return true;
+        }
+        catch(const std::exception &) { return false; }
+    };
+    const auto run = [&] {
+        if(job.from_card) {
+            job.kept = open_list();
+            if(job.kept) return;
+            if(auto kept = cache::Load(job.url, job.user)) {
+                read(std::move(kept->body), kept->base_url);
+                kept->body.clear();
+                job.index = std::move(*kept);
+                job.kept  = job.error == Error::None;
+                if(job.kept) keep_list();
+                if(job.kept || job.cancel.load()) return;
+                // This version does not read it any more.
+                job.error = Error::None;
+                job.error_text.clear();
+            }
+        }
+        pinx::net::HttpOptions opts;
+        opts.verify_tls         = false;
+        opts.timeout_ms         = 120000;  // a big index on a slow network
+        opts.stall_timeout_s    = 20;
+        opts.body_limit         = 96 * 1024 * 1024;  // a few KB may unpack to more than there is
+        opts.connect_timeout_ms = 8000;
+        opts.extra_headers.push_back("Accept: application/json");
+        if(job.headers) opts.extra_headers.insert(opts.extra_headers.end(), job.headers->begin(), job.headers->end());
+        if(!job.etag.empty()) opts.extra_headers.push_back("If-None-Match: " + job.etag);
+        if(!job.last_modified.empty()) opts.extra_headers.push_back("If-Modified-Since: " + job.last_modified);
+        opts.cancel   = [&job] { return job.cancel.load(); };
+        opts.progress = [&job](std::uint64_t got, std::uint64_t size) { job.got.store(got); job.size.store(size); };
+
+        pinx::net::HttpResponse res = pinx::net::Get(job.url, opts);
+        if(job.cancel.load()) return;
+        const std::string &base_url = res.effective_url.empty() ? job.url : res.effective_url;
+        if(!res.success) {
+            if(res.status_code == 401) {
+                job.error = Error::Login;
+                cache::Remove(job.url, job.user);  // it is no longer for this user to see
+            }
+            else if(res.status_code == 403) job.error = Error::Forbidden;
+            else job.error = res.no_host ? Error::NoHost : res.status_code >= 400 ? Error::Server : Error::Network;
+            job.error_text = res.error;
+            // The store may say why, in the index format.
+            const auto start = res.body.find_first_not_of(" \t\r\n");
+            if((job.error == Error::Login || job.error == Error::Forbidden) && start != std::string::npos && res.body[start] == '{') {
+                const auto said = pinx::catalog::ParseIndex(res.body, base_url);
+                if(!said.ok) job.error_text += " · " + said.error;
+            }
+            return;
+        }
+        cache::Saved &now = job.index;
+        now = {"", base_url, res.etag, res.last_modified, "", static_cast<std::uint64_t>(std::time(nullptr))};
+        if(res.status_code != 304) now.digest = cache::Digest(res.body);
+        // Most of the times it is the same: nothing to read, nothing to change on screen.
+        if(!job.digest.empty() && (res.status_code == 304 || now.digest == job.digest)) {
+            job.unchanged = true;
+            cache::Touch(job.url, job.user, now.time);
+            return;
+        }
+        now.body = std::move(res.body);
+        std::string packed;
+        try { packed = cache::Pack(now); }
+        catch(const std::exception &) {}  // no memory for it: the store opens all the same
+        read(std::exchange(now.body, {}), now.base_url);
+        if(job.error == Error::None && !job.cancel.load()) {
+            cache::Save(job.url, job.user, packed);
+            keep_list();
         }
     };
     // An exception would end the app, and again on every start: the store stays in the list.
@@ -569,15 +672,27 @@ void CatalogStore::Worker(void *arg) {
 }
 
 void CatalogStore::Fetch(Source s, const PartRef &target, Turn turn) {
-    target->state = State::Loading;
-    target->error = Error::None;
-    target->error_text.clear();
-
     auto job = std::make_unique<Job>();
+    // What it has stays on screen meanwhile.
+    if(target->state == State::Ready) {
+        if(target->refreshing) return;
+        target->refreshing = true;
+        job->etag          = target->etag;
+        job->last_modified = target->last_modified;
+        job->digest        = target->digest;
+    } else {
+        target->state = State::Loading;
+        target->error = Error::None;
+        target->error_text.clear();
+        job->from_card = true;
+    }
+    if(jobs_.empty()) round_ = round_done_ = 0;
+    ++round_;
     job->source  = s;
     job->target  = target;
     job->url     = pinx::catalog::EscapeUrl(pinx::catalog::DirectUrl(target->url));
     job->catalog = target->catalog;
+    job->user    = UserOf(s, target->catalog);
     job->headers = target->headers;
     for(const char *g : {"game", "tool", "emu", "advanced", "theme", "concept", "legacy", "demo"}) job->genres[g] = pinx::i18n::tr(std::string("genre.") + g);
     for(const char *g : {"_misc", "misc", "n/a", ""}) job->genres[g] = pinx::i18n::tr("genre.other");
@@ -587,20 +702,24 @@ void CatalogStore::Fetch(Source s, const PartRef &target, Turn turn) {
 }
 
 void CatalogStore::StartJobs() {
-    std::erase_if(jobs_, [](const auto &j) { return !j->started && j->cancel.load(); });
+    round_done_ += std::erase_if(jobs_, [](const auto &j) { return !j->started && j->cancel.load(); });
     std::size_t running = static_cast<std::size_t>(std::count_if(jobs_.begin(), jobs_.end(), [](const auto &j) { return j->started; }));
-    for(auto it = jobs_.begin(); it != jobs_.end() && running < kMaxRunning;) {
+    for(auto it = jobs_.begin(); it != jobs_.end();) {
         Job &job = **it;
-        if(job.started) { ++it; continue; }
+        // Stores that do not answer never keep back what is on the card or what was asked for now.
+        const std::size_t limit = MaxRunning() + (job.from_card || job.turn == Turn::First ? 2 : 0);
+        if(job.started || running >= limit) { ++it; continue; }
         // Off the UI core when the process allows it, so parsing a big index does
-        // not hold the frame.
-        Result rc = threadCreate(&job.thread, Worker, &job, nullptr, kStack, 0x2D, 1);
+        // not hold the frame. One on each of the others.
+        Result rc = threadCreate(&job.thread, Worker, &job, nullptr, kStack, 0x2D, 1 + static_cast<int>(running % 2));
         if(R_FAILED(rc)) rc = threadCreate(&job.thread, Worker, &job, nullptr, kStack, 0x2D, -2);
         if(R_FAILED(rc) || R_FAILED(threadStart(&job.thread))) {
             if(R_SUCCEEDED(rc)) threadClose(&job.thread);
             const Source  s      = job.source;
             const PartRef target = job.target;
             it = jobs_.erase(it);
+            ++round_done_;
+            if(target->refreshing) { target->refreshing = false; continue; }
             target->state = State::Error;
             target->error = Error::Thread;
             Update(s, target);
@@ -613,22 +732,51 @@ void CatalogStore::StartJobs() {
 }
 
 void CatalogStore::Tick() {
+    std::vector<std::pair<Source, PartRef>> again;  // opened with what was on the card
     for(auto it = jobs_.begin(); it != jobs_.end();) {
         Job &job = **it;
         if(!job.started || !job.done.load()) { ++it; continue; }
         threadWaitForExit(&job.thread);
         threadClose(&job.thread);
-        if(!job.cancel.load()) {
-            Part &p      = *job.target;
+        Part &p = *job.target;
+        const bool had = p.state == State::Ready;
+        p.refreshing = false;
+        if(job.cancel.load()) {}
+        else if(job.unchanged) {
+            p.stale = Error::None;
+            p.stale_text.clear();
+            p.time = job.index.time;
+        } else if(had && job.error != Error::None && job.error != Error::Login) {
+            p.stale      = job.error;
+            p.stale_text = std::move(job.error_text);
+        } else {
             p.error      = job.error;
             p.error_text = std::move(job.error_text);
             p.message    = std::move(job.message);
             p.folders    = std::move(job.folders);
             p.files      = std::move(job.files);
             p.state      = job.error == Error::None ? State::Ready : State::Error;
+            p.stale      = Error::None;
+            p.stale_text.clear();
+            p.time          = job.index.time;
+            p.base_url      = std::move(job.index.base_url);
+            p.etag          = std::move(job.index.etag);
+            p.last_modified = std::move(job.index.last_modified);
+            p.digest        = std::move(job.index.digest);
             Update(job.source, job.target);
+            if(job.kept) again.push_back({job.source, job.target});
         }
+        // The same index is asked for next: it counts once.
+        if(!job.cancel.load() && job.kept) --round_;
+        else ++round_done_;
         it = jobs_.erase(it);
+    }
+    for(const auto &[s, p] : again) {
+        const bool rest = jobs_.empty();
+        const auto total = round_, done = round_done_;
+        const auto &roots = At(s).stack.front()->parts;
+        Fetch(s, p, std::find(roots.begin(), roots.end(), p) != roots.end() ? Turn::Normal : Turn::Search);
+        if(rest) { round_ = total + 1; round_done_ = done; }
     }
     for(const Source s : kSources) {
         SourceData &d = At(s);
@@ -648,6 +796,46 @@ void CatalogStore::Tick() {
 
 void CatalogStore::ScanFolders() {
     for(const Source s : kSources) At(s).scan = At(s).scan_more = true;
+}
+
+CatalogStore::Activity CatalogStore::Now() const {
+    Activity a;
+    a.done  = round_done_;
+    a.total = round_;
+    if(jobs_.empty() || round_ == 0) return a;
+    double part = 0;
+    std::set<std::string> stores;
+    const Job *shown = nullptr;
+    for(const auto &j : jobs_) {
+        if(j->cancel.load()) continue;
+        stores.insert(j->catalog);
+        if(!shown || (j->started && !shown->started)) shown = j.get();
+        const double got = static_cast<double>(j->got.load()), size = static_cast<double>(j->size.load());
+        a.bytes += j->got.load();
+        if(size > 0) part += std::min(got / size, 1.0) * 0.9;  // then it is read
+    }
+    a.stores = stores.size();
+    a.ratio  = std::min((static_cast<double>(round_done_) + part) / static_cast<double>(round_), 1.0);
+    if(shown) {
+        a.name    = CatalogName(shown->source, shown->catalog);
+        a.opening = shown->target->state == State::Loading;
+    }
+    return a;
+}
+
+std::vector<CatalogStore::Trouble> CatalogStore::Troubles() const {
+    std::vector<Trouble> out;
+    for(const Source s : kSources) {
+        if(At(s).stack.empty()) continue;
+        for(const auto &p : At(s).stack.front()->parts)
+            if(p->state == State::Error || (p->state == State::Ready && p->stale != Error::None)) out.push_back({s, p.get()});
+    }
+    return out;
+}
+
+std::string CatalogStore::UserOf(Source s, const std::string &catalog) const {
+    for(const auto &c : CatalogsOf(*config_, s)) if(c.url == catalog) return c.username;
+    return "";
 }
 
 std::size_t CatalogStore::ScanLeft() const {
@@ -736,12 +924,15 @@ void CatalogStore::Update(Source s, const PartRef &changed) {
         d.dirty = true;
         return;
     }
+    bool shown = false;
     for(std::size_t i = 0; i < d.stack.size(); ++i) {
         Listing &l = *d.stack[i];
         if(std::find(l.parts.begin(), l.parts.end(), changed) == l.parts.end()) continue;
+        shown = true;
         if(i > 0 && changed->state == State::Ready) d.loaded[changed->url] = changed;
         Combine(l);
     }
+    if(!shown) { d.dirty = true; return; }  // a folder that is not open, only in the search
     RebuildAll(s);
     ++d.revision;
 }
@@ -781,8 +972,9 @@ void CatalogStore::Retry(Source s) {
     if(d.stack.empty() || d.stack.back()->parts.empty()) { Reload(s); return; }
     Listing &l = *d.stack.back();
     if(l.loading > 0) return;
-    const bool only_failed = l.failed > 0;
-    for(const auto &p : l.parts) if(!only_failed || p->state == State::Error) Fetch(s, p);
+    const auto bad = [](const PartRef &p) { return p->state == State::Error || p->stale != Error::None; };
+    const bool only_failed = std::any_of(l.parts.begin(), l.parts.end(), bad);
+    for(const auto &p : l.parts) if(!only_failed || bad(p)) Fetch(s, p);
     Combine(l);
     ++d.revision;
     StartJobs();
@@ -792,8 +984,7 @@ void CatalogStore::RetryFailed(Source s) {
     SourceData &d = At(s);
     if(d.stack.empty()) return;
     Listing &root = *d.stack.front();
-    if(root.failed == 0) return;
-    for(const auto &p : root.parts) if(p->state == State::Error) Fetch(s, p);
+    for(const auto &p : root.parts) if(p->state == State::Error || p->stale != Error::None) Fetch(s, p);
     Combine(root);
     ++d.revision;
     StartJobs();
@@ -828,8 +1019,9 @@ bool CatalogStore::Up(Source s) {
     SourceData &d = At(s);
     if(d.stack.size() < 2) return false;
     const auto &parts = d.stack.back()->parts;
+    // One that is only being brought up to date goes on: the search uses it too.
     for(auto &job : jobs_)
-        if(std::find(parts.begin(), parts.end(), job->target) != parts.end()) job->cancel.store(true);
+        if(job->target->state == State::Loading && std::find(parts.begin(), parts.end(), job->target) != parts.end()) job->cancel.store(true);
     d.stack.pop_back();
     ++d.revision;
     return true;

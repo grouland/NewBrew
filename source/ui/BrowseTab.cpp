@@ -25,6 +25,7 @@ void BrowseTab::Tick() {
         scroll_.last = -1;
         // Entering a folder starts at the top; leaving it goes back to where it was.
         sel_ = top_ = 0;
+        touched_ = false;
         if(!parents_.empty() && parents_.back().url == url) {
             sel_ = parents_.back().sel;
             top_ = parents_.back().top;
@@ -34,7 +35,7 @@ void BrowseTab::Tick() {
         if(sv_.catalog->Path(source_).empty()) parents_.clear();
     }
     // Untouched, the grid stays at the top while the other catalogs arrive.
-    Rebuild(same && (sel_ > 0 || top_ > 0));
+    Rebuild(same && (touched_ || sel_ > 0 || top_ > 0));
     panel_.Refresh();
     if(!HasBar()) bar_.Leave();
 }
@@ -135,6 +136,7 @@ void BrowseTab::OnButton(u64 k) {
     if(bar_.Focused()) { OnBar(bar_.OnButton(k)); return; }
 
     if(k & key::B) { Back(); return; }
+    touched_ = true;
     if(ShowsMessage()) {
         if(k & key::A) MessageAction();
         else if((k & key::Up) && HasBar()) bar_.Enter();

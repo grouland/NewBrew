@@ -55,6 +55,15 @@ std::uint64_t ContentMeta::GetApplicationId() const {
     return ext.application_id;
 }
 
+std::uint32_t ContentMeta::GetRequiredSystemVersion() const {
+    const auto header = GetHeader();
+    std::uint32_t version = 0;
+    if((header.type != NcmContentMetaType_Application && header.type != NcmContentMetaType_Patch) || header.extended_header_size < 12 ||
+       bytes_.size() < sizeof(PackagedContentMetaHeader) + 12) return 0;
+    std::memcpy(&version, bytes_.data() + sizeof(PackagedContentMetaHeader) + 8, sizeof(version));  // the same place in both
+    return version;
+}
+
 std::vector<NcmContentInfo> ContentMeta::GetContentInfos() const {
     const auto header = GetHeader();
     const std::size_t info_offset = sizeof(PackagedContentMetaHeader) + header.extended_header_size;

@@ -263,7 +263,13 @@ std::string JoinDot(std::initializer_list<std::string> parts);  // skips empty o
 std::string KindName(Source s);
 std::string TabName(Source s);
 std::string ErrorText(CatalogStore::Error error, const std::string &detail);
+// Why an item failed, what to do about it, and the technical detail.
+std::string ProblemText(pinx::app::Problem problem);
+std::string ProblemHelp(pinx::app::Problem problem);
+std::string NoticesText(const Transfer &t);  // of an installation; "" when there are none
+std::string Sentence(std::string text);      // with a capital at the start
 std::string FormatDate(std::uint64_t yyyymmdd);                 // "" when invalid
+std::string FormatDay(std::uint64_t seconds);                   // since 1970, in the time zone of the console
 std::string FormatSpeed(double bytes_per_second);
 std::string FormatTime(double seconds);
 std::string DestinationName(bool nand);

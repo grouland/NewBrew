@@ -5,7 +5,6 @@
 #include <memory>
 #include <mutex>
 #include <array>
-#include <charconv>
 #include <fstream>
 #include <string_view>
 #include <unordered_map>
@@ -13,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <catalog/IdTable.hpp>
 #include <catalog/IndexParser.hpp>
 
 namespace pinx::catalog {
@@ -27,14 +27,6 @@ constexpr std::streamoff kMaxLocalCatalog = 64 * 1024 * 1024;
 constexpr std::size_t kMaxLocalScreens = 6;
 constexpr std::string_view kLangegenCovers = "https://raw.githubusercontent.com/Langegen/switch-game-collection/main/covers/";
 constexpr std::string_view kImageProxy = "https://wsrv.nl/?";
-
-std::uint64_t ReadId(std::string_view text) {
-    if(text.size() != 16) return 0;
-    std::uint64_t id = 0;
-    const char *end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, id, 16);
-    return result.ec == std::errc{} && result.ptr == end ? id : 0;
-}
 
 std::string_view Trim(std::string_view text) {
     const auto first = text.find_first_not_of(" \t\r\n");
@@ -123,7 +115,10 @@ std::string PublicMedia(std::string_view url, bool allow_langegen) {
     return {};
 }
 
-bool SplitRow(std::string_view text, std::array<std::string_view, 8> &row) {
+// Name and genres in Portuguese and in English, the banner and two screenshots.
+using Row = std::array<std::string_view, 7>;
+
+bool SplitRow(std::string_view text, Row &row) {
     for(std::size_t i = 0; i + 1 < row.size(); ++i) {
         const auto tab = text.find('\t');
         if(tab == std::string_view::npos) { row[i] = text; return true; }
@@ -134,35 +129,26 @@ bool SplitRow(std::string_view text, std::array<std::string_view, 8> &row) {
     return text.find('\t') == std::string_view::npos;
 }
 
-MetadataTable ReadSnapshot(bool portuguese) {
-    MetadataTable records;
-    std::vector<char> buffer(256 * 1024);  // before |input|, which uses it until the end
-    std::ifstream input;
-    input.rdbuf()->pubsetbuf(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-    input.open(kSnapshot);
-    for(std::string line; std::getline(input, line);) {
-        if(line.empty() || line.front() == '#') continue;
-        if(line.ends_with('\r')) line.pop_back();
-        std::array<std::string_view, 8> fields{};
-        if(!SplitRow(line, fields)) continue;
-        const auto id = ReadId(fields[0]);
-        if(id == 0) continue;
+bool Empty(const GameMetadata &g) {
+    return g.name.empty() && g.genre.empty() && g.description.empty() && g.publisher.empty() && g.icon.empty() && g.banner.empty() && g.screenshots.empty();
+}
 
-        const std::size_t local = portuguese ? 1 : 3;
-        const std::size_t alternate = portuguese ? 3 : 1;
-        GameMetadata game;
-        game.name = fields[local].empty() ? fields[alternate] : fields[local];
-        game.genre = LocalGenres(fields[local + 1].empty() ? fields[alternate + 1] : fields[local + 1], portuguese);
-        game.banner = NintendoImage(fields[5]);
-        for(std::size_t i = 6; i < fields.size(); ++i) {
-            auto image = NintendoImage(fields[i]);
-            if(!image.empty() && std::find(game.screenshots.begin(), game.screenshots.end(), image) == game.screenshots.end())
-                game.screenshots.push_back(std::move(image));
-        }
-        if(!game.name.empty() || !game.genre.empty() || !game.banner.empty() || !game.screenshots.empty())
-            records.emplace(id, std::move(game));
+GameMetadata FromSnapshot(std::uint64_t id, bool portuguese, bool images) {
+    static const IdTable table(kSnapshot);  // of both languages
+    GameMetadata game;
+    Row fields{};
+    if(!SplitRow(table.Find(id), fields)) return game;
+    const std::size_t local = portuguese ? 0 : 2, alternate = portuguese ? 2 : 0;
+    game.name = fields[local].empty() ? fields[alternate] : fields[local];
+    game.genre = LocalGenres(fields[local + 1].empty() ? fields[alternate + 1] : fields[local + 1], portuguese);
+    if(!images) return game;
+    game.banner = NintendoImage(fields[4]);
+    for(std::size_t i = 5; i < fields.size(); ++i) {
+        auto image = NintendoImage(fields[i]);
+        if(!image.empty() && std::find(game.screenshots.begin(), game.screenshots.end(), image) == game.screenshots.end())
+            game.screenshots.push_back(std::move(image));
     }
-    return records;
+    return game;
 }
 
 std::string_view Field(const json &row, const char *key) {
@@ -177,7 +163,7 @@ std::string LimitedText(std::string_view text, std::size_t max_bytes) {
     return std::string(Trim(text.substr(0, max_bytes)));
 }
 
-void MergeUserMetadata(GameMetadata &game, GameMetadata &&extra) {
+void MergeUserMetadata(GameMetadata &game, GameMetadata extra) {
     if(game.name.empty()) game.name = std::move(extra.name);
     if(game.genre.empty()) game.genre = std::move(extra.genre);
     if(game.description.empty()) game.description = std::move(extra.description);
@@ -204,7 +190,7 @@ void ReadLocalRow(const json &row, MetadataTable &records) {
             if(game.screenshots.size() == kMaxLocalScreens) break;
         }
     }
-    if(game.name.empty() && game.genre.empty() && game.description.empty() && game.publisher.empty() && game.icon.empty() && game.screenshots.empty()) return;
+    if(Empty(game)) return;
     const auto [it, inserted] = records.try_emplace(id, std::move(game));
     if(!inserted) MergeUserMetadata(it->second, std::move(game));
 }
@@ -239,32 +225,17 @@ MetadataTable ReadLocalCatalog() {
     return records;
 }
 
-MetadataTable ReadPortuguese() {
-    auto result = ReadSnapshot(true);
-    auto local = ReadLocalCatalog();
-    for(auto &[id, game] : local) {
-        const auto [it, inserted] = result.try_emplace(id, std::move(game));
-        if(!inserted) MergeUserMetadata(it->second, std::move(game));
-    }
-    return result;
-}
-
-// One language at a time: each table takes some 25 MB.
-// Not chosen by who asks: work begun before a change would bring the other one back,
-// again and again.
+// Not chosen by who asks: work begun before a change of language would bring the other
+// one back, again and again.
 std::atomic<bool> g_portuguese{false};
 
-std::shared_ptr<const MetadataTable> CurrentTable() {
+// The optional catalog, only in Portuguese; null in English.
+std::shared_ptr<const MetadataTable> LocalCatalog(bool portuguese) {
     static std::mutex mtx;
     static std::shared_ptr<const MetadataTable> table;
-    static bool is_portuguese = false;
     std::lock_guard<std::mutex> lk(mtx);
-    const bool portuguese = g_portuguese.load();
-    if(!table || is_portuguese != portuguese) {
-        table.reset();  // before the other one is read
-        table = std::make_shared<const MetadataTable>(portuguese ? ReadPortuguese() : ReadSnapshot(false));
-        is_portuguese = portuguese;
-    }
+    if(!portuguese) table.reset();
+    else if(!table) table = std::make_shared<const MetadataTable>(ReadLocalCatalog());
     return table;
 }
 
@@ -272,11 +243,17 @@ std::shared_ptr<const MetadataTable> CurrentTable() {
 
 void SetMetadataLanguage(bool portuguese) { g_portuguese.store(portuguese); }
 
-std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id) {
+bool PortugueseMetadata() { return g_portuguese.load(); }
+const char *UserMetadataPath() { return kPortugueseCatalog; }
+
+std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id, bool images) {
     if(id == 0) return nullptr;
-    const auto records = CurrentTable();
-    const auto result = records->find(id);
-    return result == records->end() ? nullptr : std::shared_ptr<const GameMetadata>(records, &result->second);
+    const bool portuguese = g_portuguese.load();
+    GameMetadata game = FromSnapshot(id, portuguese, images);
+    if(const auto local = LocalCatalog(portuguese)) {
+        if(const auto mine = local->find(id); mine != local->end()) MergeUserMetadata(game, mine->second);
+    }
+    return Empty(game) ? nullptr : std::make_shared<const GameMetadata>(std::move(game));
 }
 
 }

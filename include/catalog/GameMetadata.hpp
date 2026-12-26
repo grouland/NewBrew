@@ -12,11 +12,16 @@ struct GameMetadata {
     std::vector<std::string> screenshots;
 };
 
-// The language of the app, for all of it: the table of only one is kept.
+// The language of the app, for all of it.
 void SetMetadataLanguage(bool portuguese);
+bool PortugueseMetadata();
+// The optional catalog the user may put on the SD card, used in Portuguese.
+const char *UserMetadataPath();
 
-// A local match for the exact ID. The first call after a change of language reads the
-// bundled data and, in Portuguese, the optional catalog on the SD card. Call from a worker.
-std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id);
+// A local match for the exact ID; null when nothing is known of it. The first call reads the
+// bundled data and, in Portuguese, the optional catalog. Without |images|, which only
+// the page of the game shows, the banner and the screenshots are left out: a catalog asks
+// for thousands of games. Call from a worker.
+std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id, bool images = true);
 
 }

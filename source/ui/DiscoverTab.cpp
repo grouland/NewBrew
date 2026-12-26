@@ -150,11 +150,19 @@ void DiscoverTab::Rebuild() {
     }
 
     // Keep positions when another catalog arrives or the language changes.
-    for(std::size_t i = 0; i < std::min(old.size(), rails_.size()); ++i) {
-        if(old[i].items.empty() || old[i].sel == 0) continue;
+    // A row untouched stays at its start, unless it is where the user is.
+    const s32 was = rail_;
+    for(std::size_t i = 0; i < old.size(); ++i) {
+        auto row = std::find_if(rails_.begin(), rails_.end(), [&](const Rail &r) { return r.title == old[i].title; });
+        if(row == rails_.end() && i < rails_.size() && std::none_of(old.begin(), old.end(), [&](const Rail &r) { return r.title == rails_[i].title; }))
+            row = rails_.begin() + static_cast<std::ptrdiff_t>(i);  // the same in another language
+        if(row == rails_.end()) continue;
+        const bool here = area_ == Area::Rails && was == static_cast<s32>(i);
+        if(here) rail_ = static_cast<s32>(row - rails_.begin());
+        if(old[i].items.empty() || (old[i].sel == 0 && !here)) continue;
         const Entry &item = *old[i].items[old[i].sel];
-        for(std::size_t j = 0; j < rails_[i].items.size(); ++j)
-            if(SameItem(*rails_[i].items[j], item)) { rails_[i].Move(static_cast<s32>(j)); break; }
+        for(std::size_t j = 0; j < row->items.size(); ++j)
+            if(SameItem(*row->items[j], item)) { row->Move(static_cast<s32>(j)); break; }
     }
     shown_ = 0;
     for(std::size_t i = 0; i < highlights_.size(); ++i) if(shown && SameItem(*highlights_[i], *shown)) shown_ = static_cast<s32>(i);
