@@ -23,7 +23,8 @@
   <a href="#instalação">Instalação</a> ·
   <a href="#controles">Controles</a> ·
   <a href="#cadastrar-uma-loja">Cadastrar uma loja</a> ·
-  <a href="#mais-informações">Mais informações</a>
+  <a href="#mais-informações">Mais informações</a> ·
+  <a href="#apoie-o-projeto">Apoie / Support</a>
 </p>
 
 ## O que ele faz
@@ -249,9 +250,29 @@ make -j$(nproc)
 ## Apoie o projeto
 
 <p align="center">
-  O NewBrew é gratuito e feito nas horas vagas. Se ele é útil para você, pague uma cerveja 🍺<br><br>
-  <img src=".github/readme/pix.svg" alt="QR Code Pix para apoiar o NewBrew" width="180"><br>
-  <sub>Aponte a câmera do app do seu banco. A doação é opcional e não libera nada a mais.</sub>
+  O NewBrew é gratuito e feito nas horas vagas. Se ele é útil para você, pague uma cerveja 🍺<br>
+  <i>NewBrew is free and made in my spare time. If you find it useful, buy me a beer!</i>
+</p>
+
+<table align="center">
+  <tr>
+    <th>Brasil: Pix</th>
+    <th>International: Buy Me a Coffee</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src=".github/readme/pix.svg" alt="QR Code Pix para apoiar o NewBrew" width="180"><br>
+      <sub>Aponte a câmera do app do seu banco.</sub>
+    </td>
+    <td align="center">
+      <a href="https://buymeacoffee.com/grouland"><img src=".github/readme/buy-me-a-beer.svg" alt="Buy me a beer on Buy Me a Coffee" width="240"></a><br>
+      <sub>Pay by card, one-time or monthly.</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <sub>A doação é opcional e não libera nada a mais. <i>Support is optional and doesn't unlock anything.</i></sub>
 </p>
 
 ## Aviso legal
