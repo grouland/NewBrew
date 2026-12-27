@@ -7,7 +7,7 @@
 #include <switch.h>
 
 // The shortcuts of a homebrew in the HOME menu. Each is a title of its own, which only
-// opens an .nro: sphaira and other tools install them.
+// opens an .nro: this app, sphaira and other tools install them.
 namespace pinx::install {
 
 // The titles that open |nro| ("sdmc:/switch/x.nro"), with whatever arguments. Told by what
@@ -16,5 +16,12 @@ namespace pinx::install {
 std::vector<std::uint64_t> ForwardersOf(const std::string &nro);
 
 Result RemoveForwarder(std::uint64_t id);
+
+// The title that opens |nro|, as sphaira numbers them: made again, it takes the place of
+// the one that was there.
+std::uint64_t ForwarderId(const std::string &nro);
+// Makes and installs it, with the name and the icon of the .nro, or that of |spare_icon|,
+// another .nro. In an emulator it becomes a package in |kGamesFolder|. Not for the UI thread.
+bool MakeForwarder(const std::string &nro, NcmStorageId where, const std::string &spare_icon, std::string &error);
 
 }

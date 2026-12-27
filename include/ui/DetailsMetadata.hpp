@@ -19,13 +19,13 @@ struct DetailMetadataResult {
 class DetailsMetadata {
 public:
     ~DetailsMetadata() { Stop(); }
-    void Start(std::uint64_t id, bool portuguese);
+    void Start(std::uint64_t id, pinx::catalog::Language language);
     void Cancel();
     void Stop();
     std::optional<DetailMetadataResult> Take();
 
 private:
-    struct Request { std::uint64_t id, serial; bool portuguese; };
+    struct Request { std::uint64_t id, serial; pinx::catalog::Language language; };
     std::mutex mutex_;
     std::condition_variable wake_;
     std::thread thread_;

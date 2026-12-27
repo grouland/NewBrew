@@ -49,7 +49,7 @@ void QueueTab::Refresh() {
         else top_ = std::clamp(top_, std::max(0, row_ - VisibleRows() + 1), row_);
     }
     card_ = std::clamp(card_, 0, std::max(0, static_cast<s32>(active_.size()) - 1));
-    if(area_ == Area::Card && active_.empty()) area_ = Area::Pills;
+    if((area_ == Area::Card || area_ == Area::Dark) && active_.empty()) area_ = Area::Pills;
 }
 
 void QueueTab::OnEnter() {
@@ -135,9 +135,14 @@ void QueueTab::AskOptions() {
     if(pill_ == 1) { AskFailed(rows_[row_]); return; }
     if(pill_ != 0) { AskDelete(); return; }
     const TransferRef t = rows_[row_];
-    dialog_.Ask(t->entry->name, tr("dl.waiting"), {tr("dl.dequeue"), tr("hints.cancel")}, [this, t](s32) {
+    std::vector<std::string> labels{tr("dl.dequeue"), tr("hints.cancel")};
+    const bool behind = row_ > 0;
+    if(behind) labels.insert(labels.begin(), tr("dl.put_first"));
+    dialog_.Ask(t->entry->name, tr("dl.waiting"), std::move(labels), [this, t, behind](s32 pick) {
         // It may have started while the question was open.
-        if(t->state == TState::Waiting) sv_.queue->Cancel(t);
+        if(t->state != TState::Waiting) return;
+        if(behind && pick == 0) sv_.queue->PutFirst(t);
+        else sv_.queue->Cancel(t);
         Refresh();
     });
 }
@@ -173,6 +178,11 @@ void QueueTab::OnButton(u64 k) {
         else if((k & key::Down) && row_ < n - 1) ++row_;
         else if(k & key::Left) SetPill(pill_ - 1);
         else if(k & key::Right) SetPill(pill_ + 1);
+        else if((k & (key::ZL | key::ZR)) && CanMove()) sv_.queue->Move(rows_[row_], (k & key::ZR) ? 1 : -1);
+    } else if(area_ == Area::Dark) {
+        if(k & key::A) sv_.shell->TurnScreenOff();
+        else if(k & key::Left) area_ = Area::Card;
+        else if(k & key::Down) area_ = Area::Pills;
     } else if(area_ == Area::Pills) {
         if((k & key::Up) && cards > 0) { area_ = Area::Card; card_ = cards - 1; }
         else if((k & key::Down) && n > 0) { area_ = Area::Rows; row_ = top_; }
@@ -181,6 +191,7 @@ void QueueTab::OnButton(u64 k) {
     } else {
         if(k & key::A) sv_.shell->OpenDetails(active_[card_]->entry);
         else if((k & key::Up) && card_ > 0) --card_;
+        else if(k & key::Right) area_ = Area::Dark;
         else if(k & key::Down) { if(card_ < cards - 1) ++card_; else area_ = Area::Pills; }
     }
     Refresh();
@@ -192,6 +203,7 @@ void QueueTab::OnTap(s32 x, s32 y) {
         if(CancelBox(i).Has(x, y)) { CancelActive(i); return; }
         if(CardBox(i).Has(x, y)) { sv_.shell->OpenDetails(active_[i]->entry); return; }
     }
+    if(!active_.empty() && DarkBox().Has(x, y)) { sv_.shell->TurnScreenOff(); return; }
     for(s32 i = 0; i < kPillCount; ++i) if(PillBox(i).Has(x, y)) { SetPill(i); area_ = Area::Pills; return; }
     for(s32 i = 0; i < VisibleRows() && top_ + i < Rows(); ++i) {
         if(!RowBox(i).Has(x, y)) continue;
@@ -213,8 +225,10 @@ void QueueTab::OnDrag(s32, s32 dy) {
 Hints QueueTab::GetHints() const {
     Hints h;
     if(area_ == Area::Rows && pill_ == kFiles) h.push_back({glyph::A, tr("dl.delete")});
+    else if(area_ == Area::Dark) h.push_back({glyph::A, tr("dl.screen_off")});
     else if(area_ != Area::Pills) h.push_back({glyph::A, tr("hints.details")});
     if(HasOptions()) h.push_back({glyph::Y, tr("library.options")});
+    if(CanMove()) h.push_back({std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.move")});
     h.push_back({glyph::B, tr("hints.back")});
     return h;
 }
@@ -236,6 +250,7 @@ void QueueTab::DrawLine(Canvas &c, s32 y, const Transfer &t, bool alive) {
             case Step::Clean:    return tr("dl.step_clean");
             default: break;
         }
+        if(t.live) return tr("dl.step_stream");
         const std::string &f = t.entry->format;
         return tr(!here ? "dl.step_convert" : f == "nsz" || f == "xcz" ? "dl.step_stream_packed" : "dl.step_stream");
     };
@@ -246,7 +261,7 @@ void QueueTab::DrawLine(Canvas &c, s32 y, const Transfer &t, bool alive) {
         x += c.Text(x, y + 20, name(s), kSmall, now ? kText : kText3) + 14;
         x += c.Text(x, y + 20, arrow, kSmall, kText3) + 14;
     }
-    const bool saved = done ? !t.Installed() : t.Steps().size() == 1 && !t.install;  // a plain file
+    const bool saved = done ? !t.Installed() : t.Steps().size() == 1 && !t.install && !t.live;  // a plain file
     c.Text(x, y + 20, tr(saved ? "dl.step_saved" : "dl.step_installed"), kSmall, done ? kOk : kText3);
 }
 
@@ -282,7 +297,8 @@ void QueueTab::DrawCard(Canvas &c, s32 i) {
         : t.stage == Stage::Cleaning       ? tr("dl.cleaning")
         : t.install && !pinx::install::CanInstall() && t.total > 0 && t.done >= t.total ? tr("dl.unpacking")
         : stalled                          ? tr("dl.no_data")
-        : t.install || t.stage == Stage::Installing ? trf(pinx::install::CanInstall() ? "dl.installing_to" : "dl.saving_to", {TargetName(t.to_nand)}) : tr("dl.downloading_to");
+        : t.install || t.stage == Stage::Installing ? trf(pinx::install::CanInstall() ? "dl.installing_to" : "dl.saving_to", {TargetName(t.to_nand)}) : t.live ? trf("dl.installing_to", {DestinationName(false)})
+        : tr("dl.downloading_to");
     const std::string which = t.parts > 1 ? trf("dl.part", {std::to_string(t.part + 1), std::to_string(t.parts)}) : "";
     const std::string notices = NoticesText(t);
     c.TextFit(288, b.y + 74, TextRight() - kTextX - 264, JoinDot({status, which, notices}), kSmall, stalled || !notices.empty() ? kWarn : kText2);
@@ -368,6 +384,9 @@ void QueueTab::DrawSide(Canvas &c) {
     c.Text(SideX(), 560, tr("dl.storage"), kSmall, kText3);
     DrawSpace(c, 612, false);
     DrawSpace(c, 752, true);
+    if(!t) return;
+    DrawButton(c, DarkBox(), tr("dl.screen_off"), ButtonStyle::Secondary, area_ == Area::Dark);
+    c.TextFit(SideX(), 956, kSideW, tr("dl.screen_off_help"), kSmall, kText3);
 }
 
 void QueueTab::Draw(Canvas &c) {

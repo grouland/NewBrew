@@ -16,6 +16,7 @@
 #include <catalog/IndexParser.hpp>
 #include <catalog/GameMetadata.hpp>
 #include <catalog/TinfoilDecryptor.hpp>
+#include <install/ArchiveInstaller.hpp>
 #include <net/HttpClient.hpp>
 #include <ui/EntryPack.hpp>
 #include <ui/Motion.hpp>
@@ -102,6 +103,7 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
     e->size_authoritative = item.size_authoritative;
     e->description  = item.description;
     e->notes        = item.notes;
+    e->changes      = item.changes;
     e->publisher    = item.publisher;
     e->region       = item.region;
     e->genre        = item.genre;
@@ -148,6 +150,10 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
     const std::string ext = "." + e->format;
     if(ext.size() > 1 && e->match_name.size() > ext.size() && e->match_name.ends_with(ext))
         e->match_name.erase(e->match_name.size() - ext.size());
+    // Where it is, or will be, on the card: tells that it is already there.
+    const std::string low = Fold(item.binary);
+    if(low.ends_with(".nro")) e->binary = low.substr(std::min(low.find_first_not_of('/'), low.size()));
+    else if(e->format == "nro") e->binary = Fold(pinx::install::NroPlace(e->filename));
     FillFamily(*e);
     return e;
 }
@@ -175,7 +181,7 @@ EntryRef MergeGroup(const std::vector<EntryRef> &group) {
             m->icon_is_fallback = o->icon_is_fallback;
             m->alternate_icon_url = o->alternate_icon_url;
         }
-        for(const auto field : {&Entry::description, &Entry::notes, &Entry::region})
+        for(const auto field : {&Entry::description, &Entry::notes, &Entry::changes, &Entry::region})
             if(((*m).*field).empty()) (*m).*field = (*o).*field;
         if(m->size == 0) m->size = o->size;
         if(m->release_date == 0) m->release_date = o->release_date;
@@ -460,6 +466,8 @@ EntryRef WithOption(const Entry &item, const Entry &option) {
     e->title_id       = option.title_id;
     e->match_id       = option.match_id;
     e->match_name     = option.match_name;
+    e->binary         = option.binary;
+    e->changes        = option.changes;
     e->storage_title  = option.storage_title.empty() && item.name != option.name ? option.name : option.storage_title;
     e->region         = option.region;
     e->catalog        = option.catalog;
@@ -522,7 +530,7 @@ namespace {
 // All that MakeEntry uses besides the index: the app, its language and the files the user
 // may have put on the card.
 std::string ListStamp(const pinx::catalog::GenreNames &genres) {
-    std::string all = std::to_string(kEntryPackFormat) + "\n" APP_VERSION "\n" + (pinx::catalog::PortugueseMetadata() ? "pt" : "en");
+    std::string all = std::to_string(kEntryPackFormat) + "\n" APP_VERSION "\n" + pinx::catalog::ShortCode(pinx::catalog::MetadataLanguage());
     for(const auto &[key, name] : genres) all += "\n" + key + "=" + name;
     for(const std::string &path : {GameTdbPath(), std::string(pinx::catalog::UserMetadataPath())}) {
         struct stat st{};
@@ -1075,6 +1083,14 @@ void CatalogStore::RebuildAll(Source s) {
             if(l->catalog == p->catalog && l->state == State::Ready) raw.insert(raw.end(), l->files.begin(), l->files.end());
     }
     d.all = MergeFiles(raw);
+}
+
+void CatalogStore::EachFile(Source s, const std::function<void(const EntryRef &)> &use) const {
+    const SourceData &d = At(s);
+    if(d.stack.empty()) return;
+    const auto all = [&](const Part &p) { if(p.state == State::Ready) for(const auto &e : p.files) use(e); };
+    for(const auto &p : d.stack.front()->parts) all(*p);
+    for(const auto &[url, p] : d.loaded) all(*p);
 }
 
 bool CatalogStore::HasUnopenedFolders() const {

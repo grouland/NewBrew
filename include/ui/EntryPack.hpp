@@ -11,7 +11,7 @@ namespace pinx::ui {
 // again skips reading the index and working out names, genres, covers and families.
 // Raise it when Entry, or what is worked out for it, changes: what is kept is then left
 // aside and made again.
-constexpr int kEntryPackFormat = 1;
+constexpr int kEntryPackFormat = 2;
 
 struct EntryList {
     std::string           message;  // of the store

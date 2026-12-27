@@ -20,6 +20,7 @@ namespace pinx::ui {
 enum class Tab : s32 { Discover = 0, Games, Ports, Homebrew, Library, Search, Downloads, Settings, Count };
 
 class LibraryStore;
+class UpdateStore;
 
 // What a screen may ask from MainLayout. Screens do not know each other.
 class Shell {
@@ -33,6 +34,8 @@ class Shell {
         virtual void Launch(const EntryRef &title) = 0;
         // Closes the app to put the downloaded version in its place.
         virtual void ApplyUpdate() = 0;
+        // Until something is pressed or touched, or the queue ends.
+        virtual void TurnScreenOff() = 0;
         virtual void Toast(const std::string &text) = 0;
         virtual void LanguageChanged() = 0;
 };
@@ -43,6 +46,7 @@ struct Services {
     CoverStore        *covers;
     TransferQueue     *queue;
     LibraryStore      *library;
+    UpdateStore       *updates;
     pinx::app::Updater *updater;
     Shell             *shell;
 };
@@ -110,8 +114,8 @@ void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 
                CoverStore::Size size = CoverStore::Size::Thumb);
 // Cover of a grid or row: with the focus it rises and light crosses it.
 void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, bool focused);
-// A word on the corner of a cover at |x|, |y|.
-void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text);
+// A word on the corner of a cover at |x|, |y|. |light|: it asks for something to be done.
+void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text, bool light = false);
 // The blurred cover, asked only when the cover itself is already here.
 SDL_Texture *BlurOf(CoverStore &covers, const std::string &url);
 // Lifts and reveals the |i|-th block of something that opened at |start|.
@@ -206,6 +210,7 @@ class GridBar {
         bool Matches(const Entry &e) const { return text_.empty() || e.key.find(folded_) != std::string::npos || StartsWord(e.hay, folded_); }
 
         bool   Focused() const { return focus_ != Part::None; }
+        bool   AtStart() const { return focus_ == Part::Field; }
         void   Enter() { focus_ = Part::Field; }
         void   Leave() { focus_ = Part::None; }
         Action OnButton(u64 k);  // while focused; down and B leave it

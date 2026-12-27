@@ -52,6 +52,9 @@ struct HttpOptions {
     std::function<void(std::uint64_t got, std::uint64_t total)> progress;  // Get(): as sent; total 0 = not known
 };
 
+// Whether another try may solve it: a network that dropped, a server that is busy.
+bool MayPass(Problem why, long status_code);
+
 // Blocking HTTP(S) GET that accumulates the response body in memory.
 // Follows redirects. The body of an error is kept: the store may say why in it.
 HttpResponse Get(const std::string &url, const HttpOptions &opts = {});
@@ -87,6 +90,7 @@ struct StreamResult {
     std::uint64_t bytes        = 0;
     std::string   error;
     Problem       problem      = Problem::None;
+    std::uint64_t whole        = 0;  // size of the file, when a part of it was asked for
 };
 
 // Issues a Range GET for bytes [offset, offset+size) and calls |write_fn| with

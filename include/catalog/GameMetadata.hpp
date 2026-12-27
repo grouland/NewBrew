@@ -12,9 +12,13 @@ struct GameMetadata {
     std::vector<std::string> screenshots;
 };
 
+enum class Language { English, Portuguese, Spanish };
+Language LanguageOf(const std::string &code);  // "pt-BR", "es"; English for any other
+const char *ShortCode(Language language);      // "pt"
+
 // The language of the app, for all of it.
-void SetMetadataLanguage(bool portuguese);
-bool PortugueseMetadata();
+void SetMetadataLanguage(Language language);
+Language MetadataLanguage();
 // The optional catalog the user may put on the SD card, used in Portuguese.
 const char *UserMetadataPath();
 

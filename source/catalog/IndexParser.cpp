@@ -261,6 +261,8 @@ void ParsePackages(const json &list, const std::string &base_url, const GenreNam
         it.description = Lines(StringField(p, "description"));
         const std::string more = Lines(StringField(p, "details"));
         if(!more.empty() && more != it.description) it.description += (it.description.empty() ? "" : "\n") + more;
+        it.changes = Lines(StringField(p, "changelog"));
+        it.binary  = StringField(p, "binary");
         const std::string category = StringField(p, "category");
         const auto name = genres.find(category);
         it.genre = name == genres.end() ? category : name->second;

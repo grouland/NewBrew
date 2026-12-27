@@ -12,16 +12,6 @@ namespace {
 
 constexpr std::uint8_t kProgram = 0, kRomFs = 0, kIntegrity = 3, kPlain = 1, kCtr = 3;  // in an NCA
 
-struct RomFsHeader {
-    std::uint64_t header_size, dir_hash, dir_hash_size, dirs, dirs_size, file_hash, file_hash_size, files, files_size, data;
-};
-struct RomFsFile {
-    std::uint32_t parent, sibling;
-    std::uint64_t offset, size;
-    std::uint32_t next, name_size;
-};
-static_assert(sizeof(RomFsHeader) == 0x50 && sizeof(RomFsFile) == 0x20);
-
 // The files of a program, inside its NCA.
 struct RomFs {
     NcmContentStorage *storage;

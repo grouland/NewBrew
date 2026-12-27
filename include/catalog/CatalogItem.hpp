@@ -28,6 +28,8 @@ struct CatalogItem {
 
     std::string   description;
     std::string   notes;
+    std::string   changes;         // what the store says is new in this version
+    std::string   binary;          // where its app goes on the card, as "/switch/a/a.nro"
     std::string   publisher;
     std::string   region;
     std::string   genre;

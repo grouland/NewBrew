@@ -33,9 +33,10 @@
 - **Suas lojas:** cadastre lojas no formato do Tinfoil ou catálogos em JSON nas abas Jogos, Portados e Homebrews
 - **Instala sozinho** NSP, NSZ, XCI, XCZ e NRO, também de dentro de `.zip`, `.rar` e `.7z`
 - **Downloads** com fila, progresso e retomada, mesmo depois de fechar o app
-- **Instalados:** veja, inicie ou desinstale jogos, ports e homebrews
+- **Atualizações à vista:** ao abrir, veja quais jogos, ports e homebrews têm versão nova nas suas lojas e atualize todos de uma vez
+- **Instalados:** veja, inicie ou desinstale jogos, ports e homebrews, e crie atalhos de homebrews na tela inicial
 - **Atualiza a si mesmo** pelo GitHub; a atualização automática é opcional
-- **Controle e toque**, em português e inglês
+- **Controle e toque**, em português, inglês e espanhol
 
 ## Instalação
 
@@ -287,6 +288,9 @@ Baseado no [PortNX](https://github.com/CostelaCNX/PortNX), de CostelaCNX, que fe
 download e instalação. Este é um fork não oficial: não peça ajuda sobre ele ao autor do PortNX. A
 interface tem inspiração visual na loja [Overdrive](https://github.com/MyLuxy/overdrive), sem código nem
 imagens dela.
+
+O carregador dos atalhos vem do [nx-hbloader](https://github.com/switchbrew/nx-hbloader), por meio do
+[sphaira](https://github.com/ITotalJustice/sphaira) e do [OQB-updater](https://github.com/ohquebacan/OQB-updater).
 
 Usa libnx, Plutonium, SDL2, mbedTLS, libcurl, nlohmann/json, zstd, zlib e libarchive.
 Licença [GNU GPL v3.0](LICENSE).

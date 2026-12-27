@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <utility>
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
+#include <install/NcmWrapper.hpp>
 
 namespace pinx::ui {
 
@@ -17,20 +19,28 @@ using State = LibraryStore::State;
 
 namespace {
 
-// Updates and DLC share the upper part of the ID with their game.
-std::uint64_t BaseTitle(std::uint64_t id) { return id & ~0x1FFFULL; }
+// An emulator has no HOME menu to put a shortcut in.
+bool CanLink() {
+#ifdef PNX_TEST_INPUT
+    if(std::ifstream("sdmc:/switch/NewBrew/teste_alvos.txt").good()) return true;
+#endif
+    return pinx::install::CanInstall();
+}
 
 }
 
 void LibraryTab::OnEnter() {
     dialog_.Close();
     panel_.Close();
-    bar_.Leave();
+    updates_.Close();
+    LeaveTop();
     shown_at_ = motion::Now();
     sv_.library->Reload();
 }
 
 void LibraryTab::Tick() {
+    updates_.Tick();
+    if(sv_.updates->All().empty()) on_updates_ = false;
     bool moved = false;
     for(const Source s : kSources) {
         const auto rev = sv_.catalog->Revision(s);
@@ -42,19 +52,14 @@ void LibraryTab::Tick() {
         Rebuild();
         if(first) shown_at_ = motion::Now();
     }
-    const auto done = sv_.queue->With({Transfer::State::Done}).size();
-    if(done != installed_) {
-        installed_ = done;
-        sv_.library->Reload();
-    }
 }
 
 void LibraryTab::ReadCatalogs() {
     known_.clear();
     for(const Source s : kSources) {
         for(const auto &e : sv_.catalog->AllFiles(s)) {
-            if(e->match_id) known_.emplace(BaseTitle(e->match_id), s);
-            for(const auto &o : e->options) if(o->match_id) known_.emplace(BaseTitle(o->match_id), s);
+            if(e->match_id) known_.emplace(GameOf(e->match_id), s);
+            for(const auto &o : e->options) if(o->match_id) known_.emplace(GameOf(o->match_id), s);
         }
     }
 }
@@ -66,7 +71,7 @@ Source LibraryTab::KindOf(const Title &t) const {
     const Entry &e = *t.entry;
     if(const auto *o = sv_.library->OriginOf(e)) return o->source;
     if(IsHomebrew(e)) return Source::Homebrew;
-    if(const auto it = known_.find(BaseTitle(e.title_id)); it != known_.end()) return it->second;
+    if(const auto it = known_.find(GameOf(e.title_id)); it != known_.end()) return it->second;
     return e.title_id >> 56 == 1 ? Source::Games : Source::Ports;
 }
 
@@ -158,7 +163,7 @@ bool LibraryTab::Busy(const Entry &e) const {
 
 void LibraryTab::Play() {
     const EntryRef e = view_[sel_].title.entry;
-    if(sv_.library->Removing()) { sv_.shell->Toast(tr("library.wait")); return; }
+    if(sv_.library->Writing()) { sv_.shell->Toast(tr("library.wait")); return; }
     if(Busy(*e)) { sv_.shell->Toast(tr("library.installing")); return; }
     sv_.shell->Launch(e);
 }
@@ -166,18 +171,38 @@ void LibraryTab::Play() {
 void LibraryTab::ShowOptions() {
     const Item item = view_[sel_];
     const EntryRef e = item.title.entry;
+    const UpdateStore::Update *u = sv_.updates->For(*e);
+    const TransferRef t = u ? sv_.queue->Find(u->item->url) : nullptr;
+    const bool update = u && !(t && t->Pending());
+    std::vector<std::string> labels{tr("library.play"), tr(IsHomebrew(*e) ? "library.delete" : "library.remove"), tr("hints.cancel")};
+    const bool link = IsHomebrew(*e) && CanLink();
+    if(link) labels.insert(labels.begin() + 1, tr("library.link"));
+    if(update) labels.insert(labels.begin(), trf("details.update_to", {u->to}));
     dialog_.Ask(e->name, JoinDot({KindName(item.kind), e->publisher, e->version, e->size ? HumanSize(e->size) : ""}),
-                {tr("library.play"), tr(IsHomebrew(*e) ? "library.delete" : "library.remove"), tr("hints.cancel")}, [this, e](s32 i) {
+                std::move(labels), [this, e, update, link](s32 i) {
                     // The list may have changed while the panel was open.
                     if(!SelectTitle(*e)) return;
-                    if(i == 0) Play(); else AskRemove();
+                    if(update && i == 0) {
+                        if(const auto *now = sv_.updates->For(*e)) sv_.shell->Toast(sv_.updates->Start(*now) ? trf("dl.toast", {now->item->name}) : tr("details.bad_name"));
+                        return;
+                    }
+                    if(update) --i;
+                    if(i == 0) Play(); else if(link && i == 1) MakeShortcut(e); else AskRemove();
                 });
+}
+
+void LibraryTab::MakeShortcut(const EntryRef &e) {
+    if(sv_.library->Writing()) { sv_.shell->Toast(tr("library.wait")); return; }
+    if(sv_.queue->Installing()) { sv_.shell->Toast(tr("library.installing")); return; }
+    sv_.queue->SetHold(true);
+    sv_.library->MakeShortcut(e, sv_.config->install_to_nand);
+    sv_.shell->Toast(trf("library.linking", {e->name}));
 }
 
 void LibraryTab::AskRemove() {
     const Title t = view_[sel_].title;
     const EntryRef e = t.entry;
-    if(sv_.library->Removing()) { sv_.shell->Toast(tr("library.wait")); return; }
+    if(sv_.library->Writing()) { sv_.shell->Toast(tr("library.wait")); return; }
     if(!IsHomebrew(*e) && LibraryStore::IsRunning(*e)) { sv_.shell->Toast(tr("library.running")); return; }
     if(Busy(*e)) { sv_.shell->Toast(tr("library.installing")); return; }
     const auto remove = [this, e](const std::string &folder) {
@@ -208,8 +233,19 @@ void LibraryTab::AskRemove() {
 void LibraryTab::OnButton(u64 k) {
     if(panel_.Open()) { panel_.OnButton(k); return; }
     if(dialog_.Open()) { dialog_.OnButton(k); return; }
+    if(updates_.Open()) { updates_.OnButton(k); return; }
     if((k & key::X) && !all_.empty()) { OpenPanel(); return; }
-    if(bar_.Focused()) { OnBar(bar_.OnButton(k)); return; }
+    if(on_updates_) {
+        if(k & key::A) updates_.Show();
+        else if(k & (key::B | key::Down)) on_updates_ = false;
+        else if(k & key::Right) { on_updates_ = false; bar_.Enter(); }
+        return;
+    }
+    if(bar_.Focused()) {
+        if((k & key::Left) && bar_.AtStart() && updates_box_.w > 0) { LeaveTop(); on_updates_ = true; return; }
+        OnBar(bar_.OnButton(k));
+        return;
+    }
     if(k & key::B) {
         if(sel_ > 0) Select(0);
         else sv_.shell->GoTo(Tab::Discover);
@@ -227,7 +263,7 @@ void LibraryTab::OnButton(u64 k) {
     const s32 n = static_cast<s32>(view_.size()), last_row = (n - 1) / kCols, row = sel_ / kCols;
     if((k & key::Left) && sel_ > 0) Select(sel_ - 1);
     else if((k & key::Right) && sel_ < n - 1) Select(sel_ + 1);
-    else if(k & key::Up) { if(row > 0) Select(sel_ - kCols); else bar_.Enter(); }
+    else if(k & key::Up) { if(row > 0) Select(sel_ - kCols); else if(updates_box_.w > 0 && sel_ < kCols / 2) on_updates_ = true; else bar_.Enter(); }
     else if((k & key::Down) && row < last_row) Select(std::min(sel_ + kCols, n - 1));
     else if(k & (key::ZL | key::ZR)) {
         const s32 d = (k & key::ZR) ? kRows : -kRows;
@@ -239,6 +275,8 @@ void LibraryTab::OnButton(u64 k) {
 void LibraryTab::OnTap(s32 x, s32 y) {
     if(panel_.Open()) { panel_.OnTap(x, y); return; }
     if(dialog_.Open()) { dialog_.OnTap(x, y); return; }
+    if(updates_.Open()) { updates_.OnTap(x, y); return; }
+    if(updates_box_.Has(x, y)) { LeaveTop(); updates_.Show(); return; }
     if(!all_.empty()) if(const auto a = bar_.OnTap(x, y); a != GridBar::Action::None) { OnBar(a); return; }
     if(ShowsMessage()) {
         if(MessageButton().Has(x, y)) MessageAction();
@@ -248,13 +286,14 @@ void LibraryTab::OnTap(s32 x, s32 y) {
     if(x < kMargin || y < kGridY || y >= Bottom()) return;
     const s32 col = (x - kMargin) / Grid::StepX(), i = (top_ + (y - kGridY) / Grid::StepY()) * kCols + col;
     if(col >= kCols || (x - kMargin) % Grid::StepX() >= Grid::Cell() || i >= static_cast<s32>(view_.size())) return;
-    bar_.Leave();
+    LeaveTop();
     Select(i);
     ShowOptions();  // a stray touch must not close the app
 }
 
 void LibraryTab::OnDrag(s32, s32 dy) {
     if(panel_.Open()) { panel_.OnDrag(dy); return; }
+    if(updates_.Open()) { updates_.OnDrag(dy); return; }
     if(dialog_.Open() || view_.empty()) return;
     const s32 last_row = (static_cast<s32>(view_.size()) - 1) / kCols;
     top_ = std::clamp(top_ + dy, 0, std::max(0, last_row - kRows + 1));
@@ -263,6 +302,7 @@ void LibraryTab::OnDrag(s32, s32 dy) {
 
 Hints LibraryTab::GetHints() const {
     if(bar_.Focused()) return bar_.GetHints();
+    if(on_updates_) return {{glyph::A, tr("updates.list")}, {glyph::B, tr("hints.back")}};
     Hints h;
     if(ShowsMessage()) h.push_back({glyph::A, tr("hints.select_ok")});
     else if(!view_.empty()) h = {{glyph::A, tr("library.play")}, {glyph::Y, tr("library.options")}};
@@ -275,6 +315,7 @@ Hints LibraryTab::GetHints() const {
 // ---- Drawing --------------------------------------------------------------------
 
 void LibraryTab::Draw(Canvas &c) {
+    updates_box_ = {};
     const s32 x = kMargin + c.Text(kMargin, 116, tr("nav.library"), kTitle, kText) + 20;
     char code[32] = "";
     if(const Result rc = sv_.library->Error(); R_FAILED(rc))
@@ -301,7 +342,21 @@ void LibraryTab::Draw(Canvas &c) {
     const s32 n = static_cast<s32>(view_.size());
     const std::string count = view_.size() != all_.size() ? trf("list.count_filtered", {std::to_string(n), std::to_string(all_.size())})
         : n == 1 ? tr("list.count_one") : trf("list.count", {std::to_string(n)});
-    c.TextFit(x, 122, GridBar::FieldBox().x - x - 16, JoinDot({count, HumanSize(shown_size_), code[0] ? trf("library.no_titles", {code}) : ""}), kHead, kText2);
+    s32 room = GridBar::FieldBox().x - x - 16;
+    if(const s32 waiting = static_cast<s32>(sv_.updates->All().size()); waiting > 0) {
+        const std::string label = waiting == 1 ? tr("updates.short_one") : trf("updates.short", {std::to_string(waiting)});
+        const s32 w = c.Width(label, kSmall) + 56;
+        updates_box_ = {GridBar::FieldBox().x - 24 - w, 116, w, 60};
+        const bool on = on_updates_ && !HasOverlay();
+        if(on) c.Halo(updates_box_.x, 116, w, 60, 30);
+        c.RoundRect(updates_box_.x, 116, w, 60, 30, kText);
+        c.TextCenter(updates_box_.x, 116, w, 60, label, kSmall, kOnLight);
+        room = updates_box_.x - x - 24;
+    }
+    // Beside the button, only what fits whole.
+    std::string total = JoinDot({count, HumanSize(shown_size_), code[0] ? trf("library.no_titles", {code}) : ""});
+    if(updates_box_.w > 0 && c.Width(total, kHead) > room) total = count;
+    c.TextFit(x, 122, room, total, kHead, kText2);
 
     const s32 off = static_cast<s32>(scroll_.To(static_cast<float>(top_ * Grid::StepY()), 24));
     const s32 from = std::max(0, off - 140) / Grid::StepY() * kCols, to = std::min(n, ((off + Bottom() - kGridY) / Grid::StepY() + 1) * kCols);
@@ -310,16 +365,24 @@ void LibraryTab::Draw(Canvas &c) {
     for(const bool front : {false, true}) for(s32 i = from; i < to; ++i) {
         const Entry &e = *view_[i].title.entry;
         const s32 cx = kMargin + i % kCols * Grid::StepX(), cy = kGridY + i / kCols * Grid::StepY();
-        const bool on = i == sel_ && !HasOverlay() && !bar_.Focused();
+        const bool on = i == sel_ && !HasOverlay() && !bar_.Focused() && !on_updates_;
         if(on != front) continue;
         const bool leaving = sv_.library->Removing() && SameTitle(*sv_.library->Removing(), e);
         const Canvas::Layer rise = Rise(c, shown_at_, std::min((i - from) % kCols + (i - from) / kCols * 2, 9));
         const Canvas::Layer scroll(c, leaving ? 0.45f : 1, 0, static_cast<float>(-off));
         DrawCard(c, *sv_.covers, e, {cx, cy, Grid::Cell(), Grid::Cell()}, 14, on);
-        if(view_[i].kind != Source::Games) DrawBadge(c, cx, cy, KindName(view_[i].kind));
+        const auto *update = sv_.updates->For(e);
+        if(update) DrawBadge(c, cx, cy, tr("badge.update"), true);
+        else if(view_[i].kind != Source::Games) DrawBadge(c, cx, cy, KindName(view_[i].kind));
         if(on) c.TextSlide(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
         else c.TextFit(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
-        c.TextFit(cx, cy + Grid::Cell() + 45, Grid::Cell(), leaving ? tr("library.removing") : JoinDot({e.size ? HumanSize(e.size) : "", e.version}), kSmall, kText2);
+        std::string below = leaving ? tr("library.removing") : JoinDot({e.size ? HumanSize(e.size) : "", e.version});
+        if(update && !leaving) {
+            // The new version is what matters: without room for both, it stays.
+            below = update->from + " \xE2\x86\x92 " + update->to;
+            if(c.Width(below, kSmall) > Grid::Cell()) below = "\xE2\x86\x92 " + update->to;
+        }
+        c.TextFit(cx, cy + Grid::Cell() + 45, Grid::Cell(), below, kSmall, kText2);
     }
     c.FadeDown(0, Bottom() - 90, kScreenW, 90, kBg);
     c.Unclip();

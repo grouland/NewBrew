@@ -12,6 +12,7 @@
 #include <ui/DetailsTab.hpp>
 #include <ui/LibraryStore.hpp>
 #include <ui/Screen.hpp>
+#include <ui/UpdateStore.hpp>
 
 namespace pinx::ui {
 
@@ -35,6 +36,7 @@ private:
     CoverStore       covers_;
     TransferQueue    queue_;
     LibraryStore     library_;
+    UpdateStore      updates_;
     pinx::app::Updater updater_;
     pinx::app::Updater::State update_seen_ = pinx::app::Updater::State::Idle;
     std::array<std::unique_ptr<Screen>, kTabCount> tabs_;
@@ -69,6 +71,8 @@ private:
     };
     std::vector<Notice> notices_;
     int  frames_ = 0;             // since it opened, while that matters
+    bool told_updates_ = false;   // that some of what is installed has a newer version
+    bool updating_ = false;       // some of it was on the way: the end of the last one is told
     bool update_stays_ = false;   // the last update did not change this app: not again by itself
     bool update_refused_ = false; // the user canceled the automatic download
     bool update_again_ = false;  // looks again once what was going on has stopped
@@ -99,6 +103,10 @@ private:
     u64  repeat_key_ = 0;
     s32  repeat_frames_ = 0;
 
+    bool dark_ = false;      // the screen is off
+    bool released_ = true;   // what turned it off or on is no longer held
+    int  awake_ = 0;         // frames since something runs
+
     // Shell
     void GoTo(Tab tab) override;
     void GoBack() override { GoTo(previous_); }
@@ -106,6 +114,7 @@ private:
     void CloseDetails() override;
     void Launch(const EntryRef &title) override;
     void ApplyUpdate() override;
+    void TurnScreenOff() override { SetDark(true); }
     void Toast(const std::string &text) override { Show({text}); }
     void Show(Notice notice);
     void LanguageChanged() override;
@@ -123,6 +132,10 @@ private:
     bool Side() const;  // the style chosen in Settings
     void ToggleMenu();
     void WatchUpdate();
+    void WatchInstalled();
+    void SetDark(bool on);
+    bool Darkness(bool pressed);
+    void KeepAwake();
     void AskExit();
     void Exit();
     void ExitOrLaunch();

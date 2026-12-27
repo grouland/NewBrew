@@ -17,6 +17,7 @@ std::string SystemLanguage() {
         char text[9] = {};
         std::memcpy(text, &code, 8);
         if(std::strncmp(text, "pt", 2) == 0) lang = "pt-BR";
+        if(std::strncmp(text, "es", 2) == 0) lang = "es";
     }
     setExit();
     return lang;
@@ -32,7 +33,7 @@ void MainApplication::OnLoad() {
     if(config_.language.empty()) config_.language = SystemLanguage();
     if(!pinx::app::Config::Exists()) config_.Save();  // the data of PortNX is not looked for again
     pinx::i18n::Init(config_.language);
-    pinx::catalog::SetMetadataLanguage(config_.language == "pt-BR");
+    pinx::catalog::SetMetadataLanguage(pinx::catalog::LanguageOf(config_.language));
     layout_ = MainLayout::New(this);
     this->LoadLayout(layout_);
 }

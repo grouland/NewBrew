@@ -30,6 +30,8 @@ struct Transfer {
     Stage         stage   = Stage::Transferring;
     bool          install = true;    // false: plain download, always to the SD card
     bool          to_nand = false;   // target chosen when the item was queued
+    bool          live = false;      // unpacked while it arrives, without being saved
+    bool          no_live = false;   // that was tried, and the file has to be saved
     bool          processed = false; // downloaded, and what it had is in place
     std::string   where;             // folder of the homebrew that was unpacked
     bool          cancel_requested = false, delete_on_cancel = false;
@@ -88,6 +90,10 @@ class TransferQueue {
         void CancelAll();
         void Remove(const TransferRef &t);  // one that ended leaves the lists, with what it left halfway
         bool Retry(const TransferRef &t);
+        // One that waits changes places with the one before (-1) or after (1) it, or goes
+        // ahead of all. An installation and a download still run side by side.
+        void Move(const TransferRef &t, int by);
+        void PutFirst(const TransferRef &t);
         // What was pending when the app closed goes back to the line, and a package that
         // failed, to the failures; returns how many are in the line.
         std::size_t Restore();
@@ -103,6 +109,8 @@ class TransferQueue {
         bool Installing(std::uint64_t title_id) const;  // it, or something unknown
         // Files are being written to sdmc:/switch, or maybe.
         bool Unpacking() const { return lanes_[1].item && lanes_[1].item->stage >= Transfer::Stage::Unpacking; }
+        // Something is being installed in the console, or maybe.
+        bool Installing() const { return lanes_[0].item || Unpacking(); }
         void Forget(std::uint64_t title_id);            // it is no longer installed
         void ForgetHomebrew(const std::string &path);   // the same for an .nro
         // What was installed since the last call.
@@ -148,6 +156,7 @@ class TransferQueue {
         void PollInstall(Lane &lane);
         void PollDownload(Lane &lane);
         void PollArchive(Lane &lane);
+        void PollLive(Lane &lane);
         void SetStage(Lane &lane, Transfer::Stage stage);
         void StartNext(Lane &lane, bool install);
         void Measure(Lane &lane);

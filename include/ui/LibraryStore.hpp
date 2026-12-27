@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,6 +23,8 @@ struct Title {
     std::uint64_t sd = 0, nand = 0;
     std::uint64_t when = 0;   // grows with time, to put them in order; a date only for homebrew
     std::string   folder;     // of a homebrew that is the only one in it, so it can go too
+    // Of a title, as the console keeps it: the highest of the game and its update.
+    std::optional<std::uint32_t> number;
 };
 inline bool IsHomebrew(const Entry &e) { return !e.url.empty(); }
 inline bool SameTitle(const Entry &a, const Entry &b) { return a.title_id == b.title_id && a.url == b.url; }
@@ -39,6 +42,8 @@ class LibraryStore {
         // Game, updates and DLC; saves stay. Of a homebrew, the .nro or its |folder|,
         // and its shortcuts in the HOME menu.
         void Remove(const EntryRef &title, const std::string &folder = "");
+        // Puts a homebrew in the HOME menu.
+        void MakeShortcut(const EntryRef &nro, bool nand);
         void Stop();    // before the services are closed
 
         State  GetState() const { return state_; }
@@ -46,10 +51,15 @@ class LibraryStore {
         const std::vector<Title> &Titles() const { return titles_; }
         std::uint32_t Revision() const { return revision_; }  // changes with the list
         const EntryRef &Removing() const { return removing_; }
+        bool Writing() const { return removing_ || linking_; }  // in the console: nothing may be installed now
 
         // From which tab something was installed, and when. Written by this app since 1.5.9.
-        struct Origin { Source source; std::uint64_t when = 0; };
+        // And what it was, if it was kept: the version of a store may not be the one the app
+        // says it has.
+        struct Origin { Source source; std::uint64_t when = 0; std::string url, catalog, name, version; };
         const Origin *OriginOf(const Entry &title);
+        // The same for each title, in the files of the app.
+        static std::string KeyOf(const Entry &title);
         void Remember(const Entry &item, const std::string &where);  // |where|: see Transfer
 
         // The end of a removal, delivered once.
@@ -65,6 +75,11 @@ class LibraryStore {
         // Nothing was erased: there is another app in the folder, or it is not to be touched.
         static constexpr Result kRefused = MAKERESULT(Module_Libnx, LibnxError_BadInput);
         bool TakeOutcome(Outcome &out);
+
+        // The same for a shortcut. It may have been there already, made by any app.
+        enum class Made { New, There, Failed };
+        struct Shortcut { EntryRef title; Made made = Made::New; std::string error; };
+        bool TakeShortcut(Shortcut &out);
 
         // NewBrew may be running in the place of a game, which cannot be removed.
         static bool IsRunning(const Entry &title);
@@ -91,6 +106,9 @@ class LibraryStore {
         std::vector<std::uint64_t> shortcuts_;
         Result             shortcut_rc_ = 0;
         bool               shortcut_running_ = false;
+        EntryRef           linking_;
+        bool               link_to_nand_ = false;
+        Shortcut           linked_;   // written by the thread until it ends
 
         void Start(const EntryRef &remove, const std::string &folder = "");
         void RemoveShortcuts(const std::string &nro);

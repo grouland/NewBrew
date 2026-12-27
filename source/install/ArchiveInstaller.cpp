@@ -4,6 +4,7 @@
 #include <install/ArchiveInstaller.hpp>
 #include <install/NcmWrapper.hpp>
 #include <install/StreamInstallEngine.hpp>
+#include <install/ZipStream.hpp>
 #include <download/FsGuard.hpp>
 
 #include <algorithm>
@@ -13,10 +14,12 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include <archive.h>
 #include <archive_entry.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -57,81 +60,8 @@ struct File {
 
 // ---- Zip ------------------------------------------------------------------------
 
-struct ZipEntry {
-    std::string   name;
-    std::uint16_t method = 0, flags = 0;
-    std::uint32_t crc = 0;
-    std::uint64_t packed = 0, size = 0, offset = 0;
-};
-
 template <class T>
 T Field(const std::uint8_t *p) { T v; std::memcpy(&v, p, sizeof(v)); return v; }
-
-// Files of the central directory; folders and links are left out.
-bool ReadZip(File &in, std::vector<ZipEntry> &out, std::string &error) {
-    if(std::fseek(in.f, 0, SEEK_END) != 0) { error = "cannot read the archive"; return false; }
-    const auto size = static_cast<std::uint64_t>(std::ftell(in.f));
-
-    // The end record is followed only by a comment of up to 64 KB.
-    std::vector<std::uint8_t> tail(static_cast<std::size_t>(std::min<std::uint64_t>(size, 65557)));
-    if(tail.size() < 22 || !in.ReadAt(size - tail.size(), tail.data(), tail.size())) { error = "not a valid zip"; return false; }
-    std::size_t end = tail.size() - 22;
-    while(Field<std::uint32_t>(&tail[end]) != 0x06054b50) {
-        if(end == 0) { error = "not a valid zip"; return false; }
-        --end;
-    }
-    std::uint64_t count = Field<std::uint16_t>(&tail[end + 10]);
-    std::uint64_t bytes = Field<std::uint32_t>(&tail[end + 12]);
-    std::uint64_t start = Field<std::uint32_t>(&tail[end + 16]);
-    if((count == 0xFFFF || bytes == 0xFFFFFFFF || start == 0xFFFFFFFF) && end >= 20 &&
-       Field<std::uint32_t>(&tail[end - 20]) == 0x07064b50) {
-        std::uint8_t big[56];
-        if(!in.ReadAt(Field<std::uint64_t>(&tail[end - 12]), big, sizeof(big)) || Field<std::uint32_t>(big) != 0x06064b50) {
-            error = "not a valid zip"; return false;
-        }
-        count = Field<std::uint64_t>(big + 32);
-        bytes = Field<std::uint64_t>(big + 40);
-        start = Field<std::uint64_t>(big + 48);
-    }
-    if(bytes > 64 * 1024 * 1024 || start > size || bytes > size - start) { error = "not a valid zip"; return false; }
-
-    std::vector<std::uint8_t> dir(static_cast<std::size_t>(bytes));
-    if(!in.ReadAt(start, dir.data(), dir.size())) { error = "cannot read the archive"; return false; }
-    std::size_t at = 0;
-    for(std::uint64_t i = 0; i < count; ++i) {
-        if(dir.size() - at < 46 || Field<std::uint32_t>(&dir[at]) != 0x02014b50) { error = "damaged zip directory"; return false; }
-        const std::uint8_t *p = &dir[at];
-        const std::size_t name = Field<std::uint16_t>(p + 28), extra = Field<std::uint16_t>(p + 30), comment = Field<std::uint16_t>(p + 32);
-        if(dir.size() - at < 46 + name + extra + comment) { error = "damaged zip directory"; return false; }
-        ZipEntry e;
-        e.flags  = Field<std::uint16_t>(p + 8);
-        e.method = Field<std::uint16_t>(p + 10);
-        e.crc    = Field<std::uint32_t>(p + 16);
-        e.packed = Field<std::uint32_t>(p + 20);
-        e.size   = Field<std::uint32_t>(p + 24);
-        e.offset = Field<std::uint32_t>(p + 42);
-        e.name.assign(reinterpret_cast<const char *>(p + 46), name);
-        std::replace(e.name.begin(), e.name.end(), '\\', '/');
-        const bool link = (Field<std::uint32_t>(p + 38) >> 28) == 0xA;
-
-        // Sizes over 4 GB are in an extra field, in this order.
-        const std::uint8_t *x = p + 46 + name, *xe = x + extra;
-        while(xe - x >= 4) {
-            const std::size_t n = Field<std::uint16_t>(x + 2);
-            if(static_cast<std::size_t>(xe - x) < 4 + n) break;
-            if(Field<std::uint16_t>(x) == 1) {
-                const std::uint8_t *v = x + 4, *ve = v + n;
-                for(std::uint64_t *f : {&e.size, &e.packed, &e.offset})
-                    if(*f == 0xFFFFFFFF && ve - v >= 8) { *f = Field<std::uint64_t>(v); v += 8; }
-            }
-            x += 4 + n;
-        }
-        at += 46 + name + extra + comment;
-        if(e.name.empty() || e.name.back() == '/' || link) continue;
-        out.push_back(std::move(e));
-    }
-    return true;
-}
 
 using Sink = std::function<bool(const void *, std::size_t)>;  // false stops
 
@@ -200,7 +130,9 @@ struct ZipReader : Reader {
     explicit ZipReader(const std::string &path) : in(path, "rb") {}
     bool List(std::vector<Item> &out, std::string &error) override {
         if(!in.f) { error = "cannot open the archive"; return false; }
-        if(!ReadZip(in, files, error)) return false;
+        if(std::fseek(in.f, 0, SEEK_END) != 0) { error = "cannot read the archive"; return false; }
+        const auto size = static_cast<std::uint64_t>(std::ftell(in.f));
+        if(!ReadZip([this](std::uint64_t at, void *to, std::size_t n) { return in.ReadAt(at, to, n); }, size, files, error)) return false;
         for(const auto &e : files) out.push_back({e.name, e.size});
         return true;
     }
@@ -342,7 +274,7 @@ bool SystemFile(const std::string &name) {
 }
 
 // Files over 4 GB only fit a FAT32 card when created in parts by the system.
-static bool Reserve(const std::string &path, std::uint64_t size) {
+bool ReserveFile(const std::string &path, std::uint64_t size) {
     std::remove(path.c_str());
     // An emulator would turn those parts into a folder, and needs none of this.
     if(size <= 0xFFFFFFFFull || !CanInstall()) return true;
@@ -354,7 +286,7 @@ bool PlaceFile(const std::string &path, std::uint64_t size, const std::function<
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
     const std::string tmp = path + ".nbtmp";
-    bool ok = Reserve(tmp, size);
+    bool ok = ReserveFile(tmp, size);
     if(ok) {
         File out(tmp, size > 0xFFFFFFFFull && CanInstall() ? "r+b" : "wb");
         ok = out.f && produce([&](const void *p, std::size_t n) { return std::fwrite(p, 1, n, out.f) == n; });
@@ -392,6 +324,62 @@ std::string FolderName(const std::string &path) {
 
 }
 
+namespace {
+
+// Where the files of a homebrew go: |strip| leaves their names, and |base| comes before them.
+struct Layout {
+    std::string strip, base, folder;  // without a folder there is no homebrew
+    std::string PathOf(const std::string &name) const { return base + name.substr(strip.size()); }
+};
+
+template <class Files>
+Layout LayoutOf(const Files &files, const std::string &archive) {
+    std::string top;  // folder that holds everything, with its slash
+    for(std::size_t i = 0; i < files.size(); ++i) {
+        const std::string t = files[i].name.substr(0, files[i].name.find('/') + 1);
+        if(i == 0) top = t;
+        else if(t != top) top.clear();
+        if(top.empty()) break;
+    }
+    // What belongs to a homebrew: a port may bring its files and the package that opens it.
+    auto loose = [&](const std::string &prefix) {
+        return std::any_of(files.begin(), files.end(), [&](const auto &e) { return !IsPackage(e.name) && Lower(e.name).rfind(Lower(prefix), 0) == 0; });
+    };
+    if(loose("switch/")) return {"", "", "switch"};
+    if(!top.empty() && loose(top + "switch/")) return {top, "", "switch"};
+    if(std::none_of(files.begin(), files.end(), [](const auto &e) { return ExtensionOf(e.name) == "nro" && !SystemFile(e.name); })) return {};
+    if(!top.empty() && !ProtectedPath("switch/" + top)) return {"", "switch/", "switch/" + top.substr(0, top.size() - 1)};
+    const std::string folder = "switch/" + FolderName(archive);
+    return {"", folder + "/", folder};
+}
+
+// It came with its own "switch": the folder of its app, when it is only one.
+template <class Jobs>
+std::string OwnFolder(const Layout &layout, const Jobs &jobs) {
+    if(layout.folder != "switch") return layout.folder;
+    std::string own;
+    for(const auto &j : jobs) {
+        if(ExtensionOf(j.path) != "nro") continue;
+        const std::string parent = j.path.substr(0, j.path.find_last_of('/'));
+        if(!own.empty() && own != parent) return layout.folder;
+        own = parent;
+    }
+    return own.empty() ? layout.folder : own;
+}
+
+// The ones |path| was in, up to "switch"; those with something in them refuse to go.
+void EraseEmptyFolders(const std::string &path) {
+    for(auto dir = std::filesystem::path(path).parent_path(); dir.string().size() > std::strlen(kCard) + 7; dir = dir.parent_path())
+        if(rmdir(dir.c_str()) != 0) break;
+}
+
+}
+
+std::string NroPlace(const std::string &filename) {
+    const std::string name = FolderName(filename);
+    return "switch/" + name + "/" + name + ".nro";
+}
+
 // ---- Worker -----------------------------------------------------------------------
 
 static constexpr const char *kNotWritten = "could not write to the SD card";
@@ -419,7 +407,8 @@ bool ArchiveInstaller::start(const Request &req) {
         error.clear();
         warning.clear();
     }
-    state.store(State::Unpacking);
+    may_place.store(false);
+    state.store(req.url.empty() ? State::Unpacking : State::Streaming);
     worker = std::thread(&ArchiveInstaller::run, this, req);
     return true;
 }
@@ -462,8 +451,8 @@ ArchiveInstaller::State ArchiveInstaller::Fail(const std::string &msg, Problem w
 void ArchiveInstaller::run(Request req) {
     pinx::app::EraseFolder(kTempFolder);  // of a run that died
     appletSetMediaPlaybackState(true);
-    State end;
-    try { end = ExtensionOf(req.path) == "nro" ? Homebrew(req) : Archive(req); }
+    State end = State::Idle;
+    try { if(!req.path.empty()) end = !req.url.empty() ? Stream(req) : ExtensionOf(req.path) == "nro" ? Homebrew(req) : Archive(req); }
     catch(const std::exception &e) { end = Fail(std::string("cannot unpack: ") + e.what(), Problem::Memory); }  // memory, for the most part
     appletSetMediaPlaybackState(false);
     pinx::app::EraseFolder(kTempFolder);
@@ -482,9 +471,9 @@ ArchiveInstaller::State ArchiveInstaller::Homebrew(const Request &req) {
     const std::uint64_t space = download::FreeBytes(kCard);
     if(space > 0 && space < size + kMargin) return Fail("not enough free space on the SD card", Problem::Space);
 
-    const std::string name = FolderName(req.path), folder = "switch/" + name;
+    const std::string place = NroPlace(req.path), folder = place.substr(0, place.find_last_of('/'));
     std::vector<std::uint8_t> buf(kChunk);
-    const bool ok = PlaceFile(kCard + folder + "/" + name + ".nro", size, [&](const Sink &write) {
+    const bool ok = PlaceFile(kCard + place, size, [&](const Sink &write) {
         std::size_t n;
         while((n = std::fread(buf.data(), 1, buf.size(), in.f)) > 0) {
             if(cancel_flag.load() || !write(buf.data(), n)) return false;
@@ -527,19 +516,8 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         return ok;
     };
 
-    std::string top;  // folder that holds everything, with its slash
-    for(std::size_t i = 0; i < files.size(); ++i) {
-        const std::string t = files[i].name.substr(0, files[i].name.find('/') + 1);
-        if(i == 0) top = t;
-        else if(t != top) top.clear();
-        if(top.empty()) break;
-    }
-    // What belongs to a homebrew: a port may bring its files and the package that opens it.
-    auto loose = [&](const std::string &prefix) {
-        return std::any_of(files.begin(), files.end(), [&](const auto &e) { return !IsPackage(e.name) && Lower(e.name).rfind(Lower(prefix), 0) == 0; });
-    };
-    const auto nro = std::find_if(files.begin(), files.end(), [](const auto &e) { return ExtensionOf(e.name) == "nro" && !SystemFile(e.name); });
-    const bool homebrew = nro != files.end() || loose("switch/") || (!top.empty() && loose(top + "switch/"));
+    const Layout layout = LayoutOf(files, req.path);
+    const bool homebrew = !layout.folder.empty();
 
     // Packages: one at a time, so only the largest needs room to be unpacked.
     std::vector<const Item *> packages;
@@ -603,19 +581,13 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         return State::Done;
     };
 
-    // Homebrew. |strip| leaves the names, |base| comes before them.
-    std::string strip, base, folder;
-    if(loose("switch/")) folder = "switch";
-    else if(!top.empty() && loose(top + "switch/")) { strip = top; folder = "switch"; }
-    else if(nro == files.end()) {  // nothing to install
+    if(!homebrew) {  // nothing to install
         if(std::any_of(files.begin(), files.end(), [](const auto &e) { return SystemFile(e.name); })) {
             std::lock_guard<std::mutex> lk(str_mtx);
             warning = "it only has system folders, which are not unpacked; the file was kept";
         }
         return State::Done;
     }
-    else if(!top.empty() && !ProtectedPath("switch/" + top)) { base = "switch/"; folder = base + top.substr(0, top.size() - 1); }
-    else { folder = "switch/" + FolderName(req.path); base = folder + "/"; }
 
     struct Job { const Item *file; std::string path; };
     std::vector<Job> jobs;
@@ -623,7 +595,7 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
     bool skipped = false;
     for(const auto &e : files) {
         if(!packages.empty() && IsPackage(e.name)) continue;  // already installed
-        const std::string path = base + e.name.substr(strip.size());
+        const std::string path = layout.PathOf(e.name);
         if(!SafePath(path)) return give_up("unsafe path in the archive: " + e.name, Problem::Damaged);
         if(path.find('/') == std::string::npos) continue;  // notes beside the folders
         if(ProtectedPath(path) || SystemFile(e.name)) { skipped = true; continue; }
@@ -644,30 +616,112 @@ ArchiveInstaller::State ArchiveInstaller::Archive(const Request &req) {
         for(const auto &f : fresh) std::remove(f.c_str());
         // Folders left empty, this one's included; the others refuse to go.
         fresh.push_back(path);
-        for(const auto &f : fresh)
-            for(auto dir = std::filesystem::path(f).parent_path(); dir.string().size() > std::strlen(kCard) + 7; dir = dir.parent_path())
-                if(rmdir(dir.c_str()) != 0) break;
+        for(const auto &f : fresh) EraseEmptyFolders(f);
         return give_up(trouble, why());
     }
     in->Close();
-    // It came with its own "switch": the folder of its app, when it is only one.
-    if(folder == "switch") {
-        std::string own;
-        for(const Job &j : jobs) {
-            if(ExtensionOf(j.path) != "nro") continue;
-            const std::string parent = j.path.substr(0, j.path.find_last_of('/'));
-            if(!own.empty() && own != parent) { own.clear(); break; }
-            own = parent;
-        }
-        if(!own.empty()) folder = own;
-    }
     {
         std::lock_guard<std::mutex> lk(str_mtx);
         installed = true;
-        where     = folder;
+        where     = OwnFolder(layout, jobs);
         if(skipped) warning = "system folders in the archive were not unpacked; the file was kept";
     }
     if(req.remove_after && !skipped) Remove(req);
+    return State::Done;
+}
+
+// ---- While it arrives ---------------------------------------------------------------
+
+static std::string StreamState(const std::string &path)  { return path + ".live"; }
+static std::string StreamFolder(const std::string &path) { return path + ".files"; }
+
+std::uint64_t ArchiveInstaller::Streamed(const std::string &path) { return ZipStream::Kept(StreamState(path)); }
+
+void ArchiveInstaller::ForgetStream(const std::string &path) {
+    // The state last: without it nobody would know whose the folder is.
+    struct stat st{};
+    if(stat(StreamFolder(path).c_str(), &st) == 0) {
+        // Thousands of files take a while: aside, for the worker to erase.
+        if(std::rename(StreamFolder(path).c_str(), kTempFolder) != 0 || !start({})) pinx::app::EraseFolder(StreamFolder(path));
+    }
+    std::remove(StreamState(path).c_str());
+    std::remove((StreamState(path) + ".bak").c_str());
+}
+
+ArchiveInstaller::State ArchiveInstaller::Stream(const Request &req) {
+    ZipStream::Request z;
+    z.url         = req.url;
+    z.edition     = req.edition;
+    z.http        = req.http;
+    z.http.cancel = [this] { return cancel_flag.load(); };
+    z.state       = StreamState(req.path);
+    z.folder      = StreamFolder(req.path) + "/";
+    z.on_progress = [this](std::uint64_t d, std::uint64_t t) { done.store(d); total.store(t); };
+    ZipStream zip(z);
+    const auto ended = [&](ZipStream::Answer a) {
+        if(a == ZipStream::Answer::Unfit) return State::Unfit;
+        return a == ZipStream::Answer::Canceled ? State::Canceled : Fail(zip.Error(), zip.Why());
+    };
+    if(const auto a = zip.Open(); a != ZipStream::Answer::Ok) return ended(a);
+
+    // Only what is simple: the rest needs the file, or has a reason to keep it.
+    const auto &files = zip.Files();
+    const Layout layout = LayoutOf(files, req.path);
+    if(layout.folder.empty()) return State::Unfit;
+    struct Job { std::size_t file; std::string path; };
+    std::vector<Job> jobs;
+    std::vector<std::size_t> wanted;
+    std::set<std::string> places;
+    for(std::size_t i = 0; i < files.size(); ++i) {
+        const std::string &name = files[i].name;
+        const std::string path = layout.PathOf(name);
+        if(!SafePath(path) || IsPackage(name) || SystemFile(name) || ProtectedPath(path)) return State::Unfit;
+        if(path.find('/') == std::string::npos) continue;  // notes beside the folders
+        if(!places.insert(Lower(path)).second) return State::Unfit;
+        jobs.push_back({i, path});
+        wanted.push_back(i);
+    }
+    const std::uint64_t missing = zip.Missing(wanted), space = download::FreeBytes(kCard);
+    if(space > 0 && space < missing + kMargin) return Fail("not enough free space on the SD card", Problem::Space);
+    if(const auto a = zip.Fetch(); a != ZipStream::Answer::Ok) return ended(a);
+
+    // All of it is here. What the app had stays until every file has changed places.
+    state.store(State::Ready);
+    while(!may_place.load()) {
+        if(cancel_flag.load()) return State::Canceled;
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
+    state.store(State::Installing);
+    struct Placed { std::string path; bool had; };
+    std::vector<Placed> placed;
+    bool ok = true;
+    for(const Job &j : jobs) {
+        const std::string path = kCard + j.path, old = path + ".nbold";
+        std::error_code ec;
+        std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+        std::remove(old.c_str());
+        const bool had = std::rename(path.c_str(), old.c_str()) == 0;
+        ok = std::rename(zip.PathOf(j.file).c_str(), path.c_str()) == 0;
+        if(ok) { placed.push_back({path, had}); continue; }
+        if(had) std::rename(old.c_str(), path.c_str());
+        EraseEmptyFolders(path);
+        break;
+    }
+    if(!ok) {
+        for(std::size_t i = placed.size(); i-- > 0;) {
+            std::rename(placed[i].path.c_str(), zip.PathOf(jobs[i].file).c_str());
+            if(placed[i].had) std::rename((placed[i].path + ".nbold").c_str(), placed[i].path.c_str());
+            else EraseEmptyFolders(placed[i].path);
+        }
+        return Fail(kNotWritten, Problem::Storage);
+    }
+    for(const auto &p : placed) if(p.had) std::remove((p.path + ".nbold").c_str());
+    pinx::app::EraseFolder(StreamFolder(req.path));
+    std::remove(StreamState(req.path).c_str());
+    std::remove((StreamState(req.path) + ".bak").c_str());
+    std::lock_guard<std::mutex> lk(str_mtx);
+    installed = true;
+    where     = OwnFolder(layout, jobs);
     return State::Done;
 }
 

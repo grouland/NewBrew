@@ -46,9 +46,9 @@ void loadLang(const std::string &lang_code) {
 
 void Init(const std::string &lang_code) {
     g_strings.clear();
-    loadLang("en-US");
-    if (lang_code == "pt-BR")
-        loadLang("pt-BR");
+    loadLang("en-US");  // for what another one may lack
+    if (lang_code == "pt-BR" || lang_code == "es")
+        loadLang(lang_code);
 }
 
 const std::string &tr(const std::string &key) {

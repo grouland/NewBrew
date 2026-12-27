@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,6 +33,15 @@ auto &CatalogsOf(C &config, Source s) { return s == Source::Games ? config.games
 
 struct Entry;
 using EntryRef = std::shared_ptr<const Entry>;
+
+// The game a package is of. An update adds 0x800 to its ID; those of the eShop share the
+// upper part of it with their DLC, but the ID of a port may end in anything.
+constexpr std::uint64_t GameOf(std::uint64_t id) {
+    if((id & 0xFFF) == 0x800) return id - 0x800;
+    return id >> 56 == 1 ? id & ~0x1FFFULL : id;
+}
+constexpr bool IsDlc(std::uint64_t id) { return (id & 0xFFF) != 0x800 && id != GameOf(id); }
+
 using HeaderList = std::shared_ptr<const std::vector<std::string>>;
 
 // A new field also goes to EntryPack.cpp, and changes its format.
@@ -39,7 +49,7 @@ struct Entry {
     std::string name, url, icon_url, filename, format, version, sha256;
     std::string storage_title;        // original name when the display title was cleaned
     std::string alternate_icon_url;   // verified optional GameTDB cover
-    std::string description, notes, publisher, region, genre, ported_from;
+    std::string description, notes, changes, publisher, region, genre, ported_from;
     std::uint64_t size = 0, title_id = 0, release_date = 0;
     bool   size_authoritative = false;
     bool   is_installable     = false;
@@ -57,6 +67,7 @@ struct Entry {
     HeaderList    headers;            // what the store wants in its requests; may be null
     std::uint64_t match_id = 0;       // title ID, also when only the file name has it
     std::string   match_name;         // folded name without the extension
+    std::string   binary;             // folded path of its .nro, from the root of the card; "" = not known
 
     // To put the editions of a game together. Worked out on the thread that reads the
     // catalog: joining thousands of items happens between two frames.
@@ -148,6 +159,9 @@ class CatalogStore {
         // Files of every folder loaded so far, without repeated items.
         const std::vector<EntryRef> &AllFiles(Source s) const { return At(s).all; }
         bool HasUnopenedFolders() const;
+        // Every file loaded so far as its store lists it: also the updates of a game that
+        // no store has, which a tab leaves out.
+        void EachFile(Source s, const std::function<void(const EntryRef &)> &use) const;
 
         // Loads the folders nobody opened, and the ones inside them, for the search.
         // Only on the server of their catalog: a link to another one is up to the user.

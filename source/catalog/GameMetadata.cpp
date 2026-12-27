@@ -39,27 +39,26 @@ bool AsciiEqual(std::string_view a, std::string_view b) {
     return std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return lower(x) == lower(y); });
 }
 
-std::string_view LocalGenre(std::string_view genre, bool portuguese) {
-    static constexpr std::pair<std::string_view, std::string_view> labels[] = {
-        {"Action", "Ação"}, {"Adventure", "Aventura"}, {"Arcade", "Arcade"}, {"Board Game", "Jogo de tabuleiro"},
-        {"Education", "Educativo"}, {"Fighting", "Luta"}, {"Fitness", "Exercícios"}, {"Lifestyle", "Estilo de vida"},
-        {"Music", "Música"}, {"Multiplayer", "Multijogador"}, {"Other", "Outros"}, {"Party", "Festa"},
-        {"Platformer", "Plataforma"}, {"Puzzle", "Quebra-cabeça"}, {"Racing", "Corrida"}, {"Role-Playing", "RPG"},
-        {"Shooter", "Tiro"}, {"Simulation", "Simulação"}, {"Sports", "Esportes"}, {"Strategy", "Estratégia"},
-        {"Utility", "Utilitário"},
+std::string_view LocalGenre(std::string_view genre, Language language) {
+    static constexpr std::array<std::string_view, 3> labels[] = {  // in the order of Language
+        {"Action", "Ação", "Acción"}, {"Adventure", "Aventura", "Aventura"}, {"Arcade", "Arcade", "Arcade"}, {"Board Game", "Jogo de tabuleiro", "Juego de mesa"},
+        {"Education", "Educativo", "Educativo"}, {"Fighting", "Luta", "Lucha"}, {"Fitness", "Exercícios", "Ejercicio"}, {"Lifestyle", "Estilo de vida", "Estilo de vida"},
+        {"Music", "Música", "Música"}, {"Multiplayer", "Multijogador", "Multijugador"}, {"Other", "Outros", "Otros"}, {"Party", "Festa", "Fiesta"},
+        {"Platformer", "Plataforma", "Plataformas"}, {"Puzzle", "Quebra-cabeça", "Rompecabezas"}, {"Racing", "Corrida", "Carreras"}, {"Role-Playing", "RPG", "RPG"},
+        {"Shooter", "Tiro", "Disparos"}, {"Simulation", "Simulação", "Simulación"}, {"Sports", "Esportes", "Deportes"}, {"Strategy", "Estratégia", "Estrategia"},
+        {"Utility", "Utilitário", "Utilidades"},
     };
-    for(const auto &[en, pt] : labels) {
-        if(AsciiEqual(genre, en) || AsciiEqual(genre, pt)) return portuguese ? pt : en;
-    }
+    for(const auto &names : labels)
+        if(std::any_of(names.begin(), names.end(), [&](std::string_view n) { return AsciiEqual(genre, n); })) return names[static_cast<std::size_t>(language)];
     return genre;
 }
 
-std::string LocalGenres(std::string_view text, bool portuguese) {
+std::string LocalGenres(std::string_view text, Language language) {
     std::vector<std::string_view> seen;
     std::string out;
     while(!text.empty()) {
         const auto comma = text.find(',');
-        const auto genre = LocalGenre(Trim(text.substr(0, comma)), portuguese);
+        const auto genre = LocalGenre(Trim(text.substr(0, comma)), language);
         if(!genre.empty() && std::find(seen.begin(), seen.end(), genre) == seen.end()) {
             seen.push_back(genre);
             if(!out.empty()) out += ", ";
@@ -133,14 +132,15 @@ bool Empty(const GameMetadata &g) {
     return g.name.empty() && g.genre.empty() && g.description.empty() && g.publisher.empty() && g.icon.empty() && g.banner.empty() && g.screenshots.empty();
 }
 
-GameMetadata FromSnapshot(std::uint64_t id, bool portuguese, bool images) {
-    static const IdTable table(kSnapshot);  // of both languages
+GameMetadata FromSnapshot(std::uint64_t id, Language language, bool images) {
+    static const IdTable table(kSnapshot);  // in Portuguese and in English
     GameMetadata game;
     Row fields{};
     if(!SplitRow(table.Find(id), fields)) return game;
+    const bool portuguese = language == Language::Portuguese;
     const std::size_t local = portuguese ? 0 : 2, alternate = portuguese ? 2 : 0;
     game.name = fields[local].empty() ? fields[alternate] : fields[local];
-    game.genre = LocalGenres(fields[local + 1].empty() ? fields[alternate + 1] : fields[local + 1], portuguese);
+    game.genre = LocalGenres(fields[local + 1].empty() ? fields[alternate + 1] : fields[local + 1], language);
     if(!images) return game;
     game.banner = NintendoImage(fields[4]);
     for(std::size_t i = 5; i < fields.size(); ++i) {
@@ -177,7 +177,7 @@ void ReadLocalRow(const json &row, MetadataTable &records) {
     if(id == 0) return;
     GameMetadata game;
     game.name = LimitedText(Field(row, "title"), 512);
-    game.genre = LocalGenres(LimitedText(Field(row, "genre"), 256), true);
+    game.genre = LocalGenres(LimitedText(Field(row, "genre"), 256), Language::Portuguese);
     game.description = LimitedText(Field(row, "description"), 4096);
     game.publisher = LimitedText(Field(row, "publisher"), 256);
     game.icon = PublicMedia(Field(row, "cover"), true);
@@ -227,9 +227,9 @@ MetadataTable ReadLocalCatalog() {
 
 // Not chosen by who asks: work begun before a change of language would bring the other
 // one back, again and again.
-std::atomic<bool> g_portuguese{false};
+std::atomic<Language> g_language{Language::English};
 
-// The optional catalog, only in Portuguese; null in English.
+// The optional catalog, only in Portuguese; null in the others.
 std::shared_ptr<const MetadataTable> LocalCatalog(bool portuguese) {
     static std::mutex mtx;
     static std::shared_ptr<const MetadataTable> table;
@@ -241,16 +241,18 @@ std::shared_ptr<const MetadataTable> LocalCatalog(bool portuguese) {
 
 }
 
-void SetMetadataLanguage(bool portuguese) { g_portuguese.store(portuguese); }
+Language LanguageOf(const std::string &code) { return code == "pt-BR" ? Language::Portuguese : code == "es" ? Language::Spanish : Language::English; }
+const char *ShortCode(Language language) { return language == Language::Portuguese ? "pt" : language == Language::Spanish ? "es" : "en"; }
 
-bool PortugueseMetadata() { return g_portuguese.load(); }
+void SetMetadataLanguage(Language language) { g_language.store(language); }
+Language MetadataLanguage() { return g_language.load(); }
 const char *UserMetadataPath() { return kPortugueseCatalog; }
 
 std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id, bool images) {
     if(id == 0) return nullptr;
-    const bool portuguese = g_portuguese.load();
-    GameMetadata game = FromSnapshot(id, portuguese, images);
-    if(const auto local = LocalCatalog(portuguese)) {
+    const Language language = g_language.load();
+    GameMetadata game = FromSnapshot(id, language, images);
+    if(const auto local = LocalCatalog(language == Language::Portuguese)) {
         if(const auto mine = local->find(id); mine != local->end()) MergeUserMetadata(game, mine->second);
     }
     return Empty(game) ? nullptr : std::make_shared<const GameMetadata>(std::move(game));

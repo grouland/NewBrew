@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -31,7 +32,7 @@ struct Config {
     std::vector<CatalogSource> ports;   // "Ports" catalogs
     // "Homebrew" catalogs. The Homebrew App Store is the only store the app brings.
     std::vector<CatalogSource> homebrew = {{"Homebrew App Store", kHomebrewStore}};
-    std::string language;           // "" = system, "en-US", "pt-BR"
+    std::string language;           // "" = system, "en-US", "pt-BR", "es"
 
     // Install options
     bool install_to_nand  = false;  // false = SD card (default)
@@ -41,6 +42,9 @@ struct Config {
     bool beta_updates = false; // pre-releases count as new versions too
 
     bool side_menu = false;    // the tabs on the left, instead of on the top
+
+    // Updates the user does not want to hear about: what is installed, and up to which version.
+    std::map<std::string, std::string> ignored_updates;
 
     std::string discover;  // what Discover shows: "" = everything, "games", "ports", "homebrew"
 

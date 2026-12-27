@@ -98,9 +98,9 @@ void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 r
     c.Focus(b.x, b.y, b.w, b.h, radius);
 }
 
-void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text) {
-    c.RoundRect(x + 8, y + 8, c.Width(text, kSmall) + 24, 40, 20, {13, 13, 15, 205});
-    c.Text(x + 20, y + 9, text, kSmall, kText);
+void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text, bool light) {
+    c.RoundRect(x + 8, y + 8, c.Width(text, kSmall) + 24, 40, 20, light ? kText : Color{13, 13, 15, 205});
+    c.Text(x + 20, y + 9, text, kSmall, light ? kOnLight : kText);
 }
 
 void Dialog::Ask(std::string title, std::string text, std::vector<std::string> options, std::function<void(s32)> answer) {

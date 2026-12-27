@@ -71,7 +71,7 @@ struct RangeHeaderControl {
     bool          rejected = false;  // another one was sent, or the whole file
     bool          page     = false;  // what was sent is a web page: a login of the network, a limit
     long          code     = 0;
-    std::uint64_t whole    = 0;      // size of the file, when a 416 tells it
+    std::uint64_t whole    = 0;      // size of the file, when the answer tells it
 };
 
 size_t RangeHeaderCallback(char *buffer, size_t size, size_t nitems, void *userdata) {
@@ -98,6 +98,7 @@ size_t RangeHeaderCallback(char *buffer, size_t size, size_t nitems, void *userd
         const std::size_t slash = line.find('/');
         if(slash != std::string::npos) c.whole = std::strtoull(line.c_str() + slash + 1, nullptr, 10);
     } else if(c.code == 206) {
+        if(const std::size_t slash = line.find('/'); slash != std::string::npos) c.whole = std::strtoull(line.c_str() + slash + 1, nullptr, 10);
         const std::size_t digit = line.find_first_of("0123456789");
         if(digit != std::string::npos && std::strtoull(line.c_str() + digit, nullptr, 10) != c.start) {
             c.rejected = true;
@@ -227,6 +228,11 @@ void SetLargeReads(bool on) { g_large_reads.store(on); }
 void SetLogins(std::vector<Login> logins) {
     std::lock_guard<std::mutex> lk(g_logins_mtx);
     g_logins = std::move(logins);
+}
+
+bool MayPass(Problem why, long status_code) {
+    if(why == Problem::Network || why == Problem::NoHost) return true;
+    return why == Problem::Server && (status_code >= 500 || status_code == 429 || status_code == 408);
 }
 
 HttpResponse Get(const std::string &url, const HttpOptions &opts) {
@@ -550,6 +556,7 @@ StreamResult HttpStreamRange(const std::string &url,
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &res.status_code);
 
     res.bytes = ctrl.received;
+    res.whole = header_ctrl.whole;
 
     if(ctrl.write_failed) {
         res.error = "write callback aborted";

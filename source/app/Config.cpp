@@ -192,6 +192,8 @@ Config Config::Load() {
             c.beta_updates = j["beta_updates"].get<bool>();
         if(j.contains("side_menu") && j["side_menu"].is_boolean())
             c.side_menu = j["side_menu"].get<bool>();
+        if(j.contains("ignored_updates") && j["ignored_updates"].is_object())
+            for(const auto &[key, version] : j["ignored_updates"].items()) if(version.is_string()) c.ignored_updates[key] = version.get<std::string>();
         c.discover = TextField(j, "discover");
         if(j.contains("language") && j["language"].is_string())
             c.language = j["language"].get<std::string>();
@@ -219,6 +221,7 @@ bool Config::Save() const {
     j["side_menu"]       = side_menu;
     j["language"]        = language;
     if(!discover.empty()) j["discover"] = discover;
+    if(!ignored_updates.empty()) j["ignored_updates"] = ignored_updates;
 
     return WriteWhole(Path(), j.dump(2, ' ', false, json::error_handler_t::replace));
 }

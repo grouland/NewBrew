@@ -8,7 +8,9 @@
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
+#include <app/Version.hpp>
 #include <install/NcmWrapper.hpp>
+#include <ui/UpdateStore.hpp>
 
 namespace pinx::ui {
 
@@ -82,7 +84,7 @@ void DetailsTab::Open(const EntryRef &entry) {
     screenshots_.clear();
     metadata_.reset();
     presentation_.reset();
-    metadata_lookup_.Start(entry_->title_id, sv_.config->language == "pt-BR");
+    metadata_lookup_.Start(entry_->title_id, pinx::catalog::LanguageOf(sv_.config->language));
     update_count_ = MakeRows(Choice::Updates).size();
     FixFocus();
 }
@@ -197,6 +199,14 @@ DetailsTab::Action DetailsTab::GetAction() const {
             return {tr("state.retry"), ButtonStyle::Primary, Action::Queue};
         default: break;
     }
+    if(const auto *u = sv_.updates->For(*entry_)) {
+        const TransferRef now = sv_.queue->Find(u->item->url);
+        if(!now || !now->Pending()) return {trf("details.update_to", {u->to}), ButtonStyle::Primary, Action::Update};
+        if(now->state == Transfer::State::Waiting) return {tr("details.see_queue"), ButtonStyle::Secondary, Action::SeeDownloads};
+        return {trf(now->install || now->stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(now->Percent())}),
+                ButtonStyle::Secondary, Action::SeeDownloads};
+    }
+    if(sv_.updates->Installed(*entry_)) return {tr("details.again"), ButtonStyle::Secondary, Action::Queue};
     return {tr(entry_->is_installable ? "details.install" : "details.download"), ButtonStyle::Primary, Action::Queue};
 }
 
@@ -212,6 +222,7 @@ void DetailsTab::Act() {
             }
             break;
         }
+        case Action::Update: if(const auto *u = sv_.updates->For(*entry_)) Queue(u->item); break;
         case Action::SeeDownloads: sv_.shell->GoTo(Tab::Downloads); break;
         default: break;
     }
@@ -220,6 +231,17 @@ void DetailsTab::Act() {
 void DetailsTab::Queue(const EntryRef &e) {
     if(e->url.empty() || Locked(sv_.queue->Find(e->url))) return;
     sv_.shell->Toast(sv_.queue->Add(e) ? trf("dl.toast", {e->name}) : tr("details.bad_name"));
+}
+
+std::pair<const char *, const std::string &> DetailsTab::Notes() const {
+    return entry_->changes.empty() ? std::pair<const char *, const std::string &>{"details.notes", entry_->notes}
+                                   : std::pair<const char *, const std::string &>{"details.changes", entry_->changes};
+}
+
+bool DetailsTab::IsHere(const Entry &update) const {
+    const Title *title = sv_.updates->Installed(*entry_);
+    const auto number = pinx::app::PackageNumber(Unescape(update.filename), update.version);
+    return title && title->number && number && *number > 0 && *number <= *title->number;
 }
 
 bool DetailsTab::HasAddOns() const {
@@ -436,7 +458,7 @@ Hints DetailsTab::GetHints() const {
     Hints h;
     const Action a = GetAction();
     if(focus_ != Focus::Action) h.push_back({glyph::A, tr(focus_ == Focus::Dlcs ? "details.dlcs" : "details.updates")});
-    else if(a.what != Action::None) h.push_back({glyph::A, a.what == Action::Queue ? a.label : tr("nav.downloads")});
+    else if(a.what != Action::None) h.push_back({glyph::A, a.what == Action::SeeDownloads ? tr("nav.downloads") : a.label});
     if(!screenshots_.empty()) h.push_back({glyph::X, tr("details.screenshots")});
     if(cut_) h.push_back({glyph::Y, tr("hints.read")});
     h.push_back({glyph::B, tr("hints.back")});
@@ -488,9 +510,12 @@ void DetailsTab::Draw(Canvas &c) {
         const std::string name = sv_.catalog->CatalogName(o->source, o->catalog);
         if((", " + from + ", ").find(", " + name + ", ") == std::string::npos) from += (from.empty() ? "" : ", ") + name;
     }
+    std::string version = OfOptions(e, [](const Entry &o) { return o.version; });
+    if(const Title *here = sv_.updates->Installed(*entry_); here && !here->entry->version.empty())
+        version = version.empty() ? here->entry->version : trf("details.version_here", {version, here->entry->version});
     const std::pair<const char *, std::string> facts[] = {
         {"list.genre", e.genre}, {"details.publisher", e.publisher}, {"details.origin", e.ported_from},
-        {"list.region", e.region}, {"details.release", FormatDate(e.release_date)}, {"details.version", OfOptions(e, [](const Entry &o) { return o.version; })},
+        {"list.region", e.region}, {"details.release", FormatDate(e.release_date)}, {"details.version", version},
         {"details.size", OfOptions(e, SizeText)},
         {"details.format", OfOptions(e, [](const Entry &o) { return Upper(o.format); })}, {"details.catalogs", from}};
     s32 n = 0;
@@ -504,17 +529,18 @@ void DetailsTab::Draw(Canvas &c) {
     }
     y += (n + 1) / 2 * 44 + 24;
 
-    const s32 notes_h = e.notes.empty() ? 0 : 20 + 37 * 4;
+    const auto [notes_name, notes] = Notes();
+    const s32 notes_h = notes.empty() ? 0 : 20 + 37 * 4;
     const std::size_t lines = static_cast<std::size_t>(std::max(1, (TextEnd() - y - notes_h) / 41));
     const std::string &desc = e.description.empty() ? tr("details.no_description") : e.description;
     cut_ = title_cut || c.Wrap(desc, kBody, TextW(), lines).cut;
     const Canvas::Layer rise = Rise(c, opened_, 7);
     y += 41 * c.TextWrap(kTextX, y, TextW(), lines, desc, kBody, e.description.empty() ? kText2 : kText);
-    if(!e.notes.empty()) {
+    if(!notes.empty()) {
         y += 20;
-        c.Text(kTextX, y, tr("details.notes"), kSmall, kText3);
-        cut_ = cut_ || c.Wrap(e.notes, kSmall, TextW(), 3).cut;
-        c.TextWrap(kTextX, y + 37, TextW(), 3, e.notes, kSmall, kText2);
+        c.Text(kTextX, y, tr(notes_name), kSmall, kText3);
+        cut_ = cut_ || c.Wrap(notes, kSmall, TextW(), 3).cut;
+        c.TextWrap(kTextX, y + 37, TextW(), 3, notes, kSmall, kText2);
     }
 }
 
@@ -551,6 +577,7 @@ void DetailsTab::DrawPicker(Canvas &c) {
             case Transfer::State::Failed: state = tr("state.retry"); break;
             default: break;
         }
+        else if(picker.kind == Choice::Updates && IsHere(o)) state = tr("badge.installed");
         const std::string bytes = o.size ? SizeText(o) : tr("list.unknown");
         const auto name = sources ? sv_.catalog->CatalogName(o.source, o.catalog) : o.name;
         const auto info = JoinDot({trf("pick.region", {o.region.empty() ? tr("list.unknown") : o.region}),
@@ -578,7 +605,8 @@ void DetailsTab::DrawPicker(Canvas &c) {
 
 std::string DetailsTab::FullText() const {
     std::string t = Presentation().description;
-    if(!entry_->notes.empty()) t += (t.empty() ? "" : "\n\n") + tr("details.notes") + "\n" + entry_->notes;
+    for(const auto &[name, text] : {std::pair<const char *, const std::string &>{"details.changes", entry_->changes}, {"details.notes", entry_->notes}})
+        if(!text.empty()) t += (t.empty() ? "" : "\n\n") + tr(name) + "\n" + text;
     return t;
 }
 

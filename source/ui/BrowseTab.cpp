@@ -6,6 +6,7 @@
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
+#include <ui/UpdateStore.hpp>
 
 namespace pinx::ui {
 
@@ -246,7 +247,9 @@ void BrowseTab::Draw(Canvas &c) {
             const TransferRef t = sv_.queue->Find(e);
             const std::string badge = !t ? "" : t->Pending() ? tr("badge.queued")
                 : t->state == Transfer::State::Done ? tr(t->Installed() ? "badge.installed" : "badge.downloaded") : "";
+            const auto here = sv_.updates->Of(e);
             if(!badge.empty()) DrawBadge(c, cx, cy, badge);
+            else if(here != UpdateStore::Here::No) DrawBadge(c, cx, cy, tr(here == UpdateStore::Here::Outdated ? "badge.update" : "badge.installed"), here == UpdateStore::Here::Outdated);
         }
         if(on) c.TextSlide(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
         else c.TextFit(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);

@@ -75,20 +75,10 @@ class PlainNca {
         const std::vector<NczSectionEntry> &sections_;
 };
 
-struct RomFsHeader {
-    std::uint64_t header_size;
-    std::uint64_t dir_hash_offset, dir_hash_size, dir_offset, dir_size;
-    std::uint64_t file_hash_offset, file_hash_size, file_offset, file_size;
-    std::uint64_t data_offset;
-
-    bool Valid() const {
-        return header_size == sizeof(RomFsHeader) && data_offset == 0x200 &&
-               dir_offset == dir_hash_offset + dir_hash_size && file_hash_offset == dir_offset + dir_size &&
-               file_offset == file_hash_offset + file_hash_size &&
-               dir_size >= 24 && dir_size <= kMaxTable && file_size > 0 && file_size <= kMaxTable;
-    }
-};
-static_assert(sizeof(RomFsHeader) == 0x50);
+bool Valid(const RomFsHeader &h) {
+    return h.header_size == sizeof(h) && h.data == 0x200 && h.dirs == h.dir_hash + h.dir_hash_size && h.file_hash == h.dirs + h.dirs_size &&
+           h.files == h.file_hash + h.file_hash_size && h.dirs_size >= 24 && h.dirs_size <= kMaxTable && h.files_size > 0 && h.files_size <= kMaxTable;
+}
 
 struct PortFile {
     std::string   path;  // "switch/game/game.nro"
@@ -109,7 +99,7 @@ std::uint64_t FindRomFs(PlainNca &nca, const std::vector<NczSectionEntry> &secti
             if(!nca.Read(at, buf.data(), n)) break;
             for(std::size_t i = 0; i + sizeof(h) <= n; i += 0x200) {
                 std::memcpy(&h, buf.data() + i, sizeof(h));
-                if(h.Valid() && h.file_offset + h.file_size <= s.offset + s.size - (at + i)) return at + i;
+                if(Valid(h) && h.files + h.files_size <= s.offset + s.size - (at + i)) return at + i;
             }
             at += n;
         }
@@ -119,8 +109,8 @@ std::uint64_t FindRomFs(PlainNca &nca, const std::vector<NczSectionEntry> &secti
 
 // Lists the RomFS. False if it makes no sense.
 bool ListFiles(PlainNca &nca, std::uint64_t romfs, const RomFsHeader &h, std::vector<PortFile> &out) {
-    std::vector<std::uint8_t> dirs(static_cast<std::size_t>(h.dir_size)), files(static_cast<std::size_t>(h.file_size));
-    if(!nca.Read(romfs + h.dir_offset, dirs.data(), dirs.size()) || !nca.Read(romfs + h.file_offset, files.data(), files.size())) return false;
+    std::vector<std::uint8_t> dirs(static_cast<std::size_t>(h.dirs_size)), files(static_cast<std::size_t>(h.files_size));
+    if(!nca.Read(romfs + h.dirs, dirs.data(), dirs.size()) || !nca.Read(romfs + h.files, files.data(), files.size())) return false;
 
     const auto u32 = [](const std::vector<std::uint8_t> &t, std::size_t at) { std::uint32_t v; std::memcpy(&v, t.data() + at, 4); return v; };
     const auto u64 = [](const std::vector<std::uint8_t> &t, std::size_t at) { std::uint64_t v; std::memcpy(&v, t.data() + at, 8); return v; };
@@ -143,8 +133,8 @@ bool ListFiles(PlainNca &nca, std::uint64_t romfs, const RomFsHeader &h, std::ve
         for(std::uint32_t f = u32(dirs, dir + 12); f != kNone; f = u32(files, f + 4)) {
             if(left-- == 0 || !name(files, f, 32, part)) return false;
             PortFile file{path + part, u64(files, f + 8), u64(files, f + 16)};
-            if(file.at > h.dir_hash_offset || file.size > h.dir_hash_offset - file.at) return false;
-            file.at += romfs + h.data_offset;
+            if(file.at > h.dir_hash || file.size > h.dir_hash - file.at) return false;
+            file.at += romfs + h.data;
             out.push_back(std::move(file));
         }
         for(std::uint32_t d = u32(dirs, dir + 8); d != kNone; d = u32(dirs, d + 4)) {

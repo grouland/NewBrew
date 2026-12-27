@@ -61,7 +61,8 @@
     "badge": {
         "queued": "Queued",
         "installed": "Installed",
-        "downloaded": "Downloaded"
+        "downloaded": "Downloaded",
+        "update": "Update"
     },
     "state": {
         "empty_title": "Nothing here",
@@ -126,7 +127,11 @@
         "screenshot_unavailable": "Screenshot unavailable",
         "screenshot_source": "Images from {0}",
         "screenshot_change": "Change screenshot",
-        "bad_name": "The store does not give a valid file name."
+        "bad_name": "The store does not give a valid file name.",
+        "update_to": "Update to {0}",
+        "again": "Install again",
+        "changes": "What's new",
+        "version_here": "{0} · installed: {1}"
     },
     "dl": {
         "active_one": "1 active",
@@ -195,7 +200,10 @@
         "dequeue": "Take out of the queue",
         "toast_failed": "Failed: {0}",
         "remove": "Remove from the list",
-        "close": "Close"
+        "close": "Close",
+        "put_first": "Move to the front of the queue",
+        "screen_off": "Turn the screen off",
+        "screen_off_help": "Any button turns it back on"
     },
     "settings": {
         "language_help": "Changes the texts of the app right away.",
@@ -273,7 +281,12 @@
         "about_text": "A client of stores and catalogs for the Nintendo Switch.",
         "about_license": "Free software, under the GPL-3.0 license. Source code at:",
         "version": "Version {0}",
-        "homebrew_catalog": "Stores of the Homebrew tab"
+        "homebrew_catalog": "Stores of the Homebrew tab",
+        "ignored": "Ignored updates",
+        "ignored_help": "Tells you again about the versions you chose to ignore",
+        "ignored_back": "You will hear about all of them again.",
+        "lang_es": "Español",
+        "lang_es_help": "Textos en español"
     },
     "notice": {
         "text": "NewBrew does not support piracy and hosts no games: it is only a launcher. The only store it brings is the Homebrew App Store, with free programs from the community, and it can be disabled. Those you add belong to third parties, and using them is your decision and responsibility.",
@@ -324,7 +337,7 @@
         "removing": "Uninstalling...",
         "removed": "Uninstalled: {0}",
         "remove_failed": "Not uninstalled: error {0}",
-        "wait": "Wait for the current uninstall.",
+        "wait": "Wait for what is being done.",
         "running": "NewBrew is open in the place of this game. Open it from another one.",
         "installing": "Wait for the current install.",
         "empty_title": "Nothing installed",
@@ -349,7 +362,12 @@
         "folder_left": "Its folder is still on the card: error {0}",
         "shortcut_removed": "HOME Menu shortcut erased",
         "shortcut_left": "Its shortcut is still in the HOME Menu: error {0}",
-        "shortcut_running": "Its shortcut is still in the HOME Menu: NewBrew was opened from it"
+        "shortcut_running": "Its shortcut is still in the HOME Menu: NewBrew was opened from it",
+        "link": "Add a shortcut to the HOME Menu",
+        "linking": "Adding the shortcut of {0}...",
+        "linked": "{0} is in the HOME Menu",
+        "link_there": "{0} already has a shortcut in the HOME Menu",
+        "link_failed": "The shortcut of {0} was not added"
     },
     "update": {
         "text": "Downloads the newest NewBrew straight from GitHub and replaces the app.",
@@ -449,5 +467,32 @@
         "invalid": "faulty index",
         "locked": "encrypted index",
         "page": "not an index"
+    },
+    "updates": {
+        "title": "Updates available",
+        "found": "{0} updates available",
+        "found_one": "1 update available",
+        "short": "{0} updates",
+        "short_one": "1 update",
+        "why": "New versions in your stores",
+        "where": "See them in Discover or Installed.",
+        "all": "Update all",
+        "update": "Update",
+        "list": "See the list",
+        "see": "See downloads",
+        "more": "and {0} more",
+        "size": "{0} to download",
+        "running": "{0} in progress",
+        "on_the_way": "Updating...",
+        "on_the_way_text": "You can keep using the app",
+        "started": "{0} updates queued",
+        "started_one": "1 update queued",
+        "done": "Everything is up to date",
+        "ignore": "Ignore this version",
+        "ignored": "Ignored. Undo it in Settings, Downloads",
+        "space_title": "There may not be enough space",
+        "space_text": "The updates add up to {0}, and there is {1} free on: {2}.",
+        "anyway": "Update anyway",
+        "title_one": "Update available"
     }
 }

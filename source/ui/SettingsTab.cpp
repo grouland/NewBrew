@@ -5,6 +5,7 @@
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
 #include <install/NcmWrapper.hpp>
+#include <ui/UpdateStore.hpp>
 
 namespace pinx::ui {
 
@@ -96,6 +97,12 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
         }
         out.push_back({Kind::Switch, tr("settings.delete_after"), tr("settings.delete_after_help"), "", cfg.delete_after_install,
                        [this] { sv_.config->delete_after_install = !sv_.config->delete_after_install; Save(); }});
+        // Only while there is something to undo.
+        if(const std::size_t n = cfg.ignored_updates.size(); n > 0)
+            out.push_back({Kind::Link, tr("settings.ignored"), tr("settings.ignored_help"), std::to_string(n), false, [this] {
+                sv_.shell->Toast(tr(sv_.updates->ForgetIgnored() ? "settings.ignored_back" : "settings.save_failed"));
+                option_ = std::max(0, option_ - 1);
+            }});
     } else if(section_ == Themes) {
         for(const bool side : {false, true})
             out.push_back({Kind::Choice, tr(side ? "settings.menu_side" : "settings.menu_titles"), tr(side ? "settings.menu_side_help" : "settings.menu_titles_help"), "", cfg.side_menu == side,
@@ -107,11 +114,8 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
         out.push_back({Kind::Switch, tr("update.beta"), tr("update.beta_help"), "", cfg.beta_updates,
                        [this] { sv_.config->beta_updates = !sv_.config->beta_updates; Save(); }});
     } else if(section_ == Language) {
-        for(const char *lang : {"pt-BR", "en-US"}) {
-            const bool pt = lang[0] == 'p';
-            out.push_back({Kind::Choice, tr(pt ? "settings.lang_ptbr" : "settings.lang_en"), tr(pt ? "settings.lang_ptbr_help" : "settings.lang_en_help"), "", cfg.language == lang,
-                           [this, l = std::string(lang)] { SetLanguage(l); }});
-        }
+        for(const auto &[lang, text] : {std::pair<std::string, std::string>{"pt-BR", "settings.lang_ptbr"}, {"en-US", "settings.lang_en"}, {"es", "settings.lang_es"}})
+            out.push_back({Kind::Choice, tr(text), tr(text + "_help"), "", cfg.language == lang, [this, l = lang] { SetLanguage(l); }});
     }
     return out;
 }

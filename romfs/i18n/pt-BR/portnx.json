@@ -61,7 +61,8 @@
     "badge": {
         "queued": "Na fila",
         "installed": "Instalado",
-        "downloaded": "Baixado"
+        "downloaded": "Baixado",
+        "update": "Atualizar"
     },
     "state": {
         "empty_title": "Nada por aqui",
@@ -126,7 +127,11 @@
         "screenshot_unavailable": "Captura indisponível",
         "screenshot_source": "Imagens de {0}",
         "screenshot_change": "Trocar captura",
-        "bad_name": "A loja não informa um nome de arquivo válido."
+        "bad_name": "A loja não informa um nome de arquivo válido.",
+        "update_to": "Atualizar para {0}",
+        "again": "Instalar de novo",
+        "changes": "Novidades da versão",
+        "version_here": "{0} · instalada: {1}"
     },
     "dl": {
         "active_one": "1 ativo",
@@ -195,7 +200,10 @@
         "dequeue": "Tirar da fila",
         "toast_failed": "Falhou: {0}",
         "remove": "Tirar da lista",
-        "close": "Fechar"
+        "close": "Fechar",
+        "put_first": "Passar para a frente da fila",
+        "screen_off": "Apagar a tela",
+        "screen_off_help": "Qualquer botão acende"
     },
     "settings": {
         "language_help": "Muda os textos do app na hora.",
@@ -273,7 +281,12 @@
         "about_text": "Cliente de lojas e catálogos para o Nintendo Switch.",
         "about_license": "Software livre, sob a licença GPL-3.0. Código em:",
         "version": "Versão {0}",
-        "homebrew_catalog": "Lojas da aba Homebrews"
+        "homebrew_catalog": "Lojas da aba Homebrews",
+        "ignored": "Atualizações ignoradas",
+        "ignored_help": "Volta a avisar das versões que você escolheu ignorar",
+        "ignored_back": "Você volta a ser avisado de todas.",
+        "lang_es": "Español",
+        "lang_es_help": "Textos en español"
     },
     "notice": {
         "text": "O NewBrew não apoia a pirataria e não hospeda jogos: é só um launcher. A única loja que ele traz é a Homebrew App Store, de programas gratuitos da comunidade, e ela pode ser desativada. As que você cadastrar são de terceiros, e usá-las é decisão e responsabilidade sua.",
@@ -324,7 +337,7 @@
         "removing": "Desinstalando...",
         "removed": "Desinstalado: {0}",
         "remove_failed": "Não foi desinstalado: erro {0}",
-        "wait": "Espere a desinstalação em andamento.",
+        "wait": "Espere terminar o que está em andamento.",
         "running": "O NewBrew está aberto no lugar deste jogo. Abra-o por outro.",
         "installing": "Espere a instalação em andamento.",
         "empty_title": "Nada instalado",
@@ -349,7 +362,12 @@
         "folder_left": "A pasta dele ficou no cartão: erro {0}",
         "shortcut_removed": "Atalho da tela inicial apagado",
         "shortcut_left": "O atalho ficou na tela inicial: erro {0}",
-        "shortcut_running": "O atalho ficou na tela inicial: o NewBrew foi aberto por ele"
+        "shortcut_running": "O atalho ficou na tela inicial: o NewBrew foi aberto por ele",
+        "link": "Criar atalho na tela inicial",
+        "linking": "Criando o atalho de {0}...",
+        "linked": "{0} está na tela inicial",
+        "link_there": "{0} já tem um atalho na tela inicial",
+        "link_failed": "O atalho de {0} não foi criado"
     },
     "update": {
         "text": "Baixa a versão mais nova do NewBrew direto do GitHub e troca o app.",
@@ -449,5 +467,32 @@
         "invalid": "índice com erro",
         "locked": "índice criptografado",
         "page": "não é um índice"
+    },
+    "updates": {
+        "title": "Atualizações disponíveis",
+        "found": "{0} atualizações disponíveis",
+        "found_one": "1 atualização disponível",
+        "short": "{0} atualizações",
+        "short_one": "1 atualização",
+        "why": "Versões novas nas suas lojas",
+        "where": "Veja em Descobrir ou em Instalados.",
+        "all": "Atualizar tudo",
+        "update": "Atualizar",
+        "list": "Ver lista",
+        "see": "Ver downloads",
+        "more": "e mais {0}",
+        "size": "{0} para baixar",
+        "running": "{0} em andamento",
+        "on_the_way": "Atualizando...",
+        "on_the_way_text": "Você pode continuar usando o app",
+        "started": "{0} atualizações na fila",
+        "started_one": "1 atualização na fila",
+        "done": "Tudo atualizado",
+        "ignore": "Ignorar esta versão",
+        "ignored": "Ignorada. Desfaça em Ajustes, Downloads",
+        "space_title": "Pode faltar espaço",
+        "space_text": "As atualizações somam {0}, e há {1} livres em: {2}.",
+        "anyway": "Atualizar mesmo assim",
+        "title_one": "Atualização disponível"
     }
 }

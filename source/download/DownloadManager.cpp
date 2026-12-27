@@ -1,5 +1,7 @@
 #include <download/DownloadManager.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 
@@ -10,6 +12,12 @@
 namespace pinx::download {
 
 using app::Problem;
+
+namespace {
+
+constexpr int kMaxRetries = 3, kRetryBaseMs = 1500;
+
+}
 
 DownloadManager::~DownloadManager() {
     shutdown();
@@ -115,15 +123,26 @@ void DownloadManager::run(Request req) {
         done.store(existing_part_size);
         total.store(existing_part_size);
     } else {
-        dr = net::Download(
-            req.url, part, opts,
-            [this](const net::DownloadProgress &p) {
-                done.store(p.downloaded);
-                if(p.total > 0) {
-                    total.store(p.total);
-                }
-            },
-            [this]() { return cancel_flag.load(); });
+        std::uint64_t most = existing_part_size;
+        for(int attempt = 0;;) {
+            dr = net::Download(
+                req.url, part, opts,
+                [this](const net::DownloadProgress &p) {
+                    done.store(p.downloaded);
+                    if(p.total > 0) {
+                        total.store(p.total);
+                    }
+                },
+                [this]() { return cancel_flag.load(); });
+            if(dr.success || cancel_flag.load() || !net::MayPass(dr.problem, dr.status_code)) break;
+            // Each new try goes on from what arrived. While something does, they start over.
+            if(dr.bytes > most) attempt = 0;
+            else if(++attempt > kMaxRetries) break;
+            most = std::max(most, dr.bytes);
+            for(int ms = kRetryBaseMs << std::max(0, attempt - 1); ms > 0 && !cancel_flag.load(); ms -= 100)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if(cancel_flag.load()) break;
+        }
     }
 
     // The part stays, to continue later.

@@ -5,7 +5,7 @@
 
 namespace pinx::i18n {
 
-// Load strings for the given language code ("en-US", "pt-BR", or "" = system/en-US).
+// Load strings for the given language code ("en-US", "pt-BR", "es", or "" = system/en-US).
 // Call once at startup and again whenever the user changes language.
 void Init(const std::string &lang_code);
 

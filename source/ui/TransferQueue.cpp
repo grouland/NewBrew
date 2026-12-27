@@ -52,9 +52,6 @@ void KeepPartOf(const Entry &e) {
     std::ofstream(OriginPath(e.filename), std::ios::trunc) << e.url << "\n" << Edition(e);
 }
 
-// Updates and DLC share the upper part of the ID with their game.
-std::uint64_t BaseTitle(std::uint64_t id) { return id & ~0x1FFFULL; }
-
 // Without an installer, a package becomes a file the emulator can list.
 pinx::install::InstallConfig ConfigFor(const Transfer &t) {
     pinx::install::InstallConfig c;
@@ -82,6 +79,18 @@ pinx::install::InstallConfig ConfigFor(const Transfer &t) {
 // packages that failed, which may have a good part of them in the console.
 bool Lasts(const Transfer &t) { return t.Pending() || (t.install && t.state == Transfer::State::Failed); }
 
+// Something small is there in less time than its directory takes to be asked for.
+constexpr std::uint64_t kLiveFrom = 16ull * 1024 * 1024;
+
+// A zip that may be unpacked while it arrives. What already has a part of the file goes on
+// with it, and a checksum of the whole file needs the file.
+bool MayStream(const Entry &e) {
+    if(e.format != "zip" || !e.sha256.empty() || e.size < kLiveFrom) return false;
+    struct stat st{};
+    bool known = false;
+    return stat((kFolder + e.filename + ".part").c_str(), &st) != 0 || st.st_size <= 0 || !SameOrigin(e, known);
+}
+
 // Bytes of the complete file of |e|, when it is there and only needs installing.
 std::uint64_t ReadyArchive(const Entry &e) {
     struct stat st{};
@@ -95,7 +104,7 @@ std::uint64_t ReadyArchive(const Entry &e) {
 }
 
 std::vector<Transfer::Step> Transfer::Steps() const {
-    if(install) return {Step::Stream};
+    if(install || live) return {Step::Stream};
     std::vector<Step> out{Step::Download};
     if(!pinx::install::ArchiveInstaller::Handles(entry->filename)) return out;
     if(entry->format != "nro") out.push_back(Step::Extract);
@@ -105,7 +114,7 @@ std::vector<Transfer::Step> Transfer::Steps() const {
 }
 
 Transfer::Step Transfer::Current() const {
-    if(install) return Step::Stream;
+    if(install || live) return Step::Stream;
     switch(stage) {
         case Stage::Unpacking:  return entry->format == "nro" ? Step::Install : Step::Extract;
         case Stage::Installing: return Step::Install;
@@ -161,7 +170,7 @@ void TransferQueue::Cancel(const TransferRef &t, bool delete_file) {
         t->cancel_requested = true;
         t->delete_on_cancel = delete_file;
         if(t->install) installer_->cancel();
-        else if(t->stage <= Stage::Verifying) downloader_->cancel();
+        else if(!t->live && t->stage <= Stage::Verifying) downloader_->cancel();
         else archives_.cancel();
     }
 }
@@ -178,6 +187,23 @@ bool TransferQueue::Retry(const TransferRef &t) {
     if(!Add(t->entry)) return false;
     items_.back()->to_nand = nand;  // where the first part already is
     return true;
+}
+
+void TransferQueue::Move(const TransferRef &t, int by) {
+    const s32 n = static_cast<s32>(items_.size()), at = static_cast<s32>(std::find(items_.begin(), items_.end(), t) - items_.begin());
+    if(at == n || t->state != Transfer::State::Waiting) return;
+    for(s32 i = at + by; i >= 0 && i < n; i += by) {
+        if(items_[i]->state != Transfer::State::Waiting) continue;
+        std::swap(items_[i], items_[at]);
+        return;
+    }
+}
+
+void TransferQueue::PutFirst(const TransferRef &t) {
+    const auto at = std::find(items_.begin(), items_.end(), t);
+    if(at == items_.end() || t->state != Transfer::State::Waiting) return;
+    const auto first = std::find_if(items_.begin(), at, [](const TransferRef &o) { return o->state == Transfer::State::Waiting; });
+    std::rotate(first, at, at + 1);
 }
 
 void TransferQueue::CancelAll() {
@@ -337,7 +363,17 @@ void TransferQueue::StartNext(Lane &lane, bool install) {
         if(e.headers) req.http_opts.extra_headers = *e.headers;
         req.install_config                 = ConfigFor(*t);
         if(!installer_->start(req)) return;  // still closing: tried again next frame
-    } else if((ready = ReadyArchive(e)) == 0) {
+    } else if((ready = ReadyArchive(e)) == 0 && !t->no_live && config_->delete_after_install && MayStream(e)) {
+        mkdir(kFolder.c_str(), 0777);
+        pinx::install::ArchiveInstaller::Request req;
+        req.path    = kFolder + e.filename;
+        req.url     = e.url;
+        req.edition = Edition(e);
+        req.http.connect_timeout_ms = 15000;
+        if(e.headers) req.http.extra_headers = *e.headers;
+        if(!archives_.start(req)) return;
+        t->live = true;
+    } else if(ready == 0) {
         mkdir(kFolder.c_str(), 0777);
         pinx::download::DownloadManager::Request req;
         req.url             = e.url;
@@ -399,6 +435,7 @@ void TransferQueue::PollInstall(Lane &lane) {
 
 void TransferQueue::PollDownload(Lane &lane) {
     Transfer &t = *lane.item;
+    if(t.live) { PollLive(lane); return; }
     if(t.stage >= Stage::WaitingInstall) { PollArchive(lane); return; }
 
     const auto s = downloader_->snapshot();
@@ -424,6 +461,48 @@ void TransferQueue::PollDownload(Lane &lane) {
     }
     if(s.state == DState::Verifying) SetStage(lane, Stage::Verifying);
     if(t.Moving()) Measure(lane);
+}
+
+void TransferQueue::PollLive(Lane &lane) {
+    Transfer &t = *lane.item;
+    const std::string path = kFolder + t.entry->filename;
+    const auto s = archives_.snapshot();
+    t.done  = s.done;
+    t.total = s.total;
+    switch(s.state) {
+        case AState::Ready:
+            // From here on it writes where something may be being removed.
+            if(hold_) return;
+            SetStage(lane, Stage::Installing);
+            archives_.Place();
+            return;
+        case AState::Done:
+            t.processed = true;
+            t.where     = s.where;
+            Finish(lane, Transfer::State::Done);
+            return;
+        case AState::Unfit:
+            // It goes back to the line, to be saved first.
+            archives_.ForgetStream(path);
+            t.live    = false;
+            t.no_live = true;
+            t.done = t.total = 0;
+            t.state = Transfer::State::Waiting;
+            lane = Lane{};
+            return;
+        case AState::Failed:
+            t.error   = s.error;
+            t.problem = s.problem;
+            if(s.problem == Problem::Damaged) archives_.ForgetStream(path);
+            t.kept = pinx::install::ArchiveInstaller::Streamed(path) > 0;
+            Finish(lane, Transfer::State::Failed);
+            return;
+        case AState::Canceled:
+            Finish(lane, Transfer::State::Canceled);
+            return;
+        default: break;
+    }
+    if(t.stage == Stage::Transferring) Measure(lane);
 }
 
 void TransferQueue::PollArchive(Lane &lane) {
@@ -479,7 +558,14 @@ std::vector<SavedFile> TransferQueue::SavedFiles() const {
     while(const dirent *d = readdir(dir)) {
         SavedFile f{d->d_name, false, 0};
         struct stat st{};
-        if(f.name.ends_with(".url") || stat((kFolder + f.name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if(f.name.ends_with(".live")) {  // what it unpacked is in a folder beside it
+            f.partial = true;
+            f.name.resize(f.name.size() - 5);
+            f.size = pinx::install::ArchiveInstaller::Streamed(kFolder + f.name);
+            if(!lanes_[1].item || lanes_[1].item->entry->filename != f.name) out.push_back(std::move(f));
+            continue;
+        }
+        if(f.name.ends_with(".url") || f.name.ends_with(".live.bak") || f.name.ends_with(".live.tmp") || stat((kFolder + f.name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
         f.size = static_cast<std::uint64_t>(st.st_size);
         if(f.name.ends_with(".part")) { f.partial = true; f.name.resize(f.name.size() - 5); }
         if(!lanes_[1].item || lanes_[1].item->entry->filename != f.name) out.push_back(std::move(f));
@@ -498,6 +584,7 @@ bool TransferQueue::DeleteFile(const std::string &name) {
     }
     if(!ok) return false;
     std::remove(OriginPath(name).c_str());
+    archives_.ForgetStream(kFolder + name);
     // It may be downloaded again.
     std::erase_if(items_, [&](const TransferRef &t) {
         return t->state == Transfer::State::Done && !t->Installed() && t->entry->filename == name;
@@ -511,7 +598,7 @@ bool TransferQueue::Installing(std::uint64_t title_id) const {
     return std::any_of(lanes_.begin(), lanes_.end(), [&](const Lane &lane) {
         if(!lane.item || (!lane.item->install && lane.item->stage < Stage::Unpacking)) return false;
         const std::uint64_t id = lane.item->entry->match_id;
-        return id == 0 || BaseTitle(id) == BaseTitle(title_id);
+        return id == 0 || GameOf(id) == GameOf(title_id);
     });
 }
 
@@ -520,7 +607,7 @@ void TransferQueue::Forget(std::uint64_t title_id) {
         const std::uint64_t id = t->entry->match_id;
         // Without an ID it may be this one, unless it was only a homebrew.
         return t->state == Transfer::State::Done && t->Installed() &&
-               (id == 0 ? t->where.empty() : BaseTitle(id) == BaseTitle(title_id));
+               (id == 0 ? t->where.empty() : GameOf(id) == GameOf(title_id));
     });
 }
 

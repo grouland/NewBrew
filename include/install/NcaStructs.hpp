@@ -160,6 +160,18 @@ struct PackagedContentMetaHeader {
 
 static_assert(sizeof(PackagedContentMetaHeader) == 0x20, "PackagedContentMetaHeader must be 0x20");
 
+// -- RomFS --------------------------------------------------------------------
+
+struct RomFsHeader {
+    std::uint64_t header_size, dir_hash, dir_hash_size, dirs, dirs_size, file_hash, file_hash_size, files, files_size, data;
+};
+struct RomFsFile {
+    std::uint32_t parent, sibling;
+    std::uint64_t offset, size;
+    std::uint32_t next, name_size;
+};
+static_assert(sizeof(RomFsHeader) == 0x50 && sizeof(RomFsFile) == 0x20);
+
 // -- Utility ------------------------------------------------------------------
 
 inline std::uint64_t GetBaseTitleId(std::uint64_t title_id, std::uint8_t content_meta_type) {

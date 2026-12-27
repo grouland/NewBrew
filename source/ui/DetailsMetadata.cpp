@@ -10,6 +10,7 @@
 namespace pinx::ui {
 namespace {
 using pinx::catalog::GameMetadata;
+using pinx::catalog::Language;
 using Clock = std::chrono::steady_clock;
 using json = nlohmann::json;
 
@@ -72,13 +73,13 @@ GameMetadata Parse(const std::string &body, std::string_view id) {
 }
 }
 
-void DetailsMetadata::Start(std::uint64_t id, bool portuguese) {
+void DetailsMetadata::Start(std::uint64_t id, pinx::catalog::Language language) {
     Cancel();
     if((id >> 56) != 1) return;
     {
         std::lock_guard lock(mutex_);
         if(stopping_) return;
-        pending_ = Request{id, serial_.load(), portuguese};
+        pending_ = Request{id, serial_.load(), language};
     }
     if(!thread_.joinable()) thread_ = std::thread(&DetailsMetadata::Run, this);
     wake_.notify_one();
@@ -109,7 +110,7 @@ std::optional<DetailMetadataResult> DetailsMetadata::Take() {
 }
 
 void DetailsMetadata::Run() {
-    struct Cached { std::uint64_t id; bool portuguese; GameMetadata metadata; };
+    struct Cached { std::uint64_t id; pinx::catalog::Language language; GameMetadata metadata; };
     std::deque<Cached> cache;
     Clock::time_point retry_at{};
     while(true) {
@@ -133,7 +134,7 @@ void DetailsMetadata::Run() {
             if(const auto meta = pinx::catalog::OfflineGameMetadata(base)) Fill(data.offline, *meta);
         if(canceled()) continue;
         const auto existing = std::find_if(cache.begin(), cache.end(), [&](const Cached &item) {
-            return item.id == base && item.portuguese == request.portuguese;
+            return item.id == base && item.language == request.language;
         });
         if(existing != cache.end()) {
             data.online = existing->metadata;
@@ -145,8 +146,9 @@ void DetailsMetadata::Run() {
 
         char id[17];
         std::snprintf(id, sizeof(id), "%016llX", static_cast<unsigned long long>(base));
-        const std::string url = std::string("https://api.nlib.cc/nx/") + id +
-            (request.portuguese ? "?lang=pt" : "?lang=en") + "&fields=name,description,intro,publisher,category,icon,banner,screens";
+        const auto url = [&](Language language) {
+            return std::string("https://api.nlib.cc/nx/") + id + "?lang=" + pinx::catalog::ShortCode(language) + "&fields=name,description,intro,publisher,category,icon,banner,screens";
+        };
         pinx::net::HttpOptions options;
         options.verify_tls = true;
         options.timeout_ms = 6500;
@@ -154,7 +156,12 @@ void DetailsMetadata::Run() {
         options.body_limit = 192 * 1024;
         options.extra_headers = {"Accept: application/json"};
         options.cancel = canceled;
-        const auto res = pinx::net::Get(url, options);
+        auto res = pinx::net::Get(url(request.language), options);
+        // Not every game has a text in Spanish.
+        if(request.language == Language::Spanish && !canceled() && (res.success ? Parse(res.body, id).description.empty() : res.status_code == 400 || res.status_code == 404)) {
+            auto english = pinx::net::Get(url(Language::English), options);
+            if(english.success) res = std::move(english);
+        }
         if(canceled()) continue;
         if(!res.success && res.status_code != 404) {
             retry_at = Clock::now() + std::chrono::seconds(45);
@@ -162,7 +169,7 @@ void DetailsMetadata::Run() {
         }
         if(res.success) data.online = Parse(res.body, id);
         if(cache.size() == 32) cache.pop_front();
-        cache.push_back({base, request.portuguese, data.online});
+        cache.push_back({base, request.language, data.online});
         publish(data);
     }
 }

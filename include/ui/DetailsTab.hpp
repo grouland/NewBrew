@@ -82,7 +82,7 @@ class DetailsTab : public Screen {
         bool      reading_ = false;
         s32       page_ = 0, pages_ = 1;
 
-        struct Action { std::string label; ButtonStyle style; enum { Queue, SeeDownloads, None } what; };
+        struct Action { std::string label; ButtonStyle style; enum { Queue, Update, SeeDownloads, None } what; };
         Action GetAction() const;
         void Act();
         void TurnPage(s32 d) { page_ = std::max(0, std::min(page_ + d, pages_ - 1)); }
@@ -111,6 +111,9 @@ class DetailsTab : public Screen {
         void Choose();
         void DrawPicker(Canvas &c);
         std::string FullText() const;
+        // What the store says is new or, without that, its notes; with the name of each.
+        std::pair<const char *, const std::string &> Notes() const;
+        bool IsHere(const Entry &update) const;  // the console already has it, or a later one
 };
 
 }

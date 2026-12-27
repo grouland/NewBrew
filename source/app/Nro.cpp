@@ -59,4 +59,12 @@ std::string ReadNroIcon(const std::string &path) {
     return ReadAt(f.get(), base + assets.icon.offset, out.data(), out.size()) ? out : "";
 }
 
+std::string ReadNroNacp(const std::string &path) {
+    u64 base = 0;
+    NroAssetHeader assets{};
+    const File f = Open(path, base, assets);
+    std::string out(sizeof(NacpStruct), '\0');
+    return f && assets.nacp.size >= out.size() && ReadAt(f.get(), base + assets.nacp.offset, out.data(), out.size()) ? out : "";
+}
+
 }

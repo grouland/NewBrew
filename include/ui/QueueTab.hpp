@@ -32,7 +32,7 @@ class QueueTab : public Screen {
         static s32 TextRight() { return theme::Right() - 496; }
         static s32 SideX()     { return theme::Right() - kSideW; }
 
-        enum class Area { Card, Pills, Rows };
+        enum class Area { Card, Pills, Rows, Dark };
 
         std::vector<TransferRef> active_, rows_;
         static constexpr s32 kFiles = 3, kPillCount = 4;
@@ -57,6 +57,9 @@ class QueueTab : public Screen {
         Box PillBox(s32 i) const { return {48 + 316 * i, PillsY(), 300, 60}; }
         Box RowBox(s32 i) const { return {48, RowsY() + kRowStep * i, CardW(), kRowH}; }
 
+        // Turns the screen off while something runs.
+        static Box DarkBox() { return {SideX(), 884, kSideW, 64}; }
+
         s32  Rows() const { return static_cast<s32>(pill_ == kFiles ? files_.size() : rows_.size()); }
         void Refresh();
         void LoadFiles() { files_ = sv_.queue->SavedFiles(); }
@@ -66,6 +69,7 @@ class QueueTab : public Screen {
         void AskOptions();
         void AskFailed(const TransferRef &t);  // why, and what can be done
         void SetPill(s32 p);
+        bool CanMove() const { return area_ == Area::Rows && pill_ == 0 && rows_.size() > 1; }
         s32  Target() const { return area_ == Area::Card ? card_ : 0; }
         TransferRef FocusedRow() const { return row_ < static_cast<s32>(rows_.size()) ? rows_[row_] : nullptr; }
         void CancelActive(s32 i);

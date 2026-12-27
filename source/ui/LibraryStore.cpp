@@ -10,7 +10,9 @@
 #include <memory>
 #include <sstream>
 #include <sys/stat.h>
+#include <utility>
 #include <unistd.h>
+#include <zlib.h>
 
 #include <nlohmann/json.hpp>
 
@@ -34,6 +36,45 @@ std::string Hex(std::uint64_t id) {
 }
 
 std::string Bounded(const char *s, std::size_t max) { return std::string(s, strnlen(s, max)); }
+
+// Since system 21 the names of a game may come deflated: their size and then the data, in
+// the place of the names, and a mark further on. libnx does not know it, and what it gives
+// is not text. Described in https://github.com/switchbrew/libnx/issues/714
+bool InflateNames(NacpStruct &nacp) {
+    constexpr std::size_t kNames = 0x3000, kMark = 0x3215;
+    static_assert(sizeof(NacpStruct) == 0x4000);
+    auto *raw = reinterpret_cast<std::uint8_t *>(&nacp);
+    if(raw[kMark] != 1) return true;
+    const std::size_t size = raw[0] | raw[1] << 8;
+    if(size == 0 || size > kNames - 2) return false;
+    std::vector<std::uint8_t> out(kNames * 2);  // more languages than libnx knows
+    z_stream z{};
+    if(inflateInit2(&z, -MAX_WBITS) != Z_OK) return false;
+    z.next_in   = raw + 2;
+    z.avail_in  = static_cast<uInt>(size);
+    z.next_out  = out.data();
+    z.avail_out = static_cast<uInt>(out.size());
+    const int rc = inflate(&z, Z_FINISH);
+    const auto made = z.total_out;
+    inflateEnd(&z);
+    if(rc != Z_STREAM_END || made < kNames) return false;
+    std::memcpy(raw, out.data(), kNames);
+    raw[kMark] = 0;
+    return true;
+}
+
+std::optional<std::uint32_t> InstalledNumber(std::uint64_t id) {
+    std::optional<std::uint32_t> out;
+    NsApplicationContentMetaStatus metas[32];
+    for(s32 at = 0, n = 0; R_SUCCEEDED(nsListApplicationContentMetaStatus(id, at, metas, 32, &n)) && n > 0; at += n) {
+        for(s32 i = 0; i < n; ++i) {
+            const auto &m = metas[i];
+            if((m.meta_type == NcmContentMetaType_Application || m.meta_type == NcmContentMetaType_Patch) && m.storageID != NcmStorageId_None)
+                out = std::max(out.value_or(0), static_cast<std::uint32_t>(m.version));
+        }
+    }
+    return out;
+}
 
 // ApplicationOccupiedSize: one of these for each storage.
 struct Occupied { std::uint8_t storage, pad[7]; std::uint64_t app, patch, aoc; };
@@ -94,14 +135,14 @@ Result RemoveHomebrew(const std::string &path, const std::string &folder, bool &
     return 0;
 }
 
-// Updates and DLC share the upper part of the ID with their game.
+// Of a homebrew, the folder: what is right in "switch" is only known by its own path.
 std::string OriginKey(const Entry &e) {
-    return IsHomebrew(e) ? Fold(ParentOf(e.url).substr(kCard.size())) : Hex(e.title_id & ~0x1FFFULL);
+    return IsHomebrew(e) ? Fold(ParentOf(e.url).substr(kCard.size())) : Hex(GameOf(e.title_id));
 }
 
 #ifdef PNX_TEST_INPUT
 // The emulator has no |ns|. Tests list the titles in a file, one per line:
-// id|name|publisher|version|bytes on the card|bytes in the console|icon.
+// id|name|publisher|version|bytes on the card|bytes in the console|icon|number of the version.
 // An ID ending in F refuses to be removed.
 constexpr const char *kTestTitles = "sdmc:/switch/NewBrew/teste_titulos.txt";
 
@@ -147,8 +188,18 @@ void LibraryStore::Reload() {
     else Start(nullptr);
 }
 
+void LibraryStore::MakeShortcut(const EntryRef &nro, bool nand) {
+    if(Writing()) return;
+    stop_.store(true);
+    if(worker_.joinable()) worker_.join();
+    linking_      = nro;
+    link_to_nand_ = nand;
+    linked_       = {};
+    Start(nullptr);
+}
+
 void LibraryStore::Remove(const EntryRef &title, const std::string &folder) {
-    if(removing_) return;
+    if(Writing()) return;
     // Reading may still be going on: it gives up and starts over afterwards.
     stop_.store(true);
     if(worker_.joinable()) worker_.join();
@@ -167,6 +218,11 @@ void LibraryStore::Start(const EntryRef &remove, const std::string &folder) {
         if(remove && IsHomebrew(*remove)) {
             remove_rc_ = RemoveHomebrew(remove->url, folder, folder_left_);
             if(R_SUCCEEDED(remove_rc_) || folder_left_) RemoveShortcuts(remove->url);
+        } else if(linking_) {
+            const std::string self = pinx::app::Updater::KnowsSelf() ? pinx::app::Updater::Target() : "";
+            const auto where = link_to_nand_ ? NcmStorageId_BuiltInUser : NcmStorageId_SdCard;
+            if(!pinx::install::ForwardersOf(linking_->url).empty()) linked_.made = Made::There;
+            else if(!pinx::install::MakeForwarder(linking_->url, where, self, linked_.error)) linked_.made = Made::Failed;
         } else if(remove) {
 #ifdef PNX_TEST_INPUT
             const auto lines = TestLines();
@@ -231,7 +287,7 @@ void LibraryStore::ReadHomebrew() {
         e->key       = Fold(e->name);
         e->hay       = Fold(e->publisher);
         const std::uint64_t size = e->size;
-        read_.push_back({std::move(e), size, 0, st.st_mtime > 0 ? static_cast<std::uint64_t>(st.st_mtime) : 0, folder});
+        read_.push_back({std::move(e), size, 0, st.st_mtime > 0 ? static_cast<std::uint64_t>(st.st_mtime) : 0, folder, std::nullopt});
     };
     for(const auto &f : files) if(!stop_.load()) add(f, "");
     for(const auto &folder : folders) {
@@ -242,7 +298,7 @@ void LibraryStore::ReadHomebrew() {
 }
 
 void LibraryStore::ReadTitles() {
-    auto add = [this](std::uint64_t id, std::string name, std::string publisher, std::string version, std::uint64_t sd, std::uint64_t nand, std::string icon, std::uint64_t when) {
+    auto add = [this](std::uint64_t id, std::string name, std::string publisher, std::string version, std::uint64_t sd, std::uint64_t nand, std::string icon, std::uint64_t when, std::optional<std::uint32_t> number) {
         auto e = std::make_shared<Entry>();
         e->name      = name.empty() ? Hex(id) : std::move(name);
         e->publisher = std::move(publisher);
@@ -253,17 +309,18 @@ void LibraryStore::ReadTitles() {
         e->source    = Source::Games;
         e->key       = Fold(e->name);
         e->hay       = Fold(e->publisher);
-        read_.push_back({std::move(e), sd, nand, when, ""});
+        read_.push_back({std::move(e), sd, nand, when, "", number});
     };
 
 #ifdef PNX_TEST_INPUT
     if(const auto lines = TestLines(); !lines.empty()) {
         svcSleepThread(400000000);
         for(const auto &line : lines) {
-            std::string f[7];
+            std::string f[8];
             std::istringstream in(line);
             for(auto &s : f) std::getline(in, s, '|');
-            add(std::stoull(f[0], nullptr, 16), f[1], f[2], f[3], std::stoull(f[4]), std::stoull(f[5]), f[6], 0);
+            add(std::stoull(f[0], nullptr, 16), f[1], f[2], f[3], std::stoull(f[4]), std::stoull(f[5]), f[6], 0,
+                f[7].empty() ? std::nullopt : std::optional<std::uint32_t>(static_cast<std::uint32_t>(std::stoul(f[7]))));
         }
         return;
     }
@@ -295,13 +352,13 @@ void LibraryStore::ReadTitles() {
             u64 actual = 0;
             if(R_SUCCEEDED(nsGetApplicationControlData(NsApplicationControlSource_Storage, id, control.get(), sizeof(*control), &actual)) && actual >= sizeof(control->nacp)) {
                 NacpLanguageEntry *lang = nullptr;
-                if(R_SUCCEEDED(nacpGetLanguageEntry(&control->nacp, &lang)) && lang) {
+                if(InflateNames(control->nacp) && R_SUCCEEDED(nacpGetLanguageEntry(&control->nacp, &lang)) && lang) {
                     name      = Bounded(lang->name, sizeof(lang->name));
                     publisher = Bounded(lang->author, sizeof(lang->author));
                 }
                 version = Bounded(control->nacp.display_version, sizeof(control->nacp.display_version));
             }
-            add(id, name, publisher, version, sd, nand, "title:" + Hex(id), records[i].last_updated);
+            add(id, name, publisher, version, sd, nand, "title:" + Hex(id), records[i].last_updated, InstalledNumber(id));
         }
     }
     // The unit of |last_updated| is not documented. When it does not look like seconds,
@@ -322,18 +379,22 @@ void LibraryStore::Tick() {
         // Another app may still be in the same folder.
         const std::string key = OriginKey(*removing_);
         const bool last = std::none_of(read_.begin(), read_.end(), [&](const Title &t) { return OriginKey(*t.entry) == key; });
-        if((R_SUCCEEDED(remove_rc_) || folder_left_) && last && origins_.erase(key)) SaveOrigins();
+        if(R_SUCCEEDED(remove_rc_) || folder_left_) {
+            LoadOrigins();
+            if(origins_.erase(KeyOf(*removing_)) + (last ? origins_.erase(key) : 0)) SaveOrigins();
+        }
         std::size_t gone = 0;
-        for(const auto id : shortcuts_) gone += origins_.erase(Hex(id & ~0x1FFFULL));
+        for(const auto id : shortcuts_) gone += origins_.erase(Hex(GameOf(id)));
         if(gone) SaveOrigins();
         removing_.reset();
     }
+    if(linking_) linked_.title = std::exchange(linking_, nullptr);
     if(!stop_.load()) {
         error_ = read_rc_;
         state_ = R_FAILED(read_rc_) && read_.empty() ? State::Error : State::Ready;
         // The same list keeps the same entries, and with them the focus.
         const bool same = std::equal(titles_.begin(), titles_.end(), read_.begin(), read_.end(), [](const Title &a, const Title &b) {
-            return SameTitle(*a.entry, *b.entry) && a.sd == b.sd && a.nand == b.nand && a.when == b.when && a.folder == b.folder && a.entry->version == b.entry->version;
+            return SameTitle(*a.entry, *b.entry) && a.sd == b.sd && a.nand == b.nand && a.when == b.when && a.folder == b.folder && a.entry->version == b.entry->version && a.number == b.number;
         });
         if(!same) titles_ = std::move(read_);
         ++revision_;
@@ -350,7 +411,8 @@ void LibraryStore::LoadOrigins() {
     if(!all.is_object()) return;
     for(const auto &[key, o] : all.items()) {
         try {
-            if(const auto s = ParseSource(o.at("source").get<std::string>())) origins_[key] = {*s, o.value("when", std::uint64_t{0})};
+            if(const auto s = ParseSource(o.at("source").get<std::string>()))
+                origins_[key] = {*s, o.value("when", std::uint64_t{0}), o.value("url", ""), o.value("catalog", ""), o.value("name", ""), o.value("version", "")};
         }
         catch(const std::exception &) {}  // written by hand
     }
@@ -358,14 +420,22 @@ void LibraryStore::LoadOrigins() {
 
 void LibraryStore::SaveOrigins() const {
     auto all = nlohmann::json::object();
-    for(const auto &[key, o] : origins_) all[key] = {{"source", SourceKey(o.source)}, {"when", o.when}};
+    for(const auto &[key, o] : origins_) {
+        all[key] = {{"source", SourceKey(o.source)}, {"when", o.when}};
+        if(!o.url.empty()) all[key].update({{"url", o.url}, {"catalog", o.catalog}, {"name", o.name}, {"version", o.version}});
+    }
     pinx::app::WriteWhole(kOrigins, all.dump(1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
 
 const LibraryStore::Origin *LibraryStore::OriginOf(const Entry &title) {
     LoadOrigins();
-    const auto it = origins_.find(OriginKey(title));
+    auto it = origins_.find(KeyOf(title));
+    if(it == origins_.end()) it = origins_.find(OriginKey(title));
     return it == origins_.end() ? nullptr : &it->second;
+}
+
+std::string LibraryStore::KeyOf(const Entry &title) {
+    return IsHomebrew(title) ? Fold(title.url.substr(kCard.size())) : OriginKey(title);
 }
 
 void LibraryStore::Remember(const Entry &item, const std::string &where) {
@@ -373,11 +443,31 @@ void LibraryStore::Remember(const Entry &item, const std::string &where) {
     // may bring both a homebrew and the package that opens it.
     std::vector<std::string> keys;
     if(!where.empty() && where != "switch") keys.push_back(Fold(where));
-    if(item.match_id) keys.push_back(Hex(item.match_id & ~0x1FFFULL));
+    if(item.match_id) keys.push_back(Hex(GameOf(item.match_id)));
+    // Not when there is only a package in it.
+    if(!where.empty() && !item.binary.empty()) keys.push_back(item.binary);
     if(keys.empty()) return;
     LoadOrigins();
-    for(const auto &key : keys) origins_[key] = {item.source, static_cast<std::uint64_t>(std::max<std::time_t>(0, std::time(nullptr)))};
+    const auto now = static_cast<std::uint64_t>(std::max<std::time_t>(0, std::time(nullptr)));
+    // A DLC is not the game: what is known about that stays.
+    const bool addon = IsDlc(item.match_id);
+    for(const auto &key : keys) {
+        auto &o = origins_[key];
+        o.source = item.source;
+        o.when   = now;
+        if(addon) continue;
+        o.url     = item.url;
+        o.catalog = item.catalog;
+        o.name    = item.key;
+        o.version = item.version;
+    }
     SaveOrigins();
+}
+
+bool LibraryStore::TakeShortcut(Shortcut &out) {
+    if(!linked_.title) return false;
+    out = std::exchange(linked_, {});
+    return true;
 }
 
 bool LibraryStore::TakeOutcome(Outcome &out) {

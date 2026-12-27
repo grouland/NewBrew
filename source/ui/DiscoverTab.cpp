@@ -42,17 +42,60 @@ void DiscoverTab::Tick() {
 
     const double now = motion::Now(), dt = last_tick_ < 0 ? 0 : std::min(now - last_tick_, 0.1);
     last_tick_ = now;
+    if(hold_ > 0) --hold_;
+    updates_.Tick();
     if(highlights_.empty()) return;
-    if(stay_top_ && area_ == Area::Button && (slide_ += dt) >= kSlideTime) {
+    WatchUpdates();
+    // What waits for the user stays until something is done about it.
+    const bool waits = Offers(shown_) && sv_.updates->Left() > 0;
+    if(waits || area_ == Area::List || HasOverlay()) slide_ = 0;
+    else if(stay_top_ && area_ == Area::Button && (slide_ += dt) >= kSlideTime) {
         slide_ = 0;
-        shown_ = (shown_ + 1) % static_cast<s32>(highlights_.size());
+        shown_ = (shown_ + 1) % Slides();
     }
-    if(area_ == Area::List) slide_ = 0;
-    if(art_ != highlights_[shown_]) {
+    const EntryRef art = Offers(shown_) ? sv_.updates->All().front().item : Slide(shown_);
+    if(!art_ || art_offer_ != Offers(shown_) || art_->icon_url != art->icon_url || art_->url != art->url) {
         old_art_   = art_;
-        art_       = highlights_[shown_];
+        old_offer_ = art_offer_;
+        art_       = art;
+        art_offer_ = Offers(shown_);
         art_start_ = now;
     }
+}
+
+void DiscoverTab::OnEnter() {
+    slide_ = 0;
+    last_tick_ = -1;
+    updates_.Close();
+    if(area_ != Area::Rails) ToTop();
+}
+
+void DiscoverTab::ToTop() {
+    stay_top_ = true;
+    area_     = Area::Button;
+    rail_     = 0;
+    on_see_   = false;
+    if(offered_) shown_ = 0;
+}
+
+// The updates come a little after the screen, once the console has been read, and leave when
+// they are done. Who is already looking at something keeps it.
+void DiscoverTab::WatchUpdates() {
+    const bool now = !sv_.updates->All().empty();
+    if(now == offered_) return;
+    offered_ = now;
+    on_see_  = false;
+    hold_    = 30;
+    if(now && !touched_) shown_ = 0;
+    else shown_ = std::clamp(shown_ + (now ? 1 : -1), 0, Slides() - 1);
+}
+
+void DiscoverTab::OpenSlide() {
+    if(hold_ > 0) return;
+    if(!Offers(shown_)) sv_.shell->OpenDetails(Slide(shown_));
+    else if(on_see_ && area_ == Area::Button) updates_.Show();
+    else if(area_ == Area::Button) updates_.StartAll();
+    else updates_.Show();
 }
 
 s32 DiscoverTab::Showing() const {
@@ -87,11 +130,11 @@ void DiscoverTab::OpenPanel() {
 EntryRef DiscoverTab::Ambient() const {
     if(highlights_.empty()) return nullptr;
     if(area_ == Area::Rails && rail_ < static_cast<s32>(rails_.size()) && !rails_[rail_].items.empty()) return rails_[rail_].items[rails_[rail_].sel];
-    return highlights_[shown_];
+    return Offers(shown_) ? sv_.updates->All().front().item : Slide(shown_);
 }
 
 void DiscoverTab::Rebuild() {
-    const EntryRef shown = shown_ < static_cast<s32>(highlights_.size()) ? highlights_[shown_] : nullptr;
+    const EntryRef shown = !highlights_.empty() && shown_ < Slides() && !Offers(shown_) ? Slide(shown_) : nullptr;
     const std::vector<Rail> old = std::move(rails_);
     highlights_.clear();
     rails_.clear();
@@ -165,7 +208,7 @@ void DiscoverTab::Rebuild() {
             if(SameItem(*row->items[j], item)) { row->Move(static_cast<s32>(j)); break; }
     }
     shown_ = 0;
-    for(std::size_t i = 0; i < highlights_.size(); ++i) if(shown && SameItem(*highlights_[i], *shown)) shown_ = static_cast<s32>(i);
+    if(!highlights_.empty()) for(s32 i = 0; i < Slides(); ++i) if(shown && !Offers(i) && SameItem(*Slide(i), *shown)) shown_ = i;
     if(rail_ >= static_cast<s32>(rails_.size())) ToTop();
 }
 
@@ -181,20 +224,24 @@ void DiscoverTab::MessageAction() {
 
 void DiscoverTab::OnButton(u64 k) {
     if(panel_.Open()) { panel_.OnButton(k); return; }
+    if(updates_.Open()) { updates_.OnButton(k); return; }
+    touched_ = true;
     if(k & key::X) { OpenPanel(); return; }
     if(Loading()) return;
     if(highlights_.empty()) { if(k & key::A) MessageAction(); return; }
     if(k & key::B) { ToTop(); return; }
 
-    const s32 n = static_cast<s32>(highlights_.size());
+    const s32 n = Slides();
     switch(area_) {
         case Area::Button:
-            if(k & key::A) sv_.shell->OpenDetails(highlights_[shown_]);
-            else if(k & key::Right) area_ = Area::List;
+            if(k & key::A) OpenSlide();
+            else if((k & key::Right) && Offers(shown_) && !on_see_) on_see_ = true;
+            else if((k & key::Left) && on_see_) on_see_ = false;
+            else if(k & key::Right) { area_ = Area::List; on_see_ = false; }
             else if((k & key::Down) && !rails_.empty()) { area_ = Area::Rails; rail_ = 0; }
             break;
         case Area::List:
-            if(k & key::A) sv_.shell->OpenDetails(highlights_[shown_]);
+            if(k & key::A) OpenSlide();
             else if(k & key::Left) area_ = Area::Button;
             else if((k & key::Up) && shown_ > 0) --shown_;
             else if(k & key::Down) {
@@ -219,15 +266,23 @@ void DiscoverTab::OnButton(u64 k) {
 
 void DiscoverTab::OnTap(s32 x, s32 y) {
     if(panel_.Open()) { panel_.OnTap(x, y); return; }
+    if(updates_.Open()) { updates_.OnTap(x, y); return; }
+    touched_ = true;
     if(Loading()) return;
     if(highlights_.empty()) { if(MessageButton().Has(x, y)) MessageAction(); return; }
     if(stay_top_) {
-        if(PanelBox().Has(x, y)) { area_ = Area::Button; sv_.shell->OpenDetails(highlights_[shown_]); return; }
-        for(s32 i = 0; i < static_cast<s32>(highlights_.size()); ++i) {
+        if(PanelBox().Has(x, y)) {
+            area_ = Area::Button;
+            // Only the button starts anything: the rest of the panel shows what there is.
+            on_see_ = Offers(shown_) && !ButtonBox().Has(x, y);
+            OpenSlide();
+            return;
+        }
+        for(s32 i = 0; i < Slides(); ++i) {
             if(!ListBox(i).Has(x, y)) continue;
             area_  = Area::List;
             shown_ = i;
-            sv_.shell->OpenDetails(highlights_[i]);
+            OpenSlide();
             return;
         }
         if(rails_.empty()) return;
@@ -247,6 +302,8 @@ void DiscoverTab::OnTap(s32 x, s32 y) {
 
 void DiscoverTab::OnDrag(s32 dx, s32 dy) {
     if(panel_.Open()) { panel_.OnDrag(dy); return; }
+    if(updates_.Open()) { updates_.OnDrag(dy); return; }
+    touched_ = true;
     if(rails_.empty()) return;
     if(dy != 0) {
         const s32 to = std::clamp((stay_top_ ? 0 : rail_) + dy, 0, static_cast<s32>(rails_.size()) - 1);
@@ -261,7 +318,10 @@ void DiscoverTab::OnDrag(s32 dx, s32 dy) {
 
 Hints DiscoverTab::GetHints() const {
     Hints h;
-    if(!Loading()) h.push_back({glyph::A, highlights_.empty() ? tr("hints.select_ok") : tr("hints.open")});
+    if(!Loading()) {
+        const bool start = !highlights_.empty() && area_ == Area::Button && !on_see_ && Offers(shown_) && sv_.updates->Left() > 0;
+        h.push_back({glyph::A, tr(highlights_.empty() ? "hints.select_ok" : start ? "updates.update" : "hints.open")});
+    }
     // The choice is written here, because nothing else on the screen tells it.
     h.push_back({glyph::X, Showing() == 0 ? tr("list.filters") : trf("list.filters_n", {TabName(kSources[static_cast<std::size_t>(Showing() - 1)])})});
     if(Loading()) return h;
@@ -271,30 +331,78 @@ Hints DiscoverTab::GetHints() const {
 
 // The covers are square: the blurred one fills the panel and the sharp one comes
 // out of it on the right.
-void DiscoverTab::DrawArt(Canvas &c, const Entry &e, float alpha) {
+// |only_light|: without the sharp one.
+void DiscoverTab::DrawArt(Canvas &c, const Entry &e, float alpha, bool only_light) {
     if(alpha <= 0) return;
     const Box panel = PanelBox();
     const float ready = sv_.covers->Fade(e.icon_url, CoverStore::Size::Blur);
     if(SDL_Texture *blur = BlurOf(*sv_.covers, e.icon_url)) c.Image(blur, panel.x, panel.y, panel.w, panel.h, 20, alpha * ready);
+    if(only_light) return;
     SDL_Texture *tex = sv_.covers->Get(e.icon_url, CoverStore::Size::Large);
     float fade = sv_.covers->Fade(e.icon_url, CoverStore::Size::Large);
     if(!tex) { tex = sv_.covers->Get(e.icon_url, CoverStore::Size::Thumb); fade = sv_.covers->Fade(e.icon_url, CoverStore::Size::Thumb); }
     c.ImageFadeLeft(tex, panel.x + panel.w - 640, panel.y, 640, panel.h, 20, 0.42f, alpha * fade);
 }
 
-void DiscoverTab::DrawTop(Canvas &c) {
-    using namespace motion;
-    const EntryRef &e = highlights_[shown_];
+// The apps to update, side by side with the first one in front, and what will change.
+void DiscoverTab::DrawOffer(Canvas &c) {
+    const auto &all = sv_.updates->All();
+    const s32 n = static_cast<s32>(all.size()), left = static_cast<s32>(sv_.updates->Left());
     const Box panel = PanelBox();
-    c.Glass(panel.x, panel.y, panel.w, panel.h, 20);
-    const float t = EaseInOut(Progress(art_start_, 0.6));
-    if(old_art_ && t < 1) DrawArt(c, *old_art_, 1);
-    if(art_) DrawArt(c, *art_, old_art_ ? t : 1);
-    c.FadeRight(panel.x, panel.y, 1060, panel.h, 20, {0, 0, 0, 225});
-    c.Capture();
+    static constexpr struct { s32 dx, size; float alpha; } kFan[] = {{0, 290, 1}, {-156, 216, 0.8f}, {156, 216, 0.8f}, {-244, 150, 0.5f}, {244, 150, 0.5f}};
+    const s32 cx = panel.x + panel.w - 340, cy = panel.y + panel.h / 2;
+    for(s32 i = std::min<s32>(n, std::size(kFan)) - 1; i >= 0; --i) {
+        const auto &f = kFan[i];
+        const Canvas::Layer rise = Rise(c, art_start_, 1 + i, 24);
+        const Box b{cx + f.dx - f.size / 2, cy - f.size / 2, f.size, f.size};
+        c.Shadow(b.x, b.y, b.w, b.h, 18, 30, 0.6f);
+        c.RoundRect(b.x, b.y, b.w, b.h, 18, kRaised);
+        const Canvas::Layer dim(c, f.alpha);
+        DrawCover(c, *sv_.covers, *all[static_cast<std::size_t>(i)].item, b, 18);
+    }
 
+    std::array<s32, kSourceCount> kinds{};
+    for(const auto &u : all) ++kinds[static_cast<std::size_t>(u.item->source)];
+    const auto kind = [&](Source s) { const s32 k = kinds[static_cast<std::size_t>(s)]; return k == 0 ? "" : TabName(s) + " " + std::to_string(k); };
     {
-        const std::string kind = JoinDot({KindName(e->source), e->genre});
+        const std::string text = JoinDot({kind(Source::Games), kind(Source::Ports), kind(Source::Homebrew)});
+        const Canvas::Layer rise = Rise(c, art_start_, 0, 18);
+        const s32 w = c.Width(text, kSmall) + 40;
+        c.Glass(96, 164, w, 46, 23, 0.4f);
+        c.TextCenter(96, 164, w, 46, text, kSmall, kText);
+    }
+    constexpr s32 kW = 620;
+    {
+        const Canvas::Layer rise = Rise(c, art_start_, 1, 18);
+        c.TextFit(96, 222, kW, left == 0 ? tr("updates.on_the_way") : n == 1 ? tr("updates.found_one") : trf("updates.found", {std::to_string(n)}), kTitle, kText);
+        const auto bytes = sv_.updates->LeftBytes();
+        c.TextFit(96, 284, kW, left == 0 ? tr("updates.on_the_way_text") : JoinDot({tr("updates.why"), bytes ? pinx::app::HumanSize(bytes) : ""}), kSmall, kText2);
+    }
+    const Canvas::Layer rise = Rise(c, art_start_, 2, 18);
+    constexpr s32 kRow = 40;
+    const s32 y0 = 334, room = (ButtonBox().y - 20 - y0) / kRow, rows = n <= room ? n : room - 1;
+    for(s32 i = 0; i < rows; ++i) {
+        const auto &u = all[static_cast<std::size_t>(i)];
+        const s32 y = y0 + kRow * i;
+        const std::string now = UpdatePanel::Situation(sv_, u);
+        s32 right = 96 + kW;
+        if(!now.empty()) right -= c.TextRight(right, y, c.Fit(now, kSmall, 330), kSmall, kText2);
+        else {
+            right -= c.TextRight(right, y, c.Fit(u.to, kSmall, 170), kSmall, kText);
+            right -= c.TextRight(right, y, c.Fit(u.from, kSmall, 150) + "  \xE2\x86\x92  ", kSmall, kText3);
+        }
+        c.TextFit(96, y, right - 96 - 24, u.item->name, kSmall, kText);
+    }
+    if(rows < n) c.Text(96, y0 + kRow * rows, trf("updates.more", {std::to_string(n - rows)}), kSmall, kText2);
+
+    const bool here = area_ == Area::Button;
+    DrawButton(c, ButtonBox(), tr(left == 0 ? "updates.see" : n == 1 ? "updates.update" : "updates.all"), ButtonStyle::Primary, here && !on_see_);
+    DrawButton(c, SeeBox(), tr("updates.list"), ButtonStyle::Secondary, here && on_see_);
+}
+
+void DiscoverTab::DrawHighlight(Canvas &c, const Entry &e) {
+    {
+        const std::string kind = JoinDot({KindName(e.source), e.genre});
         const Canvas::Layer rise = Rise(c, art_start_, 0, 18);
         const std::string &fit = c.Fit(kind, kSmall, 720);
         const s32 w = c.Width(fit, kSmall) + 40;
@@ -302,24 +410,46 @@ void DiscoverTab::DrawTop(Canvas &c) {
         c.TextCenter(96, 164, w, 46, fit, kSmall, kText);
     }
     s32 y = 222;
-    { const Canvas::Layer rise = Rise(c, art_start_, 1, 18); y += 58 * c.TextWrap(96, y, 760, 2, e->name, kTitle, kText) + 12; }
+    { const Canvas::Layer rise = Rise(c, art_start_, 1, 18); y += 58 * c.TextWrap(96, y, 760, 2, e.name, kTitle, kText) + 12; }
     {
         const Canvas::Layer rise = Rise(c, art_start_, 2, 18);
-        c.TextFit(96, y, 760, JoinDot({e->release_date ? std::to_string(e->release_date / 10000) : "",
-            e->size ? pinx::app::HumanSize(e->size) : "", e->publisher}), kSmall, kText2);
+        c.TextFit(96, y, 760, JoinDot({e.release_date ? std::to_string(e.release_date / 10000) : "",
+            e.size ? pinx::app::HumanSize(e.size) : "", e.publisher}), kSmall, kText2);
     }
-    { const Canvas::Layer rise = Rise(c, art_start_, 3, 18); c.TextWrap(96, y + 46, 720, 3, e->description, kSmall, kText); }
+    { const Canvas::Layer rise = Rise(c, art_start_, 3, 18); c.TextWrap(96, y + 46, 720, 3, e.description, kSmall, kText); }
     DrawButton(c, ButtonBox(), tr("discover.view"), ButtonStyle::Primary, area_ == Area::Button);
+}
 
-    for(s32 i = 0; i < static_cast<s32>(highlights_.size()); ++i) {
-        const Entry &item = *highlights_[i];
+void DiscoverTab::DrawTop(Canvas &c) {
+    using namespace motion;
+    const Box panel = PanelBox();
+    c.Glass(panel.x, panel.y, panel.w, panel.h, 20);
+    const float t = EaseInOut(Progress(art_start_, 0.6));
+    if(old_art_ && t < 1) DrawArt(c, *old_art_, 1, old_offer_);
+    if(art_) DrawArt(c, *art_, old_art_ ? t : 1, art_offer_);
+    c.FadeRight(panel.x, panel.y, 1060, panel.h, 20, {0, 0, 0, 225});
+    c.Capture();
+
+    if(Offers(shown_)) DrawOffer(c);
+    else DrawHighlight(c, *Slide(shown_));
+
+    for(s32 i = 0; i < Slides(); ++i) {
         const Box b = ListBox(i);
         const bool on = area_ == Area::List && i == shown_;
         if(i == shown_) DrawTile(c, b, 18, on);
+        if(Offers(i)) {
+            const s32 n = static_cast<s32>(sv_.updates->All().size());
+            c.RoundRect(b.x + 12, b.y + (b.h - 72) / 2, 72, 72, 10, kText);
+            c.TextCenter(b.x + 12, b.y + (b.h - 72) / 2, 72, 72, n > 99 ? "99+" : std::to_string(n), kHead, kOnLight);
+            const std::string &label = tr(sv_.updates->All().size() == 1 ? "updates.title_one" : "updates.title");
+            c.TextWrap(b.x + 100, b.y + (b.h - 4 - 37 * static_cast<s32>(c.Wrap(label, kSmall, 300, 2).lines.size())) / 2, 300, 2, label, kSmall, kText);
+            continue;
+        }
+        const Entry &item = *Slide(i);
         DrawCover(c, *sv_.covers, item, {b.x + 12, b.y + (b.h - 72) / 2, 72, 72}, 10);
         const s32 lines = static_cast<s32>(c.Wrap(item.name, kSmall, 300, 2).lines.size());
         c.TextWrap(b.x + 100, b.y + (b.h - 4 - 37 * lines) / 2, 300, 2, item.name, kSmall, i == shown_ ? kText : kText2);
-        if(i == shown_ && area_ != Area::List) c.Bar(b.x + 20, b.y + b.h - 7, 376, 3, slide_ / kSlideTime);
+        if(i == shown_ && area_ == Area::Button) c.Bar(b.x + 20, b.y + b.h - 7, 376, 3, slide_ / kSlideTime);
     }
 }
 

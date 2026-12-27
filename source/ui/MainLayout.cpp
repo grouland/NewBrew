@@ -55,7 +55,8 @@ u64 KeyOf(const std::string &g) {
 
 MainLayout::MainLayout(MainApplication *app)
     : pu::ui::Layout(), app_(app), catalog_(app->GetConfig()),
-      queue_(app->GetConfig(), app->GetInstaller(), app->GetDownloader())
+      queue_(app->GetConfig(), app->GetInstaller(), app->GetDownloader()),
+      updates_(app->GetConfig(), &catalog_, &library_, &queue_)
 {
     this->SetBackgroundColor(kBg);
 
@@ -81,7 +82,7 @@ MainLayout::MainLayout(MainApplication *app)
 }
 
 Services MainLayout::Shared() {
-    return {app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, &updater_, this};
+    return {app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, &updates_, &updater_, this};
 }
 
 bool MainLayout::Side() const { return app_->GetConfig()->side_menu; }
@@ -130,7 +131,7 @@ void MainLayout::Show(Notice notice) {
 
 void MainLayout::LanguageChanged() {
     pinx::i18n::Init(app_->GetConfig()->language);
-    pinx::catalog::SetMetadataLanguage(app_->GetConfig()->language == "pt-BR");
+    pinx::catalog::SetMetadataLanguage(pinx::catalog::LanguageOf(app_->GetConfig()->language));
     // Discover and Search keep translated row titles.
     const Services sv = Shared();
     At(Tab::Discover) = std::make_unique<DiscoverTab>(sv);
@@ -158,6 +159,7 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     if(closing_ || !app_->IsShown()) return;
     if(!restored_) {
         restored_ = true;
+        library_.Reload();  // on any screen it is known what is installed
         if(const std::size_t n = queue_.Restore()) notices_.push_back({n == 1 ? tr("dl.restored_one") : trf("dl.restored", {std::to_string(n)})});
         const std::string update = pinx::app::Updater::TakeResult(app_->GetConfig()->auto_update);
         if(update == "ok") notices_.push_back({trf("update.done", {APP_VERSION})});
@@ -173,6 +175,7 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
 #ifdef PNX_TEST_INPUT
     TestInput::Get().Next(kd, kh, tp);
 #endif
+    if(Darkness(kd || kh || !tp.IsEmpty())) { kd = kh = 0; tp = {}; }
     kd = JoinSticks(kd);
     kh = JoinSticks(kh);
     kd |= Repeated(kd, kh);
@@ -184,6 +187,7 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
 
     catalog_.Tick();
     queue_.Tick();
+    KeepAwake();
     library_.Tick();
     // An item that fails, or that may not open, says so on any screen.
     for(const auto &t : queue_.TakeNews()) {
@@ -191,7 +195,11 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
             notices_.push_back({trf("dl.toast_failed", {t->entry->name}), ProblemText(t->problem), kErr});
         else notices_.push_back({t->entry->name, Sentence(NoticesText(*t)), kWarn});
     }
-    for(const auto &t : queue_.TakeInstalled()) library_.Remember(*t->entry, t->where);
+    const auto installed = queue_.TakeInstalled();
+    for(const auto &t : installed) library_.Remember(*t->entry, t->where);
+    if(!installed.empty()) library_.Reload();
+    updates_.Tick();
+    WatchInstalled();
     // On any screen: the user may leave before it ends.
     if(LibraryStore::Outcome end; library_.TakeOutcome(end)) {
         if(R_SUCCEEDED(end.rc) || end.folder_left) {
@@ -215,9 +223,49 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
         }
         else Toast(end.rc == LibraryStore::kRefused ? tr("library.refused") : trf("library.remove_failed", {code(end.rc)}));
     }
-    queue_.SetHold(library_.Removing() != nullptr);
+    if(LibraryStore::Shortcut made; library_.TakeShortcut(made)) {
+        const std::string &name = made.title->name;
+        if(made.made == LibraryStore::Made::Failed) Show({trf("library.link_failed", {name}), made.error, kErr});
+        else Toast(trf(made.made == LibraryStore::Made::New ? "library.linked" : "library.link_there", {name}));
+    }
+    queue_.SetHold(library_.Writing());
     WatchUpdate();
     Current().Tick();
+}
+
+void MainLayout::SetDark(bool on) {
+    dark_     = on;
+    released_ = false;
+    // Only the screen of the console has a light to turn off; a TV gets the black picture.
+    appletSetLcdBacklightOffEnabled(on);
+}
+
+// Whether what is pressed is only about the screen: the press that turns it on does
+// nothing else, and the one that turned it off does not turn it on.
+bool MainLayout::Darkness(bool pressed) {
+    if(!pressed) released_ = true;
+    if(!dark_) return !released_;
+    if(queue_.PendingCount() == 0 || (pressed && released_)) SetDark(false);
+    return true;
+}
+
+// The console may not sleep in the middle of it. Whoever installs also asks for this, but
+// takes it back in the end, even with another item still running.
+void MainLayout::KeepAwake() {
+    const bool on = !queue_.Active().empty();
+    if(on ? awake_++ % 60 == 0 : awake_ > 0) appletSetMediaPlaybackState(on);
+    if(!on) awake_ = 0;
+}
+
+// Discover, where the app opens, already shows it. Who has gone elsewhere is told once.
+void MainLayout::WatchInstalled() {
+    const std::size_t n = updates_.All().size(), running = updates_.Running();
+    if(n > 0 && !told_updates_ && frames_ >= kSettled && !catalog_.Busy()) {
+        told_updates_ = true;
+        if((tab_ != Tab::Discover || in_details_) && updates_.Left() > 0) notices_.push_back({n == 1 ? tr("updates.found_one") : trf("updates.found", {std::to_string(n)}), tr("updates.where")});
+    }
+    if(updating_ && n == 0) notices_.push_back({tr("updates.done")});
+    updating_ = n > 0 && (updating_ || running > 0);
 }
 
 // The download goes on while the user is on another screen.
@@ -382,6 +430,7 @@ void MainLayout::StartGame(const EntryRef &title) {
 
 void MainLayout::Exit() {
     closing_ = true;
+    if(awake_ > 0) appletSetMediaPlaybackState(false);
     queue_.Keep();
     queue_.CancelAll();
     // The threads use the network, which main() closes right after the window.
@@ -401,6 +450,14 @@ void MainLayout::Exit() {
 
 void MainLayout::Draw(Canvas &c) {
     using namespace motion;
+    if(dark_) {
+        c.Rect(0, 0, kScreenW, kScreenH, {0, 0, 0, 255});
+        covers_.EndFrame();
+#ifdef PNX_TEST_INPUT
+        TestInput::Get().AfterDraw();
+#endif
+        return;
+    }
     Screen &screen = Current();
     const bool side = Side();
     current_page = side ? kBesideMenu : kUnderTitles;
@@ -518,7 +575,8 @@ void MainLayout::DrawMenu(Canvas &c, float open) {
         }
         if(menu_open_ && i == menu_at_) c.Focus(12, y + 4, w - 24, 56, 16);
     }
-    if(UpdateWaits()) c.RoundRect(static_cast<s32>(motion::Lerp(52, kMenuW - 54, open)), MenuY(static_cast<s32>(Tab::Settings)) + static_cast<s32>(motion::Lerp(8, 25, open)), 14, 14, 7, kText);
+    for(const auto &[tab, waits] : {std::pair{Tab::Settings, UpdateWaits()}, {Tab::Library, updates_.Left() > 0}})
+        if(waits) c.RoundRect(static_cast<s32>(motion::Lerp(52, kMenuW - 54, open)), MenuY(static_cast<s32>(tab)) + static_cast<s32>(motion::Lerp(8, 25, open)), 14, 14, 7, kText);
     const s32 y = MenuY(static_cast<s32>(Tab::Downloads));
     DrawPending(c, static_cast<s32>(motion::Lerp(34, kMenuW - 76, open)), y + static_cast<s32>(motion::Lerp(-10, 12, open)));
     if(const auto active = queue_.Active(); !active.empty() && active.front()->Overall() > 0)
@@ -554,6 +612,7 @@ void MainLayout::DrawHeader(Canvas &c) {
 
     if(UpdateWaits())
         c.RoundRect(tab_box_[static_cast<s32>(Tab::Settings)].x + 44, 26, 14, 14, 7, kText);
+    if(updates_.Left() > 0) c.RoundRect(tab_box_[static_cast<s32>(Tab::Library)].x + 48, 26, 14, 14, 7, kText);
 
     if(queue_.PendingCount() == 0) return;
     DrawPending(c, 1746, 28);
