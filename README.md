@@ -8,6 +8,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/grouland/NewBrew/releases/latest"><img src="https://img.shields.io/github/v/release/grouland/NewBrew?display_name=release&label=vers%C3%A3o&labelColor=1b1714&color=ee8a06&style=for-the-badge" alt="Última versão"></a>
+  <a href="https://github.com/grouland/NewBrew/releases"><img src="https://img.shields.io/github/downloads/grouland/NewBrew/total?label=downloads&labelColor=1b1714&color=ffcb45&style=for-the-badge" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/Switch-Atmosph%C3%A8re-7fb2ff?labelColor=1b1714&style=for-the-badge" alt="Switch com Atmosphère">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licen%C3%A7a-GPLv3-4fd1a5?labelColor=1b1714&style=for-the-badge" alt="Licença GPLv3"></a>
+</p>
+
+<p align="center">
   <img src=".github/readme/navegacao.gif" alt="Navegação pelo NewBrew: Descobrir, Jogos com filtros, um download em andamento, busca em Homebrews e Instalados" width="100%">
 </p>
 
@@ -20,178 +27,151 @@
 <p align="center"><sub>Títulos e capas fictícios, de um catálogo de teste.</sub></p>
 
 <p align="center">
-  <a href="#instalação">Instalação</a> ·
-  <a href="#controles">Controles</a> ·
-  <a href="#cadastrar-uma-loja">Cadastrar uma loja</a> ·
-  <a href="#mais-informações">Mais informações</a> ·
-  <a href="#apoie-o-projeto">Apoie / Support</a>
+  <a href="#-instalação">📦 Instalação</a> ·
+  <a href="#-menus">🧭 Menus</a> ·
+  <a href="#-controles">🎮 Controles</a> ·
+  <a href="#-cadastrar-uma-loja">🛒 Lojas</a> ·
+  <a href="#-se-algo-der-errado">🆘 Ajuda</a> ·
+  <a href="#-apoie-o-projeto">🍺 Apoie / Support</a>
 </p>
 
-## O que ele faz
+## ✨ O que ele faz
 
-- **Homebrews prontos para baixar:** a [Homebrew App Store](https://hb-app.store/switch), de programas gratuitos da comunidade, já vem ativada
-- **Suas lojas:** cadastre lojas no formato do Tinfoil ou catálogos em JSON nas abas Jogos, Portados e Homebrews
-- **Instala sozinho** NSP, NSZ, XCI, XCZ e NRO, também de dentro de `.zip`, `.rar` e `.7z`
-- **Downloads** com fila, progresso e retomada, mesmo depois de fechar o app
-- **Atualizações à vista:** ao abrir, veja quais jogos, ports e homebrews têm versão nova nas suas lojas e atualize todos de uma vez
-- **Instalados:** veja, inicie ou desinstale jogos, ports e homebrews, e crie atalhos de homebrews na tela inicial
-- **Atualiza a si mesmo** pelo GitHub; a atualização automática é opcional
-- **Controle e toque**, em português, inglês e espanhol
+- 👾 **Homebrews prontos para baixar:** a [Homebrew App Store](https://hb-app.store/switch), gratuita, já vem ativada
+- 🛒 **Suas lojas,** no formato do Tinfoil ou em JSON, nas abas Jogos, Portados e Homebrews
+- 📦 **Instala sozinho** NSP, NSZ, XCI, XCZ e NRO, também de dentro de `.zip`, `.rar` e `.7z`
+- 📥 **Downloads** com fila, progresso e retomada, mesmo depois de fechar o app
+- 🔔 **Atualizações à vista:** veja o que tem versão nova nas suas lojas e atualize tudo de uma vez
+- 🎮 **Instalados:** inicie, desinstale e crie atalhos de homebrews na tela inicial
+- 🚀 **Atualiza a si mesmo** pela internet
+- 👆 **Controle e toque,** em português, inglês e espanhol
 
-## Instalação
+## 📦 Instalação
 
-### O que você precisa
+**Você precisa de:** Switch com **Atmosphère** e o **hbmenu**, internet no console e um jeito de copiar arquivos para o cartão SD.
 
-- Um Nintendo Switch com **Atmosphère** e o **hbmenu**, o menu de homebrews que vem com ele
-- Internet no console
-- Um jeito de copiar arquivos para o cartão SD: um leitor no computador ou o cabo USB
+1. **Baixe** o `NewBrew.zip` da [última versão](https://github.com/grouland/NewBrew/releases/latest), em **Assets**.
+2. **Descompacte** o zip na pasta `switch` do cartão SD, com o console desligado. Precisa ficar assim:
 
-### Passo a passo
+   ```text
+   Cartão SD
+   └── switch
+       └── NewBrew
+           └── NewBrew.nro
+   ```
 
-**1. Baixe o app.** Abra a [última versão](https://github.com/grouland/NewBrew/releases/latest) e, em
-**Assets**, baixe o arquivo `NewBrew.zip`. Os arquivos *Source code* não servem para instalar.
+3. **Abra o hbmenu:** ligue o console no Atmosphère, segure <img src=".github/readme/botoes/r.svg" height="24" align="absmiddle" alt="R"> e abra qualquer jogo instalado, até o menu aparecer.
+4. **Abra o NewBrew,** a caneca de cerveja.
 
-**2. Copie para o cartão SD.** Desligue o console, ponha o cartão no computador e descompacte o zip direto na
-pasta `switch`: a pasta `NewBrew` já vem pronta, com o app dentro. Se ela já existir, junte as duas em vez de
-substituir, porque é nela que ficam suas lojas e ajustes. Precisa ficar assim:
+> ⚠️ Já tem a pasta `NewBrew` no cartão? Junte as duas em vez de substituir: suas lojas e ajustes ficam nela.
 
-```text
-Cartão SD
-├── atmosphere
-├── Nintendo
-└── switch
-    └── NewBrew
-        └── NewBrew.nro
-```
+> 💡 O hbmenu também abre pelo Álbum, mas assim o app tem menos memória.
 
-Se preferir, baixe só o `NewBrew.nro` e coloque-o você mesmo nessa pasta.
+### 📥 Seu primeiro download
 
-**3. Abra o hbmenu.** Ponha o cartão de volta e ligue o console no Atmosphère. Segure **R** e abra qualquer
-jogo instalado, sem soltar o botão até o menu aparecer. Pelo Álbum também funciona, mas o app tem menos
-memória.
-
-**4. Abra o NewBrew,** o app com a caneca de cerveja. O idioma segue o do console e pode ser trocado em
-**Ajustes → Idioma**.
-
-### Seu primeiro download
-
-A aba **Homebrews** já vem com a [Homebrew App Store](https://hb-app.store/switch), então dá para testar
-sem cadastrar nada:
-
-1. Aperte **R** até chegar em **Homebrews**, ou toque na aba.
-2. Escolha um item e aperte **A** para ver os detalhes.
-3. Aperte **A** em **Baixar**. O app baixa, extrai e instala sozinho.
-4. Acompanhe em **Downloads**, com o botão **−**. No fim, o item aparece em **Instalados**, pronto para iniciar.
+1. Aperte <img src=".github/readme/botoes/r.svg" height="24" align="absmiddle" alt="R"> até chegar em **Homebrews**, ou toque na aba.
+2. Escolha um item e aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> para ver os detalhes.
+3. Aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> em **Baixar**. O app baixa, extrai e instala sozinho.
+4. Acompanhe em **Downloads**, com <img src=".github/readme/botoes/menos.svg" height="24" align="absmiddle" alt="−">. No fim, o item aparece em **Instalados**.
 
 <p align="center">
   <img src=".github/readme/instalar-1-homebrews.jpg" alt="Aba Homebrews com a grade de itens e um deles escolhido" width="49%">
   <img src=".github/readme/instalar-2-detalhes.jpg" alt="Detalhes do item, com o botão Baixar, o destino e o espaço livre" width="49%">
 </p>
 
-### Atualizar
+### 🚀 Atualizar
 
-O app avisa quando há uma versão nova. Vá até **Ajustes → Atualização** e aperte **A** em **Baixar a versão**.
-Se preferir, ligue a **Atualização automática**: a versão nova é baixada sozinha e já abre na próxima vez.
-Para receber também as versões de teste, ligue **Versões beta** (a partir da 1.6.1). Elas chegam antes, mas podem ter falhas.
-Suas lojas, a fila e os ajustes são mantidos.
+Em **Ajustes → Atualização**, aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> em **Baixar a versão**. Com a **Atualização automática** ligada, a versão nova já abre na próxima
+vez. **Versões beta** chegam antes, mas podem ter falhas. Lojas, fila e ajustes são mantidos.
 
 <p align="center">
   <img src=".github/readme/instalar-3-atualizacao.jpg" alt="Ajustes, seção Atualização: as chaves da atualização automática e das versões beta e o botão de verificar" width="70%">
 </p>
 
-## Controles
+## 🧭 Menus
+
+| Tela | O que você encontra |
+|---|---|
+| ✨ **Descobrir** | Destaque, lançamentos e o que tem versão nova |
+| 🎮 **Jogos** | Os jogos das lojas que você cadastrar |
+| 🔄 **Portados** | Os ports das lojas que você cadastrar |
+| 👾 **Homebrews** | Programas e jogos da comunidade |
+| 📚 **Instalados** | O que está no console e no cartão, para iniciar, desinstalar ou criar atalho |
+| 🔎 **Buscar** | Procura em todas as abas |
+| 📥 **Downloads** | O andamento, a fila e o espaço livre |
+| 🔧 **Ajustes** | Lojas, idioma, atualização e opções do app |
+
+## 🎮 Controles
 
 | Botão | O que faz |
-|---|---|
-| **A** / **B** | Abre ou confirma / volta |
-| **X** | Filtros e ordem |
-| **Y** | Opções do item |
-| **L** / **R** | Troca de aba |
-| **−** / **+** | Downloads / sair |
+|:---:|---|
+| <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> <img src=".github/readme/botoes/b.svg" height="24" align="absmiddle" alt="B"> | Abre ou confirma / volta |
+| <img src=".github/readme/botoes/x.svg" height="24" align="absmiddle" alt="X"> | Filtros e ordem |
+| <img src=".github/readme/botoes/y.svg" height="24" align="absmiddle" alt="Y"> | Opções do item |
+| <img src=".github/readme/botoes/l.svg" height="24" align="absmiddle" alt="L"> <img src=".github/readme/botoes/r.svg" height="24" align="absmiddle" alt="R"> | Troca de aba |
+| <img src=".github/readme/botoes/menos.svg" height="24" align="absmiddle" alt="−"> <img src=".github/readme/botoes/mais.svg" height="24" align="absmiddle" alt="+"> | Downloads / sair |
 
-Tudo também funciona por toque, inclusive as dicas do rodapé.
+👆 Tudo também funciona por toque, inclusive as dicas do rodapé.
 
-## Cadastrar uma loja
+## 🛒 Cadastrar uma loja
 
-As abas **Jogos** e **Portados** começam vazias. Para enchê-las, você precisa só do endereço de uma loja no
-formato do Tinfoil ou de um catálogo em JSON. Neste exemplo, o endereço fictício é
-`https://loja.exemplo.com/catalogo.json`.
+Já vem a **Homebrew App Store**, em Homebrews. As abas **Jogos** e **Portados** começam vazias: para enchê-las, basta o endereço de uma loja no
+formato do Tinfoil ou de um catálogo em JSON.
 
-**1. Abra as lojas.** Vá até **Ajustes**, o último ícone do topo. Em **Lojas**, escolha **Adicionar loja ou
-catálogo**.
+**1.** Em **Ajustes → Lojas**, escolha **Adicionar loja ou catálogo**.
 
 <p align="center">
   <img src=".github/readme/loja-1-ajustes.jpg" alt="Ajustes, seção Lojas, com Adicionar loja ou catálogo selecionado" width="70%">
 </p>
 
-**2. Escolha a aba** em que os itens vão aparecer: Jogos, Portados ou Homebrews.
+**2.** Escolha a aba em que os itens vão aparecer.
 
 <p align="center">
   <img src=".github/readme/loja-2-aba.jpg" alt="Pergunta Em qual aba?, com Jogos selecionado" width="70%">
 </p>
 
-**3. Preencha o formulário.** Em **Host**, aperte **A** e digite o endereço inteiro. O app separa sozinho o
-protocolo, a porta e o caminho. Em **Título**, dê o nome que quiser.
+**3.** Em **Host**, aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> e digite o endereço inteiro. O app separa o protocolo, a porta e o caminho. Em **Título**, dê o nome que quiser.
 
 <p align="center">
   <img src=".github/readme/loja-3-formulario.jpg" alt="Formulário preenchido: https, loja.exemplo.com, /catalogo.json e o título Minha loja" width="70%">
 </p>
 
-**4. Salve com X,** ou toque em **Salvar**. O app carrega a loja e mostra quantos itens encontrou.
+**4.** Salve com <img src=".github/readme/botoes/x.svg" height="24" align="absmiddle" alt="X">. O app carrega a loja e mostra quantos itens encontrou.
 
 <p align="center">
   <img src=".github/readme/loja-4-pronta.jpg" alt="Lojas da aba Jogos com Minha loja e 12 itens" width="49%">
   <img src=".github/readme/loja-5-aba.jpg" alt="Aba Jogos com os itens da loja cadastrada" width="49%">
 </p>
 
-### Exemplos de endereço
-
-Digite sempre o endereço inteiro em **Host**. Todos estes são fictícios, menos o primeiro:
-
-| O que você tem | O que digitar em Host |
+| O que você tem | O que digitar em Host (exemplos fictícios) |
 |---|---|
-| Homebrew App Store, que já vem no app | `https://switch.cdn.fortheusers.org/repo.json` |
-| Loja em um site | `https://loja.exemplo.com` |
-| Loja em uma pasta do site | `https://exemplo.com/switch/` |
-| Loja em outra porta | `http://loja.exemplo.com:8080` |
-| Catálogo em JSON no GitHub | `https://github.com/usuario/repositorio/blob/main/catalogo.json` |
-| Catálogo no seu computador | `http://192.168.0.10:8080/catalogo.json` |
+| 🌐 Loja em um site | `https://loja.exemplo.com` |
+| 📁 Loja em uma pasta do site | `https://exemplo.com/switch/` |
+| 🔌 Loja em outra porta | `http://loja.exemplo.com:8080` |
+| 🐙 Catálogo no GitHub | `https://github.com/usuario/repositorio/blob/main/catalogo.json` |
+| 💻 Catálogo no seu computador | `http://192.168.0.10:8080/catalogo.json` |
 
-**A loja pede login?** Preencha também **Usuário** e **Senha**. Eles ficam gravados no cartão SD sem
-criptografia, então use uma senha que não sirva para mais nada.
+> 🔑 **A loja pede login?** Preencha **Usuário** e **Senha**. Eles ficam no cartão SD sem criptografia, e o app não confere o certificado do site: use uma senha que não sirva para mais nada.
 
-### Alterar, desativar ou remover
+**Alterar, desativar ou remover:** abra a lista da aba em **Ajustes → Lojas**.
 
-Em **Ajustes → Lojas**, abra a lista da aba e escolha a loja:
-
-- **A** altera os dados. Para desativar sem apagar, mude **Ativada** para **Não** e salve com **X**.
-- **Y** abre as opções **Renomear** e **Remover**.
-- **ZL** e **ZR** mudam a ordem. Quando um item existe em duas lojas, valem os dados da primeira.
+| Botão | O que faz |
+|:---:|---|
+| <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> | Altera os dados. Para desativar, mude **Ativada** para **Não** e salve com <img src=".github/readme/botoes/x.svg" height="24" align="absmiddle" alt="X"> |
+| <img src=".github/readme/botoes/y.svg" height="24" align="absmiddle" alt="Y"> | Renomeia ou remove |
+| <img src=".github/readme/botoes/zl.svg" height="24" align="absmiddle" alt="ZL"> <img src=".github/readme/botoes/zr.svg" height="24" align="absmiddle" alt="ZR"> | Muda a ordem. Item repetido usa os dados da primeira loja |
 
 <p align="center">
   <img src=".github/readme/loja-6-lista.jpg" alt="Lista de lojas da aba Homebrews, com o endereço, a quantidade de itens e o botão Opções" width="49%">
   <img src=".github/readme/loja-7-opcoes.jpg" alt="Opções da loja: Renomear, Remover e Cancelar" width="49%">
 </p>
 
-### A loja não abriu?
-
-| Mensagem no app | O que fazer |
-|---|---|
-| Servidor não encontrado | Confira o endereço e se o console está na internet |
-| Autenticação exigida | Confira o usuário e a senha |
-| O servidor negou acesso ao índice | A loja recusou o app. Fale com quem a mantém |
-| O endereço abriu uma página da web | Falta o caminho do catálogo, como `/catalogo.json` |
-| Índice inválido | O endereço responde, mas não é um catálogo que o app entenda |
-| Não conseguiu abrir o índice criptografado | A loja só funciona no Tinfoil |
-
-## Mais informações
-
 <details>
-<summary><b>Criar o seu próprio catálogo</b></summary>
+<summary><b>🧩 Criar o seu próprio catálogo</b></summary>
 <br>
 
-É um arquivo JSON em um servidor que aceite *HTTP Range*, como o `npx http-server`. Com o title ID no nome
-do arquivo, `titledb` dá nome, capa e descrição ao item:
+É um arquivo JSON em um servidor que aceite *HTTP Range*, como o `npx http-server`. Com o title ID no nome do arquivo, `titledb` dá nome,
+capa e descrição ao item:
 
 ```json
 {
@@ -218,17 +198,36 @@ do arquivo, `titledb` dá nome, capa e descrição ao item:
 
 </details>
 
+## 🆘 Se algo der errado
+
 <details>
-<summary><b>Usar no Ryujinx</b></summary>
+<summary><b>🛒 A loja não abre</b></summary>
 <br>
 
-O emulador não instala jogos, então o NewBrew os salva em `.nsp` na pasta `games` do cartão SD virtual.
-Ligue o acesso à internet do convidado e acrescente `sdcard/games` às pastas de jogos do Ryujinx.
+| Mensagem | O que fazer |
+|---|---|
+| Servidor não encontrado | Confira o endereço e a internet do console |
+| Autenticação exigida | Confira o usuário e a senha |
+| O servidor negou acesso ao índice | Fale com quem mantém a loja |
+| O endereço abriu uma página da web | Falta o caminho do catálogo, como `/catalogo.json` |
+| Índice inválido | O endereço responde, mas não é um catálogo que o app entenda |
+| Não conseguiu abrir o índice criptografado | A loja só funciona no Tinfoil |
+
+</details>
+
+## 📚 Mais informações
+
+<details>
+<summary><b>🖥️ Usar no Ryujinx</b></summary>
+<br>
+
+O emulador não instala jogos, então o NewBrew os salva em `.nsp` na pasta `games` do cartão SD virtual. Ligue o acesso à internet do convidado e
+acrescente `sdcard/games` às pastas de jogos do Ryujinx.
 
 </details>
 
 <details>
-<summary><b>Compilar</b></summary>
+<summary><b>🛠️ Compilar</b></summary>
 <br>
 
 Requer o [devkitPro](https://devkitpro.org), com `devkitA64`, `libnx` e os portlibs do Switch:
@@ -248,7 +247,7 @@ make -j$(nproc)
 
 </details>
 
-## Apoie o projeto
+## 🍺 Apoie o projeto
 
 <p align="center">
   O NewBrew é gratuito e feito nas horas vagas. Se ele é útil para você, pague uma cerveja 🍺<br>
@@ -257,8 +256,8 @@ make -j$(nproc)
 
 <table align="center">
   <tr>
-    <th>Brasil: Pix</th>
-    <th>International: Buy Me a Coffee</th>
+    <th>🇧🇷 Brasil: Pix</th>
+    <th>🌎 International: Buy Me a Coffee</th>
   </tr>
   <tr>
     <td align="center">
@@ -276,13 +275,12 @@ make -j$(nproc)
   <sub>A doação é opcional e não libera nada a mais. <i>Support is optional and doesn't unlock anything.</i></sub>
 </p>
 
-## Aviso legal
+## 📜 Aviso legal
 
-O NewBrew **não apoia a pirataria**: não hospeda jogos nem mantém servidores de jogos. As lojas são de
-terceiros, que respondem pelo que oferecem. A única que vem no app é a Homebrew App Store; cadastrar e usar
-qualquer outra é decisão e responsabilidade sua. O projeto não tem vínculo com a Nintendo.
+O NewBrew **não apoia a pirataria** e não hospeda jogos. As lojas são de terceiros, que respondem pelo que oferecem. A única que vem no app é a
+Homebrew App Store; cadastrar e usar qualquer outra é decisão e responsabilidade sua. O projeto não tem vínculo com a Nintendo.
 
-## Créditos e licença
+## 🙏 Créditos e licença
 
 Baseado no [PortNX](https://github.com/CostelaCNX/PortNX), de CostelaCNX, que fez o app e a base de catálogo,
 download e instalação. Este é um fork não oficial: não peça ajuda sobre ele ao autor do PortNX. A
