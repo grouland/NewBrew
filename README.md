@@ -19,12 +19,12 @@
 </p>
 
 <p align="center">
-  <img src=".github/readme/descobrir.jpg" alt="Descobrir: item em destaque e lançamentos mais recentes" width="32.9%">
+  <img src=".github/readme/descobrir.jpg" alt="Descobrir: item em destaque e os mais bem avaliados, com as notas" width="32.9%">
   <img src=".github/readme/meus-jogos.jpg" alt="Instalados: os jogos do console e os homebrews do cartão" width="32.9%">
   <img src=".github/readme/downloads.jpg" alt="Downloads: progresso, velocidade, fila e espaço livre" width="32.9%">
 </p>
 
-<p align="center"><sub>Títulos e capas fictícios, de um catálogo de teste.</sub></p>
+<p align="center"><sub>Títulos, capas e notas fictícios, de um catálogo de teste.</sub></p>
 
 <p align="center">
   <a href="#-instalação">📦 Instalação</a> ·
@@ -40,9 +40,11 @@
 - 👾 **Homebrews prontos para baixar:** a [Homebrew App Store](https://hb-app.store/switch), gratuita, já vem ativada
 - 🛒 **Suas lojas,** no formato do Tinfoil ou em JSON, nas abas Jogos, Portados e Homebrews
 - 📦 **Instala sozinho** NSP, NSZ, XCI, XCZ e NRO, também de dentro de `.zip`, `.rar` e `.7z`
+- ⭐ **Notas do Metacritic,** com os mais bem avaliados primeiro e fileiras por gênero
 - 📥 **Downloads** com fila, progresso e retomada, mesmo depois de fechar o app
 - 🔔 **Atualizações à vista:** veja o que tem versão nova nas suas lojas e atualize tudo de uma vez
 - 🎮 **Instalados:** inicie, desinstale e crie atalhos de homebrews na tela inicial
+- 🌐 **Pelo navegador:** use a loja no celular ou no computador
 - 🚀 **Atualiza a si mesmo** pela internet
 - 👆 **Controle e toque,** em português, inglês e espanhol
 
@@ -98,9 +100,9 @@ vez. **Versões beta** chegam antes, mas podem ter falhas. Lojas, fila e ajustes
 | 🔄 **Portados** | Os ports das lojas que você cadastrar |
 | 👾 **Homebrews** | Programas e jogos da comunidade |
 | 📚 **Instalados** | O que está no console e no cartão, para iniciar, desinstalar ou criar atalho |
-| 🔎 **Buscar** | Procura em todas as abas |
+| 🔎 **Buscar** | Procura em todas as abas, ou explora por gênero |
 | 📥 **Downloads** | O andamento, a fila e o espaço livre |
-| 🔧 **Ajustes** | Lojas, idioma, atualização, conexão web e opções do app |
+| 🔧 **Ajustes** | Lojas, downloads, idioma, temas (menu no topo ou na lateral), atualização e conexão web |
 
 ## 🎮 Controles
 
@@ -211,6 +213,8 @@ capa e descrição ao item:
 <details>
 <summary><b>🛒 A loja não abre</b></summary>
 <br>
+
+Na mensagem de erro, **Tentar de novo** carrega a loja outra vez, e **Abrir Ajustes** leva direto à lista dela, para conferir o endereço.
 
 | Mensagem | O que fazer |
 |---|---|
