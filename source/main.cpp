@@ -3,6 +3,7 @@
 #include <install/es_ipc.h>
 #include <install/NcmWrapper.hpp>
 #include <install/ns_ext_ipc.h>
+#include <net/CurlRuntime.hpp>
 #include <net/HttpClient.hpp>
 #include <ui/MainApplication.hpp>
 
@@ -39,6 +40,7 @@ int main(int argc, char *argv[]) {
     esInitialize();
     nsInitialize();
     nsextInitialize();
+    psmInitialize();
 
     // Asked once, before the threads. What cannot install is an emulator.
     const bool console = pinx::install::CanInstall();
@@ -72,12 +74,14 @@ int main(int argc, char *argv[]) {
     app->GetInstaller()->shutdown();
     app->GetDownloader()->shutdown();
 
+    psmExit();
     nsextExit();
     nsExit();
     esExit();
     ncmExit();
     splCryptoExit();
     splExit();
+    pinx::net::StopCurl();
     socketExit();
 
     // Here because the window, now closed, reads its images from the file of the app.

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 // Opaque curl typedef so this header does not pull in <curl/curl.h>. It matches
 // libcurl's own default (no CURL_STRICTER), so including both is harmless.
 typedef void CURL;
@@ -27,5 +29,11 @@ class CurlHandle {
     private:
         CURL *curl_ = nullptr;
 };
+
+std::string CurlFailure();  // why there is no handle, in English
+
+// Gives back what curl holds of the console. After the last request and before socketExit():
+// the version that opens next runs in the same process, where what was left open still counts.
+void StopCurl();
 
 }

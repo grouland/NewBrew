@@ -55,12 +55,7 @@ void SearchTab::Run() {
             int rank = -1;
             if(mode_ == Mode::Genre) {
                 if(std::find(e->genres.begin(), e->genres.end(), query_) != e->genres.end()) rank = 0;
-            } else {
-                const auto at = e->key.find(q);
-                if(at == 0) rank = 0;
-                else if(at != std::string::npos) rank = 1;
-                else if(StartsWord(e->hay, q)) rank = 2;
-            }
+            } else rank = SearchRank(*e, q);
             if(rank >= 0) found.push_back({rank, e});
         }
         std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) {

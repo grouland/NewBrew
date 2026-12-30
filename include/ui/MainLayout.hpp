@@ -123,6 +123,7 @@ private:
     void Toast(const std::string &text) override { Show({text}); }
     void Show(Notice notice);
     void LanguageChanged() override;
+    void StoresChanged() override;
 
     std::unique_ptr<Screen> &At(Tab tab) { return tabs_[static_cast<s32>(tab)]; }
     Screen &Current() { return in_details_ ? static_cast<Screen &>(*details_) : *At(tab_); }
@@ -151,6 +152,7 @@ private:
     void Enter(float dx, float dy);
     void DrawAmbient(Canvas &c);
     void DrawToast(Canvas &c);
+    void DrawBattery(Canvas &c, s32 x, s32 y);
     void DrawHeader(Canvas &c);
     void DrawMenu(Canvas &c, float open);
     Canvas::Color TabColor(Canvas &c, s32 i);

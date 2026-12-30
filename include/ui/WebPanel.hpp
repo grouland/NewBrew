@@ -47,7 +47,10 @@ class WebPanel {
         const View &Get() const { return view_; }
         bool Used() const;      // a browser is looking at it now
         bool Reachable() const { return server_.Running() && server_.Address() != 0; }  // or one may come
-        bool TakeRestart();     // the version that was sent takes the place of this one: leave
+        // Another version takes the place of this one, so leave: one that was sent, or the one
+        // found by the updater.
+        enum class Leave { No, Sent, Found };
+        Leave TakeRestart();
         EntryRef TakeLaunch();  // something installed that was asked to start
 
     private:
@@ -60,6 +63,7 @@ class WebPanel {
         int                  frames_ = 0;
         std::atomic<double>  used_{-1000};
         double               restart_at_ = 0;
+        Leave                restart_to_ = Leave::Sent;
         std::atomic<bool>    restarting_{false};  // nothing else is received
         EntryRef             launch_;
         double               launch_at_ = 0;
@@ -124,8 +128,14 @@ class WebPanel {
         Response DoUpdates(const Request &r);
         Response DoFile(const Request &r);
         Response DoSettings(const Request &r);
+        Response Store(const Request &r);     // one of them, for the form of the page
+        Response StoreTry(const Request &r);  // what came of trying it
+        Response DoStore(const Request &r);
         Response Log(const Request &r);
         Response Restart(const Request &r);
+        Response Version();                    // what the release found says
+        Response DoVersion(const Request &r);  // the button of Settings > Update
+        Response LeaveFor(Leave to, bool anyway, const std::function<bool()> &can);
         bool     Refresh();  // the shelves; false: the interface did not answer
         EntryRef Find(const std::string &id) const;
         std::string Picture(const Entry &e);

@@ -147,11 +147,7 @@ void DownloadManager::run(Request req) {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(req.dest_path).parent_path(), ec);
 
-    std::uint64_t existing_part_size = 0;
-    if(std::filesystem::exists(part, ec)) {
-        existing_part_size = static_cast<std::uint64_t>(std::filesystem::file_size(part, ec));
-        if(ec) existing_part_size = 0;
-    }
+    std::uint64_t existing_part_size = SizeOf(part);
 
     bool part_already_complete = false;
     if(req.expected_size > 0) {

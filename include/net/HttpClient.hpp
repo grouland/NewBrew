@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,7 @@ struct HttpOptions {
     std::size_t body_limit  = 0;       // Get(): maximum unpacked bytes; 0 = no limit
 
     std::vector<std::string> extra_headers;  // e.g. "Accept: application/json"
+    std::optional<std::vector<Login>> logins;  // in the place of the ones of SetLogins()
 
     std::function<bool()> cancel;  // return true to abort the transfer
     std::function<void(std::uint64_t got, std::uint64_t total)> progress;  // Get(): as sent; total 0 = not known

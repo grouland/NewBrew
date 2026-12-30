@@ -320,10 +320,9 @@ std::vector<DetailsTab::Row> DetailsTab::RowsOf(const EntryRef &entry, Choice ki
 }
 
 TransferRef DetailsTab::TransferFor(const Services &sv, const Row &row) {
-    const auto rank = [](const Transfer &t) { return t.Pending() ? 3 : t.state == Transfer::State::Done ? 2 : t.state == Transfer::State::Failed ? 1 : 0; };
     TransferRef best = sv.queue->Find(row.file->url);
     for(const auto &file : row.sources) {
-        if(const auto t = sv.queue->Find(file->url); t && (!best || rank(*t) > rank(*best))) best = t;
+        if(const auto t = sv.queue->Find(file->url); t && (!best || t->Rank() > best->Rank())) best = t;
     }
     return best;
 }

@@ -8,6 +8,7 @@
 
 #include <app/Files.hpp>
 #include <app/Nro.hpp>
+#include <install/ContentMeta.hpp>
 #include <install/CryptoUtils.hpp>
 #include <install/NcaStructs.hpp>
 #include <install/NcmWrapper.hpp>
@@ -274,13 +275,6 @@ Bytes MakeNacp(const std::string &raw, const std::string &name, const std::strin
     return out;
 }
 
-std::string HexOf(const NcmContentId &id) {
-    std::string out;
-    char two[3];
-    for(const auto b : id.c) { std::snprintf(two, sizeof(two), "%02x", b); out += two; }
-    return out;
-}
-
 Nca MakeList(std::uint64_t id, const std::vector<Nca> &ncas, const NcmApplicationMetaExtendedHeader &extended, NcmStorageId where, const HeaderKey *key) {
     PackagedContentMetaHeader h{};
     h.title_id             = id;
@@ -356,7 +350,7 @@ bool MakeForwarder(const std::string &nro, NcmStorageId where, const std::string
 
     if(!console) {  // a package, which the emulator lists
         std::vector<NamedFile> files;
-        for(auto &nca : ncas) files.push_back({HexOf(nca.id) + (nca.type == NcmContentType_Meta ? ".cnmt.nca" : ".nca"), std::move(nca.data)});
+        for(auto &nca : ncas) files.push_back({NcaIdToString(nca.id) + (nca.type == NcmContentType_Meta ? ".cnmt.nca" : ".nca"), std::move(nca.data)});
         const Bytes nsp = MakePfs0(files);
         std::error_code ec;
         std::filesystem::create_directories(kGamesFolder, ec);

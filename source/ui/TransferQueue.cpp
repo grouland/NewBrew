@@ -164,8 +164,8 @@ bool TransferQueue::Add(const EntryRef &entry) {
 
 void TransferQueue::Cancel(const TransferRef &t, bool delete_file) {
     if(t->state == Transfer::State::Waiting) {
-        items_.erase(std::find(items_.begin(), items_.end(), t));
-        tidy_ = tidy_ || t->install;
+        // It may be gone already: the page can change the line with a question open here.
+        if(std::erase(items_, t) > 0) tidy_ = tidy_ || t->install;
     } else if(t->state == Transfer::State::Active) {
         t->cancel_requested = true;
         t->delete_on_cancel = delete_file;
@@ -219,10 +219,9 @@ TransferRef TransferQueue::Find(const std::string &url) const {
 
 TransferRef TransferQueue::Find(const Entry &item) const {
     if(item.options.empty()) return Find(item.url);
-    auto rank = [](const Transfer &t) { return t.Pending() ? 3 : t.state == Transfer::State::Done ? 2 : t.state == Transfer::State::Failed ? 1 : 0; };
     TransferRef best;
     for(const auto &o : item.options)
-        if(const TransferRef t = Find(o->url); t && (!best || rank(*t) > rank(*best))) best = t;
+        if(const TransferRef t = Find(o->url); t && (!best || t->Rank() > best->Rank())) best = t;
     return best;
 }
 
@@ -471,8 +470,10 @@ void TransferQueue::PollLive(Lane &lane) {
     t.total = s.total;
     switch(s.state) {
         case AState::Ready:
-            // From here on it writes where something may be being removed.
-            if(hold_) return;
+            // From here on it writes: not with an installation or a removal going on, and
+            // before the next package.
+            SetStage(lane, Stage::WaitingInstall);
+            if(lanes_[0].item || hold_) return;
             SetStage(lane, Stage::Installing);
             archives_.Place();
             return;

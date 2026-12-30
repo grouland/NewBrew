@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fstream>
 #include <cstdio>
 #include <sys/statvfs.h>
 
@@ -221,6 +222,11 @@ bool StartsWord(const std::string &hay, const std::string &q) {
         if(before < 0x80 && !std::isalnum(before)) return true;
     }
     return false;
+}
+
+int SearchRank(const Entry &e, const std::string &q) {
+    const auto at = e.key.find(q);
+    return at == 0 ? 0 : at != std::string::npos ? 1 : StartsWord(e.hay, q) ? 2 : -1;
 }
 
 const char *SortKey(SortBy s) {
@@ -609,6 +615,23 @@ SpaceInfo ReadSpace(bool nand) {
         out.ok    = true;
     }
     return out;
+}
+
+const BatteryInfo &Battery() {
+    static BatteryInfo now;
+    static double read_at = -100;
+    if(motion::Now() - read_at < 2) return now;
+    read_at = motion::Now();
+    u32 percent = 0;
+    PsmChargerType charger = PsmChargerType_Unconnected;
+    now.ok       = R_SUCCEEDED(psmGetBatteryChargePercentage(&percent));
+    now.percent  = static_cast<s32>(std::min<u32>(percent, 100));
+    now.charging = R_SUCCEEDED(psmGetChargerType(&charger)) && (charger == PsmChargerType_EnoughPower || charger == PsmChargerType_LowPower);
+#ifdef PNX_TEST_INPUT
+    // "35 1": 35 % and charging.
+    if(std::ifstream in(pinx::app::Config::Dir() + "/teste_bateria.txt"); in >> now.percent >> now.charging) now.ok = now.percent >= 0;
+#endif
+    return now;
 }
 
 std::optional<std::string> AskText(const std::string &header, const std::string &initial, u32 max_length, bool secret) {

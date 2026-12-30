@@ -65,16 +65,6 @@ void OpenNext() {
     if(Updater::KnowsSelf() && envHasNextLoad()) envSetNextLoad(target.c_str(), ("\"" + target + "\"").c_str());
 }
 
-// Its header says that it is an app, and how long it is without the icon and the romfs.
-bool IsNro(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    NroHeader h{};
-    in.seekg(sizeof(NroStart));
-    in.read(reinterpret_cast<char *>(&h), sizeof(h));
-    std::error_code ec;
-    return in.good() && h.magic == NROHEADER_MAGIC && h.size <= fs::file_size(path, ec) && !ec;
-}
-
 // The address of a simulated release, in the test version.
 std::string TestUrl() {
     std::string url;
@@ -277,11 +267,11 @@ void Updater::RunDownload() {
         },
         [this] { return cancel_.load(); });
     if(cancel_.load()) { Set(State::Available); return; }
-    if(!res.success) { Fail(res.bad_tls ? Problem::Certificate : Problem::Network, res.error); return; }
+    if(!res.success) { Fail(res.bad_tls ? Problem::Certificate : res.problem == pinx::app::Problem::Storage ? Problem::File : Problem::Network, res.error); return; }
 
     const std::string got = download::Sha256File(part, [this] { return cancel_.load(); });
     if(cancel_.load()) { Set(State::Available); return; }
-    if(got != sha256 || !IsNro(part)) {
+    if(got != sha256 || !WholeNro(part)) {
         fs::remove(part, ec);
         Fail(Problem::Damaged);
         return;
@@ -350,7 +340,7 @@ bool Updater::ApplyPending() {
     std::error_code ec;
     fs::remove(PendingFile(), ec);  // first: whatever happens, it is not tried again
     if(ec || !KnowsSelf() || !envHasNextLoad() || CompareVersions(version, APP_VERSION) <= 0) return false;
-    if(fs::file_size(NewFile(), ec) != size || ec || !IsNro(NewFile())) return false;
+    if(fs::file_size(NewFile(), ec) != size || ec || !WholeNro(NewFile())) return false;
     if(!Replace()) return false;
     OpenNext();
     return true;  // also without it: this one can no longer read its own images

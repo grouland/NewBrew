@@ -42,7 +42,6 @@ class UpdateStore {
         std::size_t Start(const Update &u) { return Add(u) ? 1 : 0; }
         std::size_t StartAll();  // how many went to the queue
         bool Ignore(const std::string &key, const std::string &version);  // false: it could not be saved
-        std::size_t Ignored() const { return ignored_; }  // there is an update, but the user does not want it
         bool ForgetIgnored();
 
         // Of an item of a catalog; a game is as updated as the best its stores have.
@@ -62,7 +61,6 @@ class UpdateStore {
         std::unordered_map<std::string, std::size_t> by_key_; // title -> |all_|
         std::array<std::uint32_t, kSourceCount> catalogs_{};
         std::uint32_t library_at_ = 0, revision_ = 1;
-        std::size_t   ignored_ = 0;
         bool          scanned_ = false;
 
         void Rebuild();

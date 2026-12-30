@@ -410,6 +410,8 @@ ZipStream::Answer ZipStream::Run() {
     std::filesystem::create_directories(req_.folder.substr(0, req_.folder.size() - 1), ec);
     cur_ = 0;
     Resume();
+    // Canceled while it read what is on the card: what was kept stays, to go on from there.
+    if(!now_ && req_.http.cancel && req_.http.cancel() && std::filesystem::exists(req_.state, ec)) return Answer::Canceled;
     if(!now_) Save(0, 0, 0);  // from here on the folder has an owner
     else saved_at_ = Now();
     Tell();

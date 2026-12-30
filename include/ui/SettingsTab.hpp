@@ -24,6 +24,12 @@ class SettingsTab : public Screen {
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
         static Said StoreStatus(const Services &sv, Source s, const std::string &catalog);  // what came of it
+        static std::string StoreHas(std::size_t files, std::size_t folders, const std::string &message);
+        // The version of the app: where it is, its button and what the release says. The page has the same.
+        static Said UpdateStatus(const pinx::app::Updater::Snapshot &u);
+        static std::string UpdateLabel(const pinx::app::Updater::Snapshot &u);
+        static std::string NotesText(const std::string &notes);  // without the marks of Markdown
+        void StoresChanged();  // by a browser, maybe with this list or its form open
 
     private:
         using Updater = pinx::app::Updater;
@@ -41,7 +47,7 @@ class SettingsTab : public Screen {
 
         // A line of the panel: something to choose, to turn on or to open.
         struct Option {
-            enum class Kind { Choice, Switch, Link, Button } kind = Kind::Link;  // Button: at kDarkButton
+            enum class Kind { Choice, Switch, Link, Button } kind = Kind::Link;  // Button: at DarkButton()
             std::string name, help, value;
             bool on = false;
             std::function<void()> act;  // empty: nothing to do here
@@ -75,6 +81,7 @@ class SettingsTab : public Screen {
         std::optional<pinx::app::CatalogSource> draft_;
         pinx::app::StoreAddress address_;  // of the draft, in parts
         s32    editing_ = -1;  // index in Sources(), -1 for a new one
+        pinx::app::CatalogSource original_;  // that one, as it was when the form opened
         s32    field_ = 0;
         Dialog ask_;
 
@@ -94,7 +101,6 @@ class SettingsTab : public Screen {
         void SetLanguage(const std::string &lang);
         void AskWhichTab();
         void ActUpdate();
-        std::string UpdateLabel(const Updater::Snapshot &u) const;  // of its button
         const std::string &Notes(const Updater::Snapshot &u);
         void DrawPanel(Canvas &c);
         void DrawUpdate(Canvas &c, s32 y);
@@ -110,7 +116,7 @@ class SettingsTab : public Screen {
         void SaveForm();
         void LeaveForm();      // asks first when something changed
         void CloseForm() { draft_.reset(); shown_at_ = motion::Now(); }
-        bool Changed() const;
+        bool Changed() const { return *draft_ != original_; }
         void AskOptions();     // what can be done with the catalog in focus
         void Rename();
         void Move(s32 d);  // the catalog in focus, up or down

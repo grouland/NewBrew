@@ -147,6 +147,42 @@ void TakeLogin(CatalogSource &s) {
     s.url.erase(from, at + 1 - from);
 }
 
+bool ValidPort(const std::string &s) {
+    if(s.empty() || s.size() > 5 || s.find_first_not_of("0123456789") != std::string::npos) return false;
+    const int n = std::stoi(s);
+    return n > 0 && n < 65536;
+}
+
+const char *TypeAddress(StoreAddress &a, CatalogSource &login, const std::string &text) {
+    const bool whole = text.find("://") != std::string::npos;
+    CatalogSource typed{"", whole ? text : a.protocol + "://" + text};
+    TakeLogin(typed);  // "user:password@host" fills the other fields
+    const auto to = SplitAddress(typed.url);
+    if(to.protocol != "http" && to.protocol != "https") return "settings.bad_protocol";
+    if(!to.port.empty() && !ValidPort(to.port)) return "settings.bad_port";
+    a.protocol = to.protocol;
+    a.host     = to.host;
+    if(whole || !to.port.empty()) a.port = to.port;
+    if(whole || to.path != "/")   a.path = to.path;
+    if(!typed.username.empty() || !typed.password.empty()) {
+        login.username = typed.username;
+        login.password = typed.password;
+    }
+    return nullptr;
+}
+
+const char *StoreProblem(const StoreAddress &a, const std::vector<CatalogSource> &list, std::ptrdiff_t except) {
+    if(a.host.empty()) return "settings.need_host";
+    if(a.protocol != "http" && a.protocol != "https") return "settings.bad_protocol";
+    if(!a.port.empty() && !ValidPort(a.port)) return "settings.bad_port";
+    // The usual port may be written in one and not in the other.
+    const auto same = [](const std::string &url) { return JoinAddress(SplitAddress(url)); };
+    const std::string url = same(JoinAddress(a));
+    for(std::size_t i = 0; i < list.size(); ++i)
+        if(static_cast<std::ptrdiff_t>(i) != except && same(list[i].url) == url) return "settings.repeated";
+    return nullptr;
+}
+
 std::string Config::Dir()  { return "sdmc:/switch/NewBrew"; }
 std::string Config::Path() { return Dir() + "/config.json"; }
 

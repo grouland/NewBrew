@@ -71,7 +71,7 @@ async function call(path, body) {
 }
 
 const kNear = { wait: 'library.wait', installing: 'library.installing', running: 'library.running', name: 'details.bad_name' };
-const why = e => !(e instanceof Refused) ? t('web.error_network') : T[kNear[e.message]] ?? T['web.error_' + e.message] ?? t('web.error_network');
+const why = e => !(e instanceof Refused) ? t('web.error_network') : T[kNear[e.message]] ?? T['web.error_' + e.message] ?? T[e.message] ?? t('web.error_network');
 const complain = e => { if (e.status !== 401) toast(why(e), 'bad'); };
 
 // Sends, says what went wrong, and looks at the app again.
@@ -164,9 +164,14 @@ function card(item, sub) {
 
 // ---- What opens over the screen ------------------------------------------------------
 
+// |leave|: what a click outside and Esc do, when closing is not enough.
 function modal(name, ...kids) {
   const d = el('dialog', { class: name }, ...kids);
-  d.addEventListener('click', e => { if (e.target !== d) return; const b = d.getBoundingClientRect(); if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) d.close(); });
+  d.leave = () => d.close();
+  // Esc comes here first: a second "cancel" in a row closes the dialog whatever is said to it.
+  d.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); d.leave(); } });
+  d.addEventListener('cancel', e => { if (e.target === d) { e.preventDefault(); d.leave(); } });
+  d.addEventListener('click', e => { if (e.target !== d) return; const b = d.getBoundingClientRect(); if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) d.leave(); });
   d.addEventListener('close', () => { d.remove(); document.documentElement.style.overflow = document.querySelector('dialog') ? 'hidden' : ''; });
   document.body.append(d);
   document.documentElement.style.overflow = 'hidden';
@@ -458,17 +463,17 @@ function Item(id, from) {
   function draw() {
     light(d, true);
     const big = Math.max(0, ...d.options.map(o => o.size)), low = d.free !== undefined && big > d.free;
-    put(box, d, () => [over(), el('div', { class: 'details' }, big_(d),
+    put(box, d, () => [over(), el('div', { class: 'details' }, el('div', { class: 'left' }, big_(d),
       el('div', { class: 'act' }, el('button', { class: d.action.main ? 'button main ring' : 'button ring', type: 'button', disabled: !d.action.what, onclick: main }, d.action.label),
         d.addons && el('div', { class: 'extra' }, [['dlcs', 'details.dlcs'], ['updates', 'details.updates']].map(([k, name]) => el('button', { class: 'button ring', type: 'button', onclick: () => pick(t(name) + ' · ' + d.name, x => x[k]) }, d.loading ? t(name) : `${t(name)} (${d[k].length})`))),
-        el('div', { class: 'where' }, el('p', {}, d.dest), d.said ? tone(d.said) : [d.free !== undefined && el('p', {}, t('details.free', size(d.free))), low && el('p', { class: 'warn' }, t('details.low_space'))])),
+        el('div', { class: 'where' }, el('p', {}, d.dest), d.said ? tone(d.said) : [d.free !== undefined && el('p', {}, t('details.free', size(d.free))), low && el('p', { class: 'warn' }, t('details.low_space'))]))),
       el('div', { class: 'info' }, el('div', { class: 'title' }, el('p', { class: 'soft' }, d.kind_name), el('h1', {}, d.name)),
         el('div', { class: 'rest' }, el('dl', { class: 'facts' }, d.facts.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))), el('p', { class: d.description ? 'about' : 'about soft' }, d.description || t('details.no_description')),
           d.changes && [el('h3', {}, t('details.changes')), el('p', { class: 'note' }, d.changes)], d.notes && [el('h3', {}, t('details.notes')), el('p', { class: 'note' }, d.notes)])))]);
     pickers.forEach(f => f());
   }
   const first = known.get(id);
-  put(box, 'loading', () => [over(), el('div', { class: 'details' }, first ? big_(first) : el('div', { class: 'cover blank' }), el('div', { class: 'act' }), el('div', { class: 'info' }, el('div', { class: 'title' }, first && [el('p', { class: 'soft' }, t(kKinds[first.kind])), el('h1', {}, first.name)])))]);
+  put(box, 'loading', () => [over(), el('div', { class: 'details' }, el('div', { class: 'left' }, first ? big_(first) : el('div', { class: 'cover blank' }), el('div', { class: 'act' })), el('div', { class: 'info' }, el('div', { class: 'title' }, first && [el('p', { class: 'soft' }, t(kKinds[first.kind])), el('h1', {}, first.name)])))]);
   if (first) light(first, true);
   load();
   return { box, name: 'item', from: () => d?.kind || from, leave() { gone = true; clearTimeout(again); }, tick() {
@@ -497,8 +502,8 @@ function gallery(d) {
 // ---- Downloads --------------------------------------------------------------------------------------
 
 function Downloads() {
-  const box = el('section'), sum = el('span', { class: 'count' }), cards = el('div'), pills = el('div', { class: 'pills', role: 'tablist' }), rows = el('div', { class: 'rows' }), side = el('aside', { class: 'aside' });
-  box.append(el('header', { class: 'head' }, el('h1', {}, t('nav.downloads')), sum), el('div', { class: 'queue' }, el('div', {}, cards, pills, rows), side));
+  const box = el('section', { class: 'fit' }), sum = el('span', { class: 'count' }), cards = el('div'), pills = el('div', { class: 'pills', role: 'tablist' }), rows = el('div', { class: 'rows' }), side = el('aside', { class: 'aside pane' });
+  box.append(el('header', { class: 'head' }, el('h1', {}, t('nav.downloads')), sum), el('div', { class: 'queue columns' }, el('div', { class: 'pane' }, cards, pills, rows), side));
   let pill = -1, files = [], filesOf = null, last = '', ended = '';
   const live = new Map(), do_ = (i, what) => act('queue', { id: i.id, do: what });
 
@@ -653,13 +658,97 @@ function Search() {
   } };
 }
 
+// ---- The form of a store: the fields of the console, in its order, and a try before saving ----
+
+const kAddress = /^\s*(https?):\/\/(?:([^/?#]*)@)?(\[[^\]]*\]|[^/?#:]*)(?::(\d*))?([/?#].*)?$/i;
+const plain = s => { try { return decodeURIComponent(s); } catch { return s; } };
+
+async function openStore(tab, id, changed) {
+  let first = { protocol: 'https', host: '', port: '', path: '/', user: '', name: '', on: true };
+  if (id) try { first = await call('store?' + new URLSearchParams({ tab, id })); } catch (e) { complain(e); if (e.message === 'item') changed(); return; }
+  let protocol = first.protocol, on = first.on, mine = 0, bare = false; // |bare|: a login pasted without a password: the one kept goes
+  const inputs = {};
+  const entry = (key, wide, name, help, props) => el('label', { class: 'entry ' + wide }, el('span', {}, t(name)), inputs[key] = el('input', { type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', value: first[key] || '', oninput: forget, ...props }), el('span', { class: 'help' }, t(help)));
+  const choice = (options, now, pick) => { const all = options.map(([v, name]) => el('button', { class: 'pill ring', type: 'button', role: 'radio', onclick: () => { pick(v); forget(); mark(); } }, name)); const mark = () => all.forEach((b, i) => { const it = options[i][0] === now(); b.classList.toggle('on', it); b.classList.toggle('off', !it); b.setAttribute('aria-checked', String(it)); }); mark(); return Object.assign(el('div', { class: 'choice', role: 'radiogroup' }, all), { mark }); };
+
+  // What came of the try is of what was in the fields then.
+  function forget() { mine++; tryButton.disabled = false; say('soft', t('web.store_try_help')); }
+  function say(kind, text, names) { result.replaceChildren(el('p', { class: kind }, text), names?.length ? el('p', { class: 'soft two' }, t('web.store_first', names.join(' · '))) : ''); }
+
+  const result = el('div', { class: 'result', role: 'status' });
+  const protocols = choice([['https', 'https'], ['http', 'http']], () => protocol, v => { protocol = v; });
+  const tryButton = el('button', { class: 'button ring', type: 'button', onclick: attempt }, t('web.store_try')), saveButton = el('button', { class: 'button main ring' }, t('settings.save'));
+  const flag = el('button', { class: 'tile ring', type: 'button', role: 'switch', 'aria-checked': String(on), onclick: () => { on = !on; flag.setAttribute('aria-checked', String(on)); } }, el('span', { class: 'grow' }, el('span', { class: 'name' }, t('settings.enabled')), el('span', { class: 'help' }, t('settings.enabled_help'))), el('i', { class: 'switch' }));
+  const form = el('form', { noValidate: true, autocomplete: 'off', onsubmit: e => { e.preventDefault(); save(); } }, el('h1', {}, t(id ? 'settings.edit_catalog' : 'settings.add_catalog')),
+    !id && el('div', { class: 'entry' }, el('span', {}, t('settings.which_tab')), choice(['games', 'ports', 'homebrew'].map(k => [k, t('nav.' + k)]), () => tab, v => { tab = v; }), el('span', { class: 'help' }, t('settings.which_tab_text'))),
+    el('div', { class: 'fields' }, el('div', { class: 'entry one' }, el('span', {}, t('settings.protocol')), protocols),
+      entry('host', '', 'settings.host', 'settings.host_help', { inputmode: 'url', maxLength: 500, placeholder: t('settings.required'), onchange: split }),
+      entry('port', 'one', 'settings.port', 'settings.port_help', { inputmode: 'numeric', maxLength: 5, placeholder: t('settings.optional') }),
+      entry('path', 'all', 'settings.path', 'settings.path_help', { inputmode: 'url', maxLength: 500, onchange: split }),
+      entry('user', '', 'settings.user', 'settings.user_help', { maxLength: 100, placeholder: t('settings.optional') }),
+      entry('password', '', 'settings.password', 'web.store_plain', { type: 'password', autocomplete: 'new-password', maxLength: 100, placeholder: t(first.has_password ? 'web.store_keep' : 'settings.optional') }),
+      entry('name', '', 'settings.catalog_name', 'settings.name_help', { autocapitalize: 'sentences', maxLength: 40, placeholder: t('settings.optional') }), el('div', { class: 'entry flag' }, flag)),
+    el('footer', {}, result, el('div', { class: id ? 'buttons' : 'buttons three' }, id && el('button', { class: 'button ring', type: 'button', onclick: remove }, t('hints.remove')), el('span', { class: 'grow' }), el('button', { class: 'button ring', type: 'button', onclick: () => d.leave() }, t('hints.cancel')), tryButton, saveButton)));
+  const values = () => ({ tab, id, protocol, ...Object.fromEntries(Object.entries(inputs).filter(([k, i]) => k !== 'password' || i.value || bare).map(([k, i]) => [k, i.value])), on });
+  const d = modal('store-form', form), start = JSON.stringify(values());
+  forget();
+  if (!phone.matches) inputs.host.focus();
+  d.leave = async () => {
+    if (JSON.stringify(values()) === start) { d.close(); return; }
+    const answer = await ask(t('settings.unsaved_title'), t('settings.unsaved_text'), [t('settings.save'), t('settings.discard'), t('settings.keep_editing')]);
+    if (answer === 0) save(); else if (answer === 1) d.close();
+  };
+  d.addEventListener('close', () => { mine++; });
+
+  // A whole address in one of the fields fills the others.
+  function split(e) {
+    const at = kAddress.exec(e.target.value);
+    if (!at) return;
+    protocol = at[1].toLowerCase();
+    protocols.mark();
+    inputs.host.value = at[3]; inputs.port.value = at[4] || ''; inputs.path.value = at[5] ? at[5].replace(/^(?!\/)/, '/').trimEnd() : '/';
+    if (at[2] !== undefined) { const c = at[2].indexOf(':'); bare = c < 0; if (bare) inputs.password.placeholder = t('settings.optional'); inputs.user.value = plain(c < 0 ? at[2] : at[2].slice(0, c)); inputs.password.value = c < 0 ? '' : plain(at[2].slice(c + 1)); }
+  }
+  for (const k of ['host', 'path']) inputs[k].addEventListener('paste', e => setTimeout(() => split(e)));
+
+  function wrong(e) {
+    if (e.status === 401) return;
+    say('bad', why(e));
+    ({ 'settings.need_host': inputs.host, 'settings.bad_port': inputs.port, password: inputs.password })[e.message]?.focus();
+  }
+  async function attempt() {
+    forget();
+    const now = mine;
+    tryButton.disabled = true;
+    say('soft', t('web.store_trying'));
+    try {
+      const asked = await call('store', { do: 'try', ...values() });
+      while (now === mine) {
+        const r = await call('store/try?id=' + asked.id);
+        if (now !== mine) return;
+        if (r.said) { say(r.said.tone, r.said.text, r.names); break; }
+        if (r.got) say('soft', t('web.store_trying_size', size(r.got)));
+        await new Promise(done => setTimeout(done, 500));
+      }
+    } catch (e) { if (now === mine) wrong(e); }
+    if (now === mine) tryButton.disabled = false;
+  }
+  async function send(body, said) {
+    saveButton.disabled = true;
+    try { await call('store', body); toast(said); d.close(); changed(); poll(); } catch (e) { forget(); wrong(e); }
+    saveButton.disabled = false;
+  }
+  function save() { if (!saveButton.disabled) send({ do: 'save', ...values() }, t('web.store_saved')); }
+  async function remove() { if (await ask(t('settings.remove_title'), t('settings.remove_text', first.name || first.host), [t('hints.remove'), t('hints.cancel')]) === 0) send({ do: 'remove', tab, id }, t('web.store_removed')); }
+}
+
 // ---- Settings ------------------------------------------------------------------------------------------------
 
 function Settings() {
-  const box = el('section'), menu = el('nav', { class: 'sections' }), part = el('div', { class: 'part' });
+  const box = el('section', { class: 'fit' }), menu = el('nav', { class: 'sections pane' }), part = el('div', { class: 'part pane' });
   const all = [['stores', 9], ['downloads', 4], ['language', 5], ['themes', 11], ['update', 0], ['web', 14], ['about', 8]];
-  box.append(el('header', { class: 'head' }, el('h1', {}, t('nav.settings'))), el('div', { class: 'settings' }, menu, part));
-  let at = 'stores', s = null, file = null, log = 'network', said = ['', ''], seen = '';
+  box.append(el('header', { class: 'head' }, el('h1', {}, t('nav.settings'))), el('div', { class: 'settings columns' }, menu, part));
+  let at = 'stores', s = null, file = null, log = 'network', said = ['', ''], seen = '', notes = '', notesOf = '', leaving = '';
 
   async function set(body, text) { if (await act('settings', body, text)) load(); }
   const row = (o) => el('button', { class: 'tile ring', type: 'button', role: o.on === undefined ? undefined : o.radio ? 'radio' : 'switch', 'aria-checked': o.on === undefined ? undefined : String(!!o.on), onclick: o.run },
@@ -668,17 +757,59 @@ function Settings() {
   const flip = (key, name, help) => ({ name: t(name), help: t(help), on: s[key], run: () => set({ set: key, on: !s[key] }) });
 
   const parts = {
-    stores: () => [el('p', {}, t('settings.stores_text')), ...['games', 'ports', 'homebrew'].flatMap(k => [el('h3', {}, t({ games: 'settings.games_catalog', ports: 'settings.ports_catalog', homebrew: 'settings.homebrew_catalog' }[k])),
-      s.stores[k].length ? group(s.stores[k].map(c => ({ name: c.name, help: c.said.text, tone: c.said.tone === 'good' ? '' : c.said.tone, on: c.on, run: () => set({ set: 'store', tab: k, id: c.id, on: !c.on }) }))) : el('p', {}, t('settings.not_set'))]), el('p', {}, t('web.stores_note')), el('p', {}, t('notice.short'))],
+    stores: () => [el('p', {}, t('settings.stores_text')), el('button', { class: 'button main ring add', type: 'button', onclick: () => openStore('games', '', load) }, '+  ' + t('settings.add_catalog')), ...['games', 'ports', 'homebrew'].flatMap(k => [el('h3', {}, t({ games: 'settings.games_catalog', ports: 'settings.ports_catalog', homebrew: 'settings.homebrew_catalog' }[k])),
+      s.stores[k].length ? el('div', { class: 'options' }, s.stores[k].map(c => el('div', { class: 'store' }, row({ name: c.name, help: c.said.text, tone: c.said.tone === 'good' ? '' : c.said.tone, on: c.on, run: () => set({ set: 'store', tab: k, id: c.id, on: !c.on }) }), el('button', { class: 'button ring', type: 'button', 'aria-label': t('hints.change') + ': ' + c.name, onclick: () => openStore(k, c.id, load) }, t('hints.change'))))) : el('p', {}, t('settings.not_set'))]), el('p', {}, t('web.stores_note')), el('p', {}, t('notice.short'))],
     downloads: () => [el('p', {}, t('settings.dest_text')), group(s.choose ? [false, true].map(n => ({ radio: true, name: t(n ? 'settings.nand' : 'settings.sd_card'), help: t(n ? 'settings.nand_help' : 'settings.sd_help'), value: state.space[+n].ok ? t('details.free', size(state.space[+n].free)) : '', on: s.nand === n, run: () => set({ set: 'nand', on: n }) })) : [],
       flip('delete_after', 'settings.delete_after', 'settings.delete_after_help'), flip('several', 'settings.several', 'settings.several_help'), s.ignored > 0 && { name: t('settings.ignored'), help: t('settings.ignored_help'), value: String(s.ignored), run: () => set({ set: 'ignored' }, t('settings.ignored_back')) })],
     language: () => [el('p', {}, t('settings.language_help')), group([['pt-BR', 'lang_ptbr'], ['en-US', 'lang_en'], ['es', 'lang_es']].map(([v, k]) => ({ radio: true, name: t('settings.' + k), help: t(`settings.${k}_help`), on: s.language === v, run: async () => { if (s.language !== v && await act('settings', { set: 'language', value: v })) location.reload(); } })))],
     themes: () => [el('p', {}, t('settings.themes_text')), group([false, true].map(v => ({ radio: true, name: t(v ? 'settings.menu_side' : 'settings.menu_titles'), help: t(v ? 'settings.menu_side_help' : 'settings.menu_titles_help'), on: s.side === v, run: () => set({ set: 'side', on: v }) })))],
-    update: () => [el('p', {}, t('update.help')), group(flip('auto', 'update.auto', 'update.auto_help'), flip('beta', 'update.beta', 'update.beta_help')), el('h3', {}, t('web.update_title')), el('p', {}, dot(t('update.current', state.version), t('details.free', size(state.free)), state.applet ? t('web.applet') : '')), sender(),
+    update: () => [el('p', {}, t('update.help')), group(flip('auto', 'update.auto', 'update.auto_help'), flip('beta', 'update.beta', 'update.beta_help')), own.box, el('h3', {}, t('web.update_title')), el('p', {}, dot(t('update.current', state.version), t('details.free', size(state.space[0].free)), state.applet ? t('web.applet') : '')), sender(),
       el('h3', {}, t('web.logs_title')), el('div', { class: 'pills' }, [['network', 'web.log_network'], ['covers', 'web.log_covers']].map(([k, name]) => el('button', { class: 'pill ring ' + (log === k ? 'on' : 'off'), type: 'button', onclick: () => { log = k; draw(true); } }, t(name))), el('button', { class: 'pill ring', type: 'button', onclick: readLog }, t('web.refresh'))), el('pre', { class: 'log', id: 'log', tabindex: '0' })],
     web: () => [el('p', {}, t('webset.text')), el('div', { class: 'panel' }, el('p', {}, t('web.asleep'))), el('div', { class: 'send' }, el('button', { class: 'button ring', type: 'button', onclick: dark }, t('dl.screen_off')))],
     about: () => [el('p', {}, t('settings.about_text')), el('div', { class: 'panel about-app' }, icon(8), el('div', {}, el('h2', {}, 'NewBrew'), el('p', { class: 'soft' }, t('settings.version', state.version)), el('p', { class: 'soft' }, t('settings.about_help')))), el('p', {}, t('settings.about_license'), ' ', el('a', { href: 'https://github.com/grouland/NewBrew', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/grouland/NewBrew')), el('p', {}, t('notice.text'))],
   };
+
+  // ---- A new version, found by the app: what its own Settings say, and the same button ----
+  const own = { said: el('p', { role: 'status' }), bar: bar(0, true), button: el('button', { class: 'button ring', type: 'button', onclick: press }), side: el('p', { class: 'grow soft' }), where: el('p', { class: 'warn' }), news: el('div') };
+  own.box = el('div', { class: 'panel own' }, own.said, own.bar, el('div', { class: 'send' }, own.button, own.side), own.where, own.news);
+  const waiting = () => leaving || state.update.state === 'checking';
+  function drawOwn() {
+    const u = state.update, down = u?.state === 'downloading', text = (e, s) => { if (e.textContent !== s) e.textContent = s; e.hidden = !s; };
+    own.box.hidden = !u;
+    if (!u) return;
+    text(own.said, leaving || u.said.text);
+    own.said.className = leaving ? '' : u.said.tone;
+    own.bar.hidden = !down;
+    own.bar.firstChild.style.setProperty('--at', u.size ? u.done / u.size : 0);
+    text(own.button, u.label);
+    own.button.classList.toggle('main', !down);
+    own.button.disabled = !!waiting();
+    text(own.side, u.state === 'available' ? size(u.size) : down ? `${size(u.done) || '0 B'} / ${size(u.size)}` : u.state === 'failed' ? u.detail : '');
+    text(own.where, u.version ? u.where : '');
+    if (u.version && u.version !== notesOf) { notesOf = u.version; notes = ''; call('version').then(r => { notes = r.notes; drawOwn(); }).catch(() => { notesOf = ''; }); }
+    put(own.news, u.version ? notes : '', () => u.version && notes && [el('h3', {}, t('update.news')), el('p', { class: 'soft notes' }, notes)]);
+  }
+  async function press() {
+    const u = state.update;
+    if (sending || waiting()) return;
+    if (u.state !== 'ready') { await act('version', { do: u.state === 'available' || (u.state === 'failed' && u.version) ? 'download' : u.state === 'downloading' ? 'cancel' : 'check' }); return; }
+    const tell = s => { leaving = s; drawOwn(); };
+    sending = true;
+    try {
+      if (!await close('version', { do: 'apply' })) return;
+      tell(t(state.reopens ? 'web.swapping' : 'web.swap_by_hand', u.version));
+      if (state.reopens) await back(u.version, tell);
+    } catch (e) { leaving = ''; complain(e); } finally { sending = false; }
+  }
+  // Asks first when something is in the queue; false: it stays open.
+  async function close(path, body) {
+    for (let anyway = false; ; anyway = true) {
+      try { await call(path, { ...body, anyway }); return true; } catch (e) {
+        if (e.message !== 'pending' || anyway) throw e;
+        if (await ask(t('update.exit_title'), t('web.pending', e.body.count), [t('web.reopen_now'), t('hints.cancel')]) !== 0) return false;
+      }
+    }
+  }
 
   // ---- A new version, sent from here ----
   function sender() {
@@ -719,14 +850,9 @@ function Settings() {
     $('progress').hidden = false;
     try {
       const got = await upload();
-      for (let anyway = false; ; anyway = true) {
-        try { await call('restart', { anyway }); break; } catch (e) {
-          if (e.message !== 'pending' || anyway) throw e;
-          if (await ask(t('update.exit_title'), t('web.pending', e.body.count), [t('web.reopen_now'), t('hints.cancel')]) !== 0) { say(t('web.kept'), 'warn'); return; }
-        }
-      }
+      if (!await close('restart', {})) { say(t('web.kept'), 'warn'); return; }
       say(t(state?.reopens ? 'web.reopening' : 'web.open_by_hand', got.version), 'soft');
-      if (state?.reopens) await back(got.version);
+      if (state?.reopens) await back(got.version, s => say(s, 'bad'));
     } catch (e) { say(why(e), 'bad'); } finally {
       sending = false;
       if ($('progress')) $('progress').hidden = true;
@@ -734,13 +860,13 @@ function Settings() {
     }
   }
   // Until the new one answers. It asks nothing in the first seconds: this one is still leaving.
-  async function back(version) {
+  async function back(version, tell) {
     await new Promise(r => setTimeout(r, 4000));
     for (let i = 0; i < 45; i++) {
       try { renew((await call('state')).version); return; } catch (e) { if (e.status === 401) return; }
       await new Promise(r => setTimeout(r, 2000));
     }
-    say(t('web.not_back', version), 'bad');
+    tell(t('web.not_back', version));
   }
 
   async function readLog() {
@@ -750,11 +876,13 @@ function Settings() {
   }
 
   function draw(again) {
-    put(menu, at, () => all.map(([k, i]) => el('a', { class: 'ring', href: '#/settings/' + k, 'aria-current': k === at ? 'page' : undefined }, icon(i), t('settings.sec_' + k))));
+    const found = waits();
+    put(menu, [at, found], () => all.map(([k, i]) => el('a', { class: 'ring', href: '#/settings/' + k, 'aria-current': k === at ? 'page' : undefined }, icon(i), t('settings.sec_' + k), k === 'update' && found && el('i', { class: 'dot' }))));
     if (phone.matches) { const a = menu.querySelector('[aria-current]'); menu.scrollLeft = a.offsetLeft - (menu.clientWidth - a.offsetWidth) / 2; }
     if (!s || !state || (sending && !again)) return;
     if (again) part.shown = '';
     put(part, [at, s, at === 'downloads' ? state.space.map(x => size(x.free)) : 0], () => [el('h2', {}, t('settings.sec_' + at)), ...parts[at]()]);
+    if (at === 'update') drawOwn();
     if (at === 'update' && !$('log').textContent) readLog();
   }
   async function load() { try { s = await call('settings'); draw(); } catch (e) { complain(e); } }
@@ -770,12 +898,21 @@ const kTabs = [['discover', 0], ['games', 1], ['ports', 2], ['homebrew', 10], ['
 const make = { discover: Discover, games: () => Shelf('games'), ports: () => Shelf('ports'), homebrew: () => Shelf('homebrew'), library: Library, search: Search, downloads: Downloads, settings: Settings };
 let made = {}, now = null, tab = 'discover', path = '', scrolls = new Map();
 
+const waits = () => state?.update?.state === 'available' || state?.update?.state === 'ready'; // a new version of the app
+
 function drawTop() {
   document.body.classList.toggle('side', !!state?.side);
   const link = ([k, i]) => el('a', { class: 'ring', href: '#/' + k, 'aria-current': k === tab ? 'page' : undefined, 'aria-label': t('nav.' + k), title: t('nav.' + k), onclick: () => { if (path === k) scrollTo({ top: 0, behavior: 'smooth' }); } }, k === tab && el('i', { class: 'here' }), icon(i), el('span', {}, t('nav.' + k)),
-    k === 'downloads' && state?.pending > 0 && [el('b', { class: 'n' }, state.pending > 9 ? '9+' : String(state.pending)), bar((state.queue.find(q => q.state === 'active')?.percent || 0) / 100)], k === 'library' && state?.updates > 0 && el('i', { class: 'dot' }));
+    k === 'downloads' && state?.pending > 0 && [el('b', { class: 'n' }, state.pending > 9 ? '9+' : String(state.pending)), bar((state.queue.find(q => q.state === 'active')?.percent || 0) / 100)], ((k === 'library' && state?.updates > 0) || (k === 'settings' && waits())) && el('i', { class: 'dot' }));
   put($('tabs'), [tab, state?.updates > 0], () => kTabs.map(link));
-  put($('tools'), [tab, state?.pending, state?.queue.find(q => q.state === 'active')?.percent], () => kTools.map(link));
+  put($('tools'), [tab, waits(), state?.pending, state?.queue.find(q => q.state === 'active')?.percent], () => kTools.map(link));
+  const b = state?.battery, box = $('battery');
+  box.hidden = !b;
+  if (!b) return;
+  box.className = b.charging ? 'charging' : b.percent <= 15 ? 'low' : '';
+  box.title = t(b.charging ? 'web.battery_charging' : 'web.battery', b.percent);
+  box.setAttribute('aria-label', box.title);
+  put(box, b, () => [el('span', {}, b.percent + '%'), el('i', { class: 'cell' }, el('i', { at: b.percent / 100 }), b.charging && icon(15))]);
 }
 
 let wasBusy = false, doneTimer = 0;
@@ -789,11 +926,14 @@ function drawStatus() {
   doneTimer = setTimeout(() => { doneTimer = 0; put(s, '', () => []); }, 4000);
 }
 
+// The columns that scroll by themselves. The menu of the settings stays where it is.
+const panes = () => [...$('view').querySelectorAll('.pane:not(nav)')];
+
 function route() {
   if ($('top').hidden) return;
   const [name = '', a, b] = location.hash.slice(2).split('/'), known = name === 'item' && a ? 'item' : make[name] ? name : 'discover', before = now;
   closeAll();
-  scrolls.set(path, scrollY);
+  scrolls.set(path, [scrollY, ...panes().map(p => p.scrollTop)]);
   path = location.hash.slice(2) || 'discover';
   now?.leave?.();
   if (known === 'item') now = Item(a, tab); else { now = made[known] ??= make[known](); }
@@ -813,7 +953,9 @@ function route() {
   }
   now.enter?.(a, b);
   if (state) now.tick();
-  scrollTo(0, known === 'item' ? 0 : scrolls.get(path) || 0);
+  const [y = 0, ...at] = known === 'item' ? [] : scrolls.get(path) || [];
+  scrollTo(0, y);
+  panes().forEach((p, i) => { p.scrollTop = at[i] || 0; });
   };
   moved++;
   if (document.startViewTransition && before && before !== now && !still.matches && !document.hidden) { const v = document.startViewTransition(swap); v.ready.catch(() => {}); v.finished.catch(() => {}); } else swap();
@@ -847,7 +989,7 @@ async function poll() {
     }
   }
   clearTimeout(timer);
-  timer = setTimeout(poll, state?.pending || state?.busy || now?.name === 'downloads' ? 1000 : 2500);
+  timer = setTimeout(poll, state?.pending || state?.busy || ['checking', 'downloading'].includes(state?.update?.state) || now?.name === 'downloads' ? 1000 : 2500);
 }
 
 function showLogin() {

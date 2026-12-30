@@ -5,7 +5,6 @@
 #include <fstream>
 #include <utility>
 
-#include <app/Format.hpp>
 #include <app/I18n.hpp>
 #include <catalog/GameMetadata.hpp>
 #include <ui/BrowseTab.hpp>
@@ -27,6 +26,7 @@ namespace {
 
 constexpr s32 kDragStep = 200, kTapSlack = 24;
 constexpr double kUpdatedTime = 4;
+constexpr s32 kLowBattery = 15;  // percent; the page has the same
 constexpr int kSettled = 30;  // frames
 constexpr s32 kRepeatDelay = 24, kRepeatEvery = 6;
 constexpr const char *kLabels[] = {"nav.discover", "nav.games", "nav.ports", "nav.homebrew", "nav.library", "nav.search", "nav.downloads", "nav.settings"};
@@ -148,6 +148,8 @@ void MainLayout::LanguageChanged() {
     At(Tab::Search)   = std::make_unique<SearchTab>(sv);
 }
 
+void MainLayout::StoresChanged() { static_cast<SettingsTab &>(*At(Tab::Settings)).StoresChanged(); }
+
 // ---- Input --------------------------------------------------------------------
 
 u64 MainLayout::Repeated(u64 kd, u64 kh) {
@@ -242,15 +244,21 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     }
     queue_.SetHold(library_.Writing());
     WatchUpdate();
-    Current().Tick();
+    // Before the screen, which then sees what the page changed and is not left with an old list.
     web_.Tick();
-    if(web_.TakeRestart()) {
+    const auto leave = web_.TakeRestart();
+    if(leave == WebPanel::Leave::Found) {
+        if(updater_.GetState() == pinx::app::Updater::State::Ready) { pinx::app::Updater::Accept(); Exit(); }
+        else Toast(tr("update.failed_toast"));
+    } else if(leave == WebPanel::Leave::Sent) {
         updater_.Stop();  // it writes in the same place
         if(pinx::app::Updater::AcceptUpload()) Exit();
         else Toast(tr("update.file"));
     }
     if(closing_) return;
     if(const EntryRef title = web_.TakeLaunch()) Launch(title);
+    if(closing_) return;  // it started
+    Current().Tick();
 }
 
 void MainLayout::SetDark(bool on) {
@@ -591,6 +599,15 @@ void MainLayout::DrawPending(Canvas &c, s32 x, s32 y) {
     c.TextCenter(x, y, 44, 40, n > 9 ? "9+" : std::to_string(n), kSmall, kOnLight);
 }
 
+// 48x22, with the tip.
+void MainLayout::DrawBattery(Canvas &c, s32 x, s32 y) {
+    const BatteryInfo &b = Battery();
+    c.RoundRect(x, y, 44, 22, 7, {255, 255, 255, 70});
+    c.RoundRect(x + 45, y + 7, 3, 8, 1, {255, 255, 255, 110});
+    c.RoundRect(x + 3, y + 3, std::max(4, 38 * b.percent / 100), 16, 4, b.charging ? kOk : b.percent <= kLowBattery ? kErr : kText);
+    if(b.charging) c.DrawIcon(Icon::Bolt, x + 11, y, 22, kText);
+}
+
 // |open| goes from the rail (0) to the whole menu (1).
 void MainLayout::DrawMenu(Canvas &c, float open) {
     const s32 w = static_cast<s32>(motion::Lerp(kRailW, kMenuW, open));
@@ -617,6 +634,12 @@ void MainLayout::DrawMenu(Canvas &c, float open) {
     }
     for(const auto &[tab, waits] : {std::pair{Tab::Settings, UpdateWaits()}, {Tab::Library, updates_.Left() > 0}})
         if(waits) c.RoundRect(static_cast<s32>(motion::Lerp(52, kMenuW - 54, open)), MenuY(static_cast<s32>(tab)) + static_cast<s32>(motion::Lerp(8, 25, open)), 14, 14, 7, kText);
+    if(Battery().ok) {
+        const std::string percent = std::to_string(Battery().percent) + "%";
+        DrawBattery(c, 16, static_cast<s32>(motion::Lerp(758, 791, open)));
+        if(open < 1) { const Canvas::Layer under(c, 1 - open); c.Text((kRailW - c.Width(percent, kSmall)) / 2, 784, percent, kSmall, kText2); }
+        if(open > 0) { const Canvas::Layer beside(c, open); c.Text(80, 783, percent, kSmall, kText2); }
+    }
     const s32 y = MenuY(static_cast<s32>(Tab::Downloads));
     DrawPending(c, static_cast<s32>(motion::Lerp(34, kMenuW - 76, open)), y + static_cast<s32>(motion::Lerp(-10, 12, open)));
     if(const auto active = queue_.Active(); !active.empty() && active.front()->Overall() > 0)
@@ -633,12 +656,19 @@ void MainLayout::DrawHeader(Canvas &c) {
     c.DrawIcon(Icon::Logo, kMargin - 4, 22, 52, {255, 255, 255, 255});  // the only icon with its own colors
     s32 x = 104 + c.Text(104, 23, "NewBrew", kHead, kText) + 24;
     for(s32 i = 0; i < kLabeled; ++i) {
-        tab_box_[i] = {x, 18, 68 + c.Width(tr(kLabels[i]), kBody) + 28, 60};
+        tab_box_[i] = {x, 18, 68 + c.Width(tr(kLabels[i]), kBody) + 24, 60};
         x += tab_box_[i].w + 8;
     }
-    tab_box_[static_cast<s32>(Tab::Search)]    = {1608, 18, 64, 60};
-    tab_box_[static_cast<s32>(Tab::Downloads)] = {1688, 18, 112, 60};
-    tab_box_[static_cast<s32>(Tab::Settings)]  = {1808, 18, 64, 60};
+    // The battery in the corner, over its number: beside it, the tabs would have no room.
+    const s32 end = Battery().ok ? 1872 - 84 : 1872;
+    if(Battery().ok) {
+        DrawBattery(c, 1810, 23);
+        const std::string percent = std::to_string(Battery().percent) + "%";
+        c.Text(1834 - c.Width(percent, kSmall) / 2, 47, percent, kSmall, kText2);
+    }
+    tab_box_[static_cast<s32>(Tab::Search)]    = {end - 264, 18, 64, 60};
+    tab_box_[static_cast<s32>(Tab::Downloads)] = {end - 184, 18, 112, 60};
+    tab_box_[static_cast<s32>(Tab::Settings)]  = {end - 64, 18, 64, 60};
     // One pill that slides to the current tab.
     Box now = tab_box_[static_cast<s32>(tab_)];
     if(tab_ == Tab::Downloads && queue_.PendingCount() == 0) now.w = 64;  // no counter
@@ -655,9 +685,9 @@ void MainLayout::DrawHeader(Canvas &c) {
     if(updates_.Left() > 0) c.RoundRect(tab_box_[static_cast<s32>(Tab::Library)].x + 48, 26, 14, 14, 7, kText);
 
     if(queue_.PendingCount() == 0) return;
-    DrawPending(c, 1746, 28);
+    DrawPending(c, end - 126, 28);
     const auto active = queue_.Active();
-    if(!active.empty() && active.front()->Overall() > 0) c.Bar(1704, 72, 80, 4, active.front()->Overall());
+    if(!active.empty() && active.front()->Overall() > 0) c.Bar(end - 168, 72, 80, 4, active.front()->Overall());
 }
 
 void MainLayout::DrawFooter(Canvas &c) {

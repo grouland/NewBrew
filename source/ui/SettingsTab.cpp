@@ -33,12 +33,6 @@ bool CanChoose() {
 
 std::string ListTitle(Source s) { return tr(std::string("settings.") + SourceKey(s) + "_catalog"); }
 
-bool ValidPort(const std::string &s) {
-    if(s.empty() || s.size() > 5 || s.find_first_not_of("0123456789") != std::string::npos) return false;
-    const int n = std::stoi(s);
-    return n > 0 && n < 65536;
-}
-
 }
 
 void SettingsTab::Save() {
@@ -161,7 +155,22 @@ void SettingsTab::ActUpdate() {
     }
 }
 
-std::string SettingsTab::UpdateLabel(const Updater::Snapshot &u) const {
+Said SettingsTab::UpdateStatus(const Updater::Snapshot &u) {
+    using State = Updater::State;
+    switch(u.state) {
+        case State::Latest:      return {Said::Tone::Plain, trf("update.latest", {APP_VERSION})};
+        case State::Available:   return {Said::Tone::Plain, trf("update.available", {u.version, APP_VERSION})};
+        case State::Downloading: return {Said::Tone::Plain, trf("update.downloading", {u.version})};
+        case State::Ready:       return {Said::Tone::Plain, trf("update.ready", {u.version})};
+        case State::Failed: {
+            static constexpr const char *kWhy[] = {"update.answer", "update.network", "update.certificate", "update.answer", "update.space", "update.damaged", "update.file"};
+            return {Said::Tone::Bad, tr(kWhy[static_cast<s32>(u.problem)])};
+        }
+        default:                 return {Said::Tone::Plain, trf("update.current", {APP_VERSION})};
+    }
+}
+
+std::string SettingsTab::UpdateLabel(const Updater::Snapshot &u) {
     switch(u.state) {
         case Updater::State::Checking:    return tr("update.checking");
         case Updater::State::Available:   return trf("update.download", {u.version});
@@ -172,17 +181,19 @@ std::string SettingsTab::UpdateLabel(const Updater::Snapshot &u) const {
     }
 }
 
-// What the release says, without the marks of Markdown.
 const std::string &SettingsTab::Notes(const Updater::Snapshot &u) {
-    if(notes_of_ == u.version) return notes_;
-    notes_of_ = u.version;
-    notes_.clear();
+    if(notes_of_ != u.version) { notes_of_ = u.version; notes_ = NotesText(u.notes); }
+    return notes_;
+}
+
+std::string SettingsTab::NotesText(const std::string &notes) {
+    std::string out;
     bool gap = true;
-    for(std::size_t i = 0; i < u.notes.size();) {
-        std::size_t end = std::min(u.notes.find('\n', i), u.notes.size());
+    for(std::size_t i = 0; i < notes.size();) {
+        std::size_t end = std::min(notes.find('\n', i), notes.size());
         std::string line;
-        for(std::size_t k = std::min(u.notes.find_first_not_of("#> \t", i), end); k < end; ++k)
-            if(const char ch = u.notes[k]; ch != '*' && ch != '`' && ch != '\r') line += ch;
+        for(std::size_t k = std::min(notes.find_first_not_of("#> \t", i), end); k < end; ++k)
+            if(const char ch = notes[k]; ch != '*' && ch != '`' && ch != '\r') line += ch;
         if(line.rfind("- ", 0) == 0) line.replace(0, 1, "\xE2\x80\xA2");
         i = end + 1;
         if(line.rfind("[!", 0) == 0) continue;  // "[!WARNING]"
@@ -195,11 +206,11 @@ const std::string &SettingsTab::Notes(const Updater::Snapshot &u) {
         }
         if(line.empty()) { gap = true; continue; }
         // The lines of a paragraph are one; a heading or an item starts another.
-        if(!notes_.empty()) notes_ += gap || line.rfind("\xE2\x80\xA2", 0) == 0 ? "\n" : " ";
-        notes_ += line;
+        if(!out.empty()) out += gap || line.rfind("\xE2\x80\xA2", 0) == 0 ? "\n" : " ";
+        out += line;
         gap = false;
     }
-    return notes_;
+    return out;
 }
 
 // ---- List of catalogs -----------------------------------------------------------
@@ -251,37 +262,35 @@ void SettingsTab::Remove() {
     SelectItem(item_);
 }
 
+void SettingsTab::StoresChanged() {
+    if(!list_) return;
+    if(!draft_) ask_.Close();  // it was about a row that may be another store now
+    removing_ = false;
+    if(draft_ && editing_ >= 0) {
+        const auto &list = Sources();
+        const auto it = std::find_if(list.begin(), list.end(), [&](const auto &c) { return c.url == original_.url; });
+        // Gone from there: what was typed here is saved as a new one.
+        editing_ = it == list.end() ? -1 : static_cast<s32>(it - list.begin());
+        // Nothing was typed, and what the form shows is no longer so.
+        if(!Changed() && (editing_ < 0 || *it != original_)) CloseForm();
+    }
+    SelectItem(item_);
+}
+
 // ---- Form of a store ------------------------------------------------------------
 
 void SettingsTab::OpenForm(s32 i) {
     const bool add = !IsSource(i);
     editing_ = add ? -1 : i;
     draft_   = add ? pinx::app::CatalogSource{} : Sources()[editing_];
+    original_ = *draft_;
     address_ = pinx::app::SplitAddress(draft_->url);
     field_   = Host;
     shown_at_ = motion::Now();
 }
 
-bool SettingsTab::Changed() const {
-    const auto old = editing_ < 0 ? pinx::app::CatalogSource{} : Sources()[editing_];
-    return draft_->url != old.url || draft_->name != old.name || draft_->username != old.username || draft_->password != old.password || draft_->enabled != old.enabled;
-}
-
 void SettingsTab::TypeAddress(const std::string &text) {
-    const bool whole = text.find("://") != std::string::npos;
-    pinx::app::CatalogSource typed{"", whole ? text : address_.protocol + "://" + text};
-    pinx::app::TakeLogin(typed);  // "user:password@host" fills the other fields
-    const auto a = pinx::app::SplitAddress(typed.url);
-    if(a.protocol != "http" && a.protocol != "https") { sv_.shell->Toast(tr("settings.bad_protocol")); return; }
-    if(!a.port.empty() && !ValidPort(a.port)) { sv_.shell->Toast(tr("settings.bad_port")); return; }
-    address_.protocol = a.protocol;
-    address_.host     = a.host;
-    if(whole || !a.port.empty()) address_.port = a.port;
-    if(whole || a.path != "/")   address_.path = a.path;
-    if(!typed.username.empty() || !typed.password.empty()) {
-        draft_->username = typed.username;
-        draft_->password = typed.password;
-    }
+    if(const char *why = pinx::app::TypeAddress(address_, *draft_, text)) sv_.shell->Toast(tr(why));
 }
 
 void SettingsTab::EditField(s32 f) {
@@ -302,7 +311,7 @@ void SettingsTab::EditField(s32 f) {
             const auto text = AskText(tr("settings.port"), address_.port, 5);
             if(!text) return;
             const std::string &port = *text;
-            if(!port.empty() && !ValidPort(port)) { sv_.shell->Toast(tr("settings.bad_port")); return; }
+            if(!port.empty() && !pinx::app::ValidPort(port)) { sv_.shell->Toast(tr("settings.bad_port")); return; }
             address_.port = port;
             break;
         }
@@ -321,15 +330,9 @@ void SettingsTab::EditField(s32 f) {
 
 void SettingsTab::SaveForm() {
     auto &sources = Sources();
-    if(address_.host.empty()) {
-        field_ = Host;
-        sv_.shell->Toast(tr("settings.need_host"));
-        return;
-    }
-    const auto same = [](const std::string &url) { return pinx::app::JoinAddress(pinx::app::SplitAddress(url)); };
-    for(s32 i = 0; i < static_cast<s32>(sources.size()); ++i) {
-        if(i == editing_ || same(sources[i].url) != same(draft_->url)) continue;
-        sv_.shell->Toast(tr("settings.repeated"));
+    if(const char *why = pinx::app::StoreProblem(address_, sources, editing_)) {
+        if(address_.host.empty()) field_ = Host;
+        sv_.shell->Toast(tr(why));
         return;
     }
     const auto old = editing_ < 0 ? pinx::app::CatalogSource{} : sources[editing_];
@@ -451,8 +454,10 @@ Hints SettingsTab::GetHints() const {
     } else if(OnUpdateButton()) {
         if(sv_.updater->Get().state != Updater::State::Checking) h.push_back({glyph::A, tr("hints.select_ok")});
     } else {
-        const bool toggle = section_ == Update || (section_ == Web && option_ == 0) || (section_ == Downloads && option_ == (CanChoose() ? 2 : 1));
-        if(section_ != Downloads || toggle || CanChoose())
+        // Downloads: where to install (without a choice, a single line that does nothing), two switches, and a link.
+        const s32 first = CanChoose() ? 2 : 1;
+        const bool toggle = section_ == Update || (section_ == Web && option_ == 0) || (section_ == Downloads && (option_ == first || option_ == first + 1));
+        if(section_ != Downloads || option_ > 0 || CanChoose())
             h.push_back({glyph::A, tr(toggle ? "hints.toggle" : section_ == Stores ? "hints.open" : "hints.select_ok")});
     }
     h.push_back({glyph::B, tr("hints.back")});
@@ -472,14 +477,16 @@ std::string SettingsTab::Summary(Source s) const {
 }
 
 std::string SettingsTab::Situation(Source s) const {
-    const auto &root = sv_.catalog->Current(s);
-    std::size_t items = 0, loading = 0, failed = 0;
-    for(const auto &p : root.parts) {
+    std::size_t parts = 0, items = 0, loading = 0, failed = 0;
+    for(const auto &o : CatalogsOf(*sv_.config, s)) {
+        const auto *p = sv_.catalog->Root(s, o.url);  // not the folder that may be open in the tab
+        if(p == nullptr) continue;
+        ++parts;
         items   += p->files.size();
         loading += p->state == CatalogStore::State::Loading;
         failed  += p->state == CatalogStore::State::Error;
     }
-    if(root.parts.empty()) return "";
+    if(parts == 0) return "";
     if(loading > 0) return tr("browse.loading");
     if(failed > 0) return failed == 1 ? tr("list.failed_one") : trf("list.failed", {std::to_string(failed)});
     return items == 1 ? tr("list.count_one") : trf("list.count", {std::to_string(items)});
@@ -552,18 +559,8 @@ void SettingsTab::DrawPanel(Canvas &c) {
 void SettingsTab::DrawUpdate(Canvas &c, s32 y) {
     using State = Updater::State;
     const auto u = sv_.updater->Get();
-    std::string line = trf("update.current", {APP_VERSION});
-    Color color = kText;
-    if(u.state == State::Latest) line = trf("update.latest", {APP_VERSION});
-    else if(u.state == State::Available) line = trf("update.available", {u.version, APP_VERSION});
-    else if(u.state == State::Downloading) line = trf("update.downloading", {u.version});
-    else if(u.state == State::Ready) line = trf("update.ready", {u.version});
-    else if(u.state == State::Failed) {
-        static constexpr const char *kWhy[] = {"update.answer", "update.network", "update.certificate", "update.answer", "update.space", "update.damaged", "update.file"};
-        line  = tr(kWhy[static_cast<s32>(u.problem)]);
-        color = kErr;
-    }
-    c.TextFit(kPanelX, y, PanelW(), line, kBody, color);
+    const Said now = UpdateStatus(u);
+    c.TextFit(kPanelX, y, PanelW(), now.text, kBody, now.tone == Said::Tone::Bad ? kErr : kText);
     const Box &b = kUpdateButton;
     DrawButton(c, b, UpdateLabel(u), u.state == State::Checking ? ButtonStyle::Disabled : u.state == State::Downloading ? ButtonStyle::Secondary : ButtonStyle::Primary, inside_ && OnUpdateButton() && u.state != State::Checking);
     std::string side;
@@ -625,14 +622,17 @@ void SettingsTab::DrawAbout(Canvas &c, s32 y) {
     c.TextWrap(kPanelX, b.y + b.h + 32, PanelW(), 4, tr("notice.text"), kSmall, kText2);
 }
 
+std::string SettingsTab::StoreHas(std::size_t files, std::size_t folders, const std::string &message) {
+    const auto count = [](std::size_t n, const char *one, const char *many) { return n == 1 ? tr(one) : trf(many, {std::to_string(n)}); };
+    return JoinDot({count(files, "list.count_one", "list.count"), folders == 0 ? "" : count(folders, "list.folder_one", "list.folders"), OneLine(message)});
+}
+
 Said SettingsTab::StoreStatus(const Services &sv, Source s, const std::string &catalog) {
     const auto *part = sv.catalog->Root(s, catalog);
     if(!part) return {Said::Tone::Plain, tr("settings.disabled")};
     if(part->state == CatalogStore::State::Loading) return {Said::Tone::Plain, tr("browse.loading")};
     if(part->state == CatalogStore::State::Error) return {Said::Tone::Bad, ErrorText(part->error, part->error_text)};
-    const auto count = [](std::size_t n, const char *one, const char *many) { return n == 1 ? tr(one) : trf(many, {std::to_string(n)}); };
-    return {Said::Tone::Plain, JoinDot({count(part->files.size(), "list.count_one", "list.count"),
-                                        part->folders.empty() ? "" : count(part->folders.size(), "list.folder_one", "list.folders"), OneLine(part->message)})};
+    return {Said::Tone::Plain, StoreHas(part->files.size(), part->folders.size(), part->message)};
 }
 
 void SettingsTab::DrawList(Canvas &c) {

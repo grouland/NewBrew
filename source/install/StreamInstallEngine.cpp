@@ -207,13 +207,17 @@ bool TableName(const char *table, std::size_t size, std::size_t at, std::string 
 bool ResolvePfs0Entries(const StreamInstallRequest &req, std::vector<RemoteEntry> &out_entries, ReadFailure &why) {
     std::vector<std::uint8_t> buf(kPrefetchSize, 0);
     std::size_t recv = 0;
-    const net::StreamResult initial = StreamRange(req.url, 0, kPrefetchSize,
-        [&](const void *d, std::size_t n) -> bool {
-            n = std::min(n, kPrefetchSize - recv);
-            std::memcpy(buf.data() + recv, d, n);
-            recv += n;
-            return true;
-        }, req.http_opts);
+    // Not RangeRead(): the file may be shorter than what is asked for.
+    const net::StreamResult initial = WithRetry([&] {
+        recv = 0;
+        return StreamRange(req.url, 0, kPrefetchSize,
+            [&](const void *d, std::size_t n) -> bool {
+                n = std::min(n, kPrefetchSize - recv);
+                std::memcpy(buf.data() + recv, d, n);
+                recv += n;
+                return true;
+            }, req.http_opts);
+    }, req.http_opts.cancel);
     if(!initial.success) {
         why = {initial.problem, "Failed to fetch NSP header: " + initial.error};
         return false;
@@ -236,17 +240,13 @@ bool ResolvePfs0Entries(const StreamInstallRequest &req, std::vector<RemoteEntry
     if(header_total > kMaxTableSize) { why = {Problem::Format, "Not a valid NSP (its table is too large)"}; return false; }
 
     if(header_total > recv) {
-        buf.resize(header_total);
-        std::size_t extra = recv;
-        const net::StreamResult r = StreamRange(
-            req.url, recv, header_total - recv,
-            [&](const void *d, std::size_t n) -> bool {
-                n = std::min(n, header_total - extra);
-                std::memcpy(buf.data() + extra, d, n);
-                extra += n;
-                return true;
-            }, req.http_opts);
-        if(!r.success) { why = {r.problem, "Failed to fetch complete PFS0 table: " + r.error}; return false; }
+        std::vector<std::uint8_t> rest;
+        if(!RangeRead(req, recv, header_total - recv, rest, &why)) {
+            why.error = "Failed to fetch complete PFS0 table: " + why.error;
+            return false;
+        }
+        buf.resize(recv);
+        buf.insert(buf.end(), rest.begin(), rest.end());
     }
 
     const std::uint64_t data_start = static_cast<std::uint64_t>(header_total);
@@ -680,13 +680,8 @@ InstallResult InstallRemoteEntries(const StreamInstallRequest &req,
 
         std::vector<std::uint8_t> tik_buf, cert_buf;
         if(tik_vec[i]->size > kMaxTicketSize || (cert_e && cert_e->size > kMaxTicketSize)) { tickets_failed++; continue; }
-        RangeRead(req, tik_vec[i]->offset, tik_vec[i]->size, tik_buf);
-        if(cert_e) RangeRead(req, cert_e->offset, cert_e->size, cert_buf);
-
-        const bool tik_ok  = tik_buf.size() == tik_vec[i]->size;
-        const bool cert_ok = !cert_e || cert_buf.size() == cert_e->size;
-
-        if(!tik_ok || !cert_ok ||
+        if(!RangeRead(req, tik_vec[i]->offset, tik_vec[i]->size, tik_buf) ||
+           (cert_e && !RangeRead(req, cert_e->offset, cert_e->size, cert_buf)) ||
            !ImportTicket(tik_buf.data(), tik_buf.size(), cert_buf.data(), cert_buf.size())) {
             tickets_failed++;
         }

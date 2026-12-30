@@ -53,6 +53,8 @@ struct Transfer {
     // Trying again goes on from what is already in the console or on the card.
     bool   GoesOn() const { return state == State::Failed && kept; }
     bool   Pending() const { return state == State::Waiting || state == State::Active; }
+    // Of the files of one item, the highest is the one to show.
+    int    Rank() const { return Pending() ? 3 : state == State::Done ? 2 : state == State::Failed ? 1 : 0; }
     double Ratio() const { return total ? static_cast<double>(done) / static_cast<double>(total) : 0; }
     std::vector<Step> Steps() const;
     Step   Current() const;

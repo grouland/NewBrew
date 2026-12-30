@@ -161,12 +161,11 @@ void UpdateStore::Rebuild() {
 void UpdateStore::Filter() {
     all_.clear();
     by_key_.clear();
-    ignored_ = 0;
     for(const auto &u : found_) {
         const TransferRef t = queue_->Find(u.item->url);
         if(t && t->state == Transfer::State::Done && t->entry->version == u.item->version) continue;
         const auto no = config_->ignored_updates.find(u.key);
-        if(no != config_->ignored_updates.end() && no->second == u.version) { ++ignored_; continue; }
+        if(no != config_->ignored_updates.end() && no->second == u.version) continue;
         by_key_.emplace(u.key, all_.size());
         all_.push_back(u);
     }

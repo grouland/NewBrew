@@ -208,6 +208,7 @@ void DiscoverTab::Rebuild() {
         if(row == rails_.end()) continue;
         const bool here = area_ == Area::Rails && was == static_cast<s32>(i);
         if(here) rail_ = static_cast<s32>(row - rails_.begin());
+        if(here && rail_ > 0) stay_top_ = false;  // another row came above: only the first is seen under the highlight
         if(old[i].items.empty() || (old[i].sel == 0 && !here)) continue;
         const Entry &item = *old[i].items[old[i].sel];
         for(std::size_t j = 0; j < row->items.size(); ++j)

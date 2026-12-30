@@ -1,10 +1,10 @@
 #include <app/I18n.hpp>
 
-#include <cstdio>
 #include <unordered_map>
-#include <vector>
 
 #include <nlohmann/json.hpp>
+
+#include <app/Files.hpp>
 
 namespace pinx::i18n {
 namespace {
@@ -13,29 +13,17 @@ using json = nlohmann::json;
 
 std::unordered_map<std::string, std::string> g_strings;
 
-std::string readFile(const char *path) {
-    FILE *f = fopen(path, "r");
-    if (!f) return {};
-    std::string buf;
-    char chunk[1024];
-    std::size_t n;
-    while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0)
-        buf.append(chunk, n);
-    fclose(f);
-    return buf;
-}
-
 void loadLang(const std::string &lang_code) {
     const std::string path = "romfs:/i18n/" + lang_code + "/portnx.json";
-    const std::string raw  = readFile(path.c_str());
+    const std::string raw  = pinx::app::ReadWhole(path);
     if (raw.empty()) return;
 
-    json j;
-    try { j = json::parse(raw); } catch (...) { return; }
+    const json j = json::parse(raw, nullptr, false);
+    if (!j.is_object()) return;
 
-    for (auto &[section, vals] : j.items()) {
+    for (const auto &[section, vals] : j.items()) {
         if (!vals.is_object()) continue;
-        for (auto &[key, val] : vals.items()) {
+        for (const auto &[key, val] : vals.items()) {
             if (!val.is_string()) continue;
             g_strings[section + "." + key] = val.get<std::string>();
         }

@@ -39,6 +39,7 @@ class Shell {
         virtual void TurnScreenOff() = 0;
         virtual void Toast(const std::string &text) = 0;
         virtual void LanguageChanged() = 0;
+        virtual void StoresChanged() = 0;  // the list in the settings, by a browser
 };
 
 struct Services {
@@ -168,6 +169,8 @@ struct Rail {
 
 // |q| at the start of a word: "acao" finds the genre "Ação", not "Simulação". Both folded.
 bool StartsWord(const std::string &hay, const std::string &q);
+// In a search, with |q| from Fold(): 0 at the start of the name, 1 in it, 2 in the rest, -1 nowhere.
+int SearchRank(const Entry &e, const std::string &q);
 
 // Order of a grid. Items without the sorted field always go last. The same score, or none,
 // leaves the newest first; everything else that ties goes by name.
@@ -302,6 +305,9 @@ std::string TargetName(bool nand);  // where a package goes: in an emulator, the
 
 struct SpaceInfo { bool ok = false; std::uint64_t free = 0, total = 0; };
 SpaceInfo ReadSpace(bool nand);
+
+struct BatteryInfo { bool ok = false, charging = false; s32 percent = 0; };
+const BatteryInfo &Battery();  // read again every 2 seconds; only on the thread of the interface
 
 // Console keyboard. Blocks until it is closed; empty optional when canceled.
 std::optional<std::string> AskText(const std::string &header, const std::string &initial, u32 max_length, bool secret = false);

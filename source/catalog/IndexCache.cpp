@@ -83,7 +83,8 @@ bool Write(const std::string &path, const std::string &bytes) {
     if(f == nullptr) return false;
     bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
     ok = std::fclose(f) == 0 && ok;
-    std::remove(path.c_str());
+    // The one from before only goes away when the new one is whole.
+    if(ok) std::remove(path.c_str());
     if(!ok || std::rename(temp.c_str(), path.c_str()) != 0) { std::remove(temp.c_str()); return false; }
     g_limit.Added(bytes.size());
     return true;
@@ -170,7 +171,8 @@ void Save(const std::string &url, const std::string &user, const std::string &pa
 }
 
 void Touch(const std::string &url, const std::string &user, std::uint64_t time) {
-    std::string raw = ReadFile(PathOf(url, user));
+    const std::string path = PathOf(url, user);
+    std::string raw = ReadFile(path, 16 * 1024);  // the lines before the index
     std::size_t at = 0, end = 0;
     for(int line = 0; line < 6; ++line) {
         at  = line == 0 ? 0 : end + 1;
@@ -179,9 +181,11 @@ void Touch(const std::string &url, const std::string &user, std::uint64_t time) 
     }
     // The day is what is shown: not a write of the card on every start.
     if(time < std::strtoull(raw.c_str() + at, nullptr, 10) + 6 * 3600) return;
+    raw = ReadFile(path);
+    if(raw.size() < end) return;
     raw.replace(at, end - at, std::to_string(time));
     std::lock_guard<std::mutex> lk(g_mtx);
-    Write(PathOf(url, user), raw);
+    Write(path, raw);
 }
 
 void Remove(const std::string &url, const std::string &user) {

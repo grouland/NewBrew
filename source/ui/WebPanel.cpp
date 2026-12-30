@@ -1,9 +1,9 @@
 #include <ui/WebPanel.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
-#include <cstring>
 #include <filesystem>
 #include <map>
 #include <iterator>
@@ -14,10 +14,10 @@
 #include <nlohmann/json.hpp>
 #include <switch.h>
 
+#include <app/Files.hpp>
 #include <app/I18n.hpp>
 #include <app/Updater.hpp>
 #include <download/FsGuard.hpp>
-#include <download/Integrity.hpp>
 #include <install/NcmWrapper.hpp>
 #include <net/HttpClient.hpp>
 #include <ui/BrowseTab.hpp>
@@ -47,16 +47,6 @@ double Now() { return std::chrono::duration<double>(std::chrono::steady_clock::n
 
 WebResponse Json(const json &j, int status = 200) { return {status, j.dump(-1, ' ', false, json::error_handler_t::replace)}; }
 WebResponse Fail(int status, const char *why) { return Json({{"error", why}}, status); }
-
-std::string ReadText(const std::string &path) {
-    std::string out;
-    if(std::FILE *f = std::fopen(path.c_str(), "rb")) {
-        char part[8192];
-        for(std::size_t n; (n = std::fread(part, 1, sizeof(part), f)) > 0;) out.append(part, n);
-        std::fclose(f);
-    }
-    return out;
-}
 
 // The address of an item may carry what the store asks for: the browser only gets this.
 std::string IdOf(const std::string &text) {
@@ -101,6 +91,55 @@ struct Asked {
     std::string Text(const char *key) const { return Has(key) && j[key].is_string() ? j[key].get<std::string>() : ""; }
     bool        On(const char *key) const { return Has(key) && j[key] == true; }
 };
+
+template <class List>
+auto FindStore(List &list, const std::string &id) { return std::find_if(list.begin(), list.end(), [&](const auto &c) { return IdOf(c.url) == id; }); }
+
+// The form of a store, as the page sends it. |old|: the one it changes, or nullptr. The page never
+// gets the password: when it sends none, the one of |old| stays, but only for the same server.
+const char *ReadStore(const Asked &j, const pinx::app::CatalogSource *old, pinx::app::CatalogSource &out, pinx::app::StoreAddress &a) {
+    const char *why = nullptr;
+    const auto text = [&](const char *key, std::size_t most) {
+        std::string s = j.Text(key);
+        std::erase_if(s, [](unsigned char c) { return c < 0x20 || c == 0x7F; });
+        if(s.size() > most) why = "long";
+        return s;
+    };
+    const auto word = [&](const char *key, std::size_t most) {
+        std::string s = text(key, most);
+        s.erase(0, s.find_first_not_of(' '));
+        s.resize(s.find_last_not_of(' ') + 1);
+        return s;
+    };
+    out.name     = word("name", 160);
+    out.username = word("user", 400);
+    out.enabled  = j.On("on");
+    a = {word("protocol", 10), "", word("port", 10), "/"};
+    const std::string host = word("host", 2000), path = word("path", 2000);
+    if(why) return why;
+    if(!a.port.empty() && !pinx::app::ValidPort(a.port)) return "settings.bad_port";
+    pinx::app::CatalogSource login;  // of an address that brings one
+    const bool whole = path.rfind("http://", 0) == 0 || path.rfind("https://", 0) == 0;
+    if(!whole && !path.empty()) a.path = path.front() == '/' ? path : "/" + path;
+    if((why = pinx::app::TypeAddress(a, login, whole ? path : host))) return why;
+    out.url = pinx::app::JoinAddress(a);
+
+    if(!login.username.empty() || !login.password.empty()) {
+        out.username = login.username;
+        out.password = login.password;
+    } else if(j.Has("password")) {
+        out.password = text("password", 400);
+    } else if(old && !old->password.empty() && (!out.username.empty() || old->username.empty())) {
+        const auto server = [](const pinx::app::StoreAddress &s) {
+            std::string at = pinx::app::JoinAddress({s.protocol, s.host, s.port, "/"});
+            for(char &c : at) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return at;
+        };
+        if(server(a) != server(pinx::app::SplitAddress(old->url))) return "password";
+        out.password = old->password;
+    }
+    return why;
+}
 
 // "a|b": what was marked in the filters. The last one may be empty, which is one of them.
 std::set<std::string> Marked(const pinx::net::WebRequest &r, const char *name) {
@@ -209,11 +248,11 @@ void WebPanel::Tick() {
 
 bool WebPanel::Used() const { return server_.Running() && Now() - used_.load() < 10; }
 
-bool WebPanel::TakeRestart() {
-    if(restart_at_ == 0 || Now() < restart_at_) return false;
+WebPanel::Leave WebPanel::TakeRestart() {
+    if(restart_at_ == 0 || Now() < restart_at_) return Leave::No;
     restart_at_ = 0;
     restarting_.store(false);
-    return true;
+    return restart_to_;
 }
 
 EntryRef WebPanel::TakeLaunch() { return launch_ && Now() >= launch_at_ ? std::exchange(launch_, nullptr) : nullptr; }
@@ -252,7 +291,7 @@ WebPanel::Response WebPanel::Answer(const Request &r) {
             {"/", "index.html", "text/html; charset=utf-8"}, {"/app.js", "app.js", "text/javascript; charset=utf-8"},
             {"/app.css", "app.css", "text/css; charset=utf-8"}, {"/icon.png", "icon.png", "image/png"}, {"/icons.png", "../ui_icons.png", "image/png"}};
         for(const auto &f : kFiles) if(r.path == f.path)
-            return {200, ReadText(std::string("romfs:/web/") + f.file), f.type,
+            return {200, pinx::app::ReadWhole(std::string("romfs:/web/") + f.file), f.type,
                     {"Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' https: http:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}};
         if(r.path == "/api/texts") return Texts();
     }
@@ -263,7 +302,7 @@ WebPanel::Response WebPanel::Answer(const Request &r) {
     if(r.path.rfind("/api/", 0) != 0) return Fail(404, "path");
     if(!Inside(r)) return Fail(401, "login");
     used_.store(Now());
-    if(r.method == "GET") {
+    if(r.method != "POST") {
         if(r.path == "/api/state") return State();
         if(r.path == "/api/items") return Items(r);
         if(r.path == "/api/item")  return Item(r);
@@ -276,6 +315,9 @@ WebPanel::Response WebPanel::Answer(const Request &r) {
         if(r.path == "/api/updates")  return Updates();
         if(r.path == "/api/files")    return Files();
         if(r.path == "/api/settings") return Settings();
+        if(r.path == "/api/version")   return Version();
+        if(r.path == "/api/store")     return Store(r);
+        if(r.path == "/api/store/try") return StoreTry(r);
     } else {
         if(r.path == "/api/add")     return Add(r);
         if(r.path == "/api/queue")   return Queue(r);
@@ -284,6 +326,8 @@ WebPanel::Response WebPanel::Answer(const Request &r) {
         if(r.path == "/api/updates")  return DoUpdates(r);
         if(r.path == "/api/files")    return DoFile(r);
         if(r.path == "/api/settings") return DoSettings(r);
+        if(r.path == "/api/store")    return DoStore(r);
+        if(r.path == "/api/version")  return DoVersion(r);
     }
     return Fail(404, "path");
 }
@@ -317,7 +361,7 @@ WebPanel::Response WebPanel::Texts() {
     }
     json out = json::object();
     for(const std::string &l : {std::string("en-US"), language}) {
-        const auto j = json::parse(ReadText("romfs:/i18n/" + l + "/portnx.json"), nullptr, false);
+        const auto j = json::parse(pinx::app::ReadWhole("romfs:/i18n/" + l + "/portnx.json"), nullptr, false);
         // The page says the same as the app: "nav.games", "web.enter".
         if(j.is_object()) for(const auto &[section, texts] : j.items()) if(texts.is_object()) for(const auto &[key, text] : texts.items()) out[section + "." + key] = text;
     }
@@ -378,12 +422,17 @@ WebPanel::Response WebPanel::State() {
         out["updates_at"] = sv_.updates->Revision();
         out["library_at"] = sv_.library->Revision();
         out["side"]    = sv_.config->side_menu;
+        // Without the notes, which are long: they are asked once.
+        static constexpr const char *kStates[] = {"idle", "checking", "latest", "available", "downloading", "ready", "failed"};
+        const auto u = sv_.updater->Get();
+        out["update"]  = {{"state", kStates[static_cast<std::size_t>(u.state)]}, {"said", SaidJson(SettingsTab::UpdateStatus(u))}, {"label", SettingsTab::UpdateLabel(u)}, {"version", u.version},
+                          {"size", u.size}, {"done", u.done}, {"detail", u.detail}, {"where", Updater::KnowsSelf() ? "" : trf("update.where", {Updater::Target()})}};
+        if(const BatteryInfo &b = Battery(); b.ok) out["battery"] = {{"percent", b.percent}, {"charging", b.charging}};
         out["target"]  = {DestinationName(false), DestinationName(true), TargetName(sv_.config->install_to_nand)};
     });
     if(!ok) return Fail(503, "busy");
     const SpaceInfo &sd = Space(false), &nand = Space(true);
     out["version"]  = APP_VERSION;
-    out["free"]     = sd.free;
     out["space"]    = {{{"ok", sd.ok}, {"free", sd.free}, {"total", sd.total}}, {{"ok", nand.ok}, {"free", nand.free}, {"total", nand.total}}};
     out["reopens"]  = Updater::KnowsSelf() && envHasNextLoad();
     out["applet"]   = appletGetAppletType() != AppletType_Application && appletGetAppletType() != AppletType_SystemApplication;
@@ -530,13 +579,11 @@ WebPanel::Response WebPanel::Search(const Request &r) {
         std::array<std::vector<EntryRef>, 3> ranks;
         for(const auto &e : shelves_[static_cast<std::size_t>(s)].items) {
             if(!genre.empty()) { if(Has(e->genres, genre)) ranks[0].push_back(e); continue; }
-            const auto at = e->key.find(text);
-            if(at != std::string::npos) ranks[at == 0 ? 0 : 1].push_back(e);
-            else if(StartsWord(e->hay, text)) ranks[2].push_back(e);
+            if(const int rank = SearchRank(*e, text); rank >= 0) ranks[static_cast<std::size_t>(rank)].push_back(e);
         }
         json items = json::array();
         for(const auto &rank : ranks) for(const auto &e : rank) if(items.size() < kPage) items.push_back(Card(*e));
-        rows.push_back({{"key", std::string("nav.") + SourceKey(s)}, {"arg", ""}, {"kind", SourceKey(s)}, {"total", ranks[0].size() + ranks[1].size() + ranks[2].size()}, {"items", std::move(items)}});
+        rows.push_back({{"key", std::string("nav.") + SourceKey(s)}, {"total", ranks[0].size() + ranks[1].size() + ranks[2].size()}, {"items", std::move(items)}});
     }
     return Json({{"rows", std::move(rows)}});
 }
@@ -601,7 +648,7 @@ WebPanel::Response WebPanel::Item(const Request &r) {
             json all = json::array();
             for(const auto &row : rows) {
                 const auto text = DetailsTab::TextOf(sv_, *e, row, kind);
-                json j = {{"id", IdOf(row.file->url)}, {"name", text.name}, {"right", text.right}, {"info", text.info}, {"locked", text.locked}, {"size", row.file->size}, {"install", row.file->is_installable}};
+                json j = {{"id", IdOf(row.file->url)}, {"name", text.name}, {"right", text.right}, {"info", text.info}, {"locked", text.locked}, {"size", row.file->size}};
                 if(kind == Choice::Sources) j["file"] = Unescape(row.file->filename);
                 if(row.sources.size() > 1) j["sources"] = list(DetailsTab::RowsOf(e, Choice::Sources, &row), Choice::Sources);
                 all.push_back(std::move(j));
@@ -633,6 +680,7 @@ WebPanel::Response WebPanel::Item(const Request &r) {
         const bool nand = DetailsTab::ToNand(sv_, *e);
         const std::string dest = e->is_installable ? TargetName(nand) : DestinationName(false);
         out["dest"] = trf("details.dest", {dest});
+        if(!shots.empty()) out["shots_from"] = DetailsTab::ShotsFrom(shots.front(), online);  // its words belong to this thread
         if(space[nand].ok) out["free"] = space[nand].free;
         if(const TransferRef t = sv_.queue->Find(*e)) {
             if(t->state == Transfer::State::Failed) out["said"] = SaidJson({Said::Tone::Bad, ProblemText(t->problem) + ". " + ProblemHelp(t->problem)});
@@ -642,7 +690,6 @@ WebPanel::Response WebPanel::Item(const Request &r) {
     if(!ok) return Fail(503, "busy");
     out["more"]  = more;
     out["shots"] = shots;
-    if(!shots.empty()) out["shots_from"] = DetailsTab::ShotsFrom(shots.front(), online);
     return Json(out);
 }
 
@@ -834,7 +881,7 @@ WebPanel::Response WebPanel::DoSettings(const Request &r) {
             const auto s = ParseSource(j.Text("tab"));
             if(!s) { why = "tab"; return; }
             auto &list = CatalogsOf(cfg, *s);
-            const auto it = std::find_if(list.begin(), list.end(), [&](const auto &c) { return IdOf(c.url) == j.Text("id"); });
+            const auto it = FindStore(list, j.Text("id"));
             if(it == list.end()) { why = "item"; return; }
             if(it->enabled == on) return;
             it->enabled = on;
@@ -859,10 +906,79 @@ WebPanel::Response WebPanel::DoSettings(const Request &r) {
     return !ok ? Fail(503, "busy") : why ? Fail(409, why) : Json({{"ok", true}});
 }
 
+WebPanel::Response WebPanel::Store(const Request &r) {
+    const auto s = ParseSource(r.Query("tab"));
+    if(!s) return Fail(409, "tab");
+    json out;
+    const bool ok = OnUi([&] {
+        const auto &list = CatalogsOf(*sv_.config, *s);
+        const auto it = FindStore(list, r.Query("id"));
+        if(it == list.end()) return;
+        const auto a = pinx::app::SplitAddress(it->url);
+        out = {{"protocol", a.protocol}, {"host", a.host}, {"port", a.port}, {"path", a.path}, {"user", it->username}, {"has_password", !it->password.empty()}, {"name", it->name}, {"on", it->enabled}};
+    });
+    return !ok ? Fail(503, "busy") : out.is_null() ? Fail(409, "item") : Json(out);
+}
+
+WebPanel::Response WebPanel::StoreTry(const Request &r) {
+    CatalogStore::Tried t;
+    std::string said;
+    const bool ok = OnUi([&] {
+        t = sv_.catalog->LastTry();
+        if(t.done) said = t.error == CatalogStore::Error::None ? SettingsTab::StoreHas(t.files, t.folders, t.message) : ErrorText(t.error, t.error_text);
+    });
+    if(!ok) return Fail(503, "busy");
+    if(std::to_string(t.id) != r.Query("id")) return Fail(409, "tried");  // another one took its place
+    if(!t.done) return Json({{"got", t.got}});
+    const auto tone = t.error != CatalogStore::Error::None ? Said::Tone::Bad : t.files + t.folders == 0 ? Said::Tone::Warn : Said::Tone::Good;
+    return Json({{"said", SaidJson({tone, said})}, {"names", t.names}, {"more", t.files + t.folders > t.names.size()}});
+}
+
+WebPanel::Response WebPanel::DoStore(const Request &r) {
+    const Asked j(r.body);
+    const std::string what = j.Text("do"), id = j.Text("id");
+    const auto s = ParseSource(j.Text("tab"));
+    if(!s) return Fail(409, "tab");
+    const char *why = nullptr;
+    json out = {{"ok", true}};
+    const bool ok = OnUi([&] {
+        auto &cfg  = *sv_.config;
+        auto  next = cfg;  // takes the place of the settings only once it is on the card
+        auto &list = CatalogsOf(next, *s);
+        const auto it = FindStore(list, id);
+        const bool there = it != list.end();
+        bool reload = true;
+        if(!there && (!id.empty() || what == "remove")) { why = "item"; return; }
+        if(what == "remove") list.erase(it);
+        else if(what == "save" || what == "try") {
+            pinx::app::CatalogSource store;
+            pinx::app::StoreAddress address;
+            if((why = ReadStore(j, there ? &*it : nullptr, store, address))) return;
+            if((why = pinx::app::StoreProblem(address, list, there ? it - list.begin() : -1))) return;
+            if(what == "try") store.enabled = true;
+            if(there) reload = store.url != it->url || store.username != it->username || store.password != it->password || store.enabled != it->enabled;
+            if(there) *it = store;
+            else list.push_back(store);
+            if(what == "try") {
+                const auto asked = sv_.catalog->Try(*s, store, next);
+                if(asked == 0) why = "trying";
+                out["id"] = std::to_string(asked);
+                return;
+            }
+            out["id"] = IdOf(store.url);
+        } else { why = "item"; return; }
+        if(!next.Save()) { why = "file"; return; }
+        CatalogsOf(cfg, *s) = std::move(list);
+        if(reload) sv_.catalog->Reload(*s);
+        sv_.shell->StoresChanged();
+    });
+    return !ok ? Fail(503, "busy") : why ? Fail(409, why) : Json(out);
+}
+
 WebPanel::Response WebPanel::Log(const Request &r) {
     const std::string name = r.Query("name");
     if(name != "network" && name != "covers") return Fail(404, "log");
-    std::string text = ReadText(pinx::app::Config::Dir() + "/" + name + ".log");
+    std::string text = pinx::app::ReadWhole(pinx::app::Config::Dir() + "/" + name + ".log");
     if(text.size() > kMaxLog) text.erase(0, text.size() - kMaxLog);
     return {200, text, "text/plain; charset=utf-8"};
 }
@@ -905,7 +1021,6 @@ std::unique_ptr<pinx::net::WebServer::Sink> WebPanel::Receive(const Request &r) 
         const bool closed = std::fclose(f) == 0 && *good;
         std::string version;
         const char *why = !closed ? "file" : !whole ? "cut" : !Updater::CheckUpload(path, version) ? "nro" : nullptr;
-        const std::string sum = why ? "" : pinx::download::Sha256File(path);
         if(!why) {
             std::error_code ec;
             std::filesystem::remove(ready, ec);
@@ -914,22 +1029,54 @@ std::unique_ptr<pinx::net::WebServer::Sink> WebPanel::Receive(const Request &r) 
         }
         if(why) { std::remove(path.c_str()); return Fail(409, why); }
         sent_version_ = version;
-        return Json({{"version", version}, {"sha256", sum}});
+        return Json({{"version", version}});
     };
     return sink;
 }
 
 WebPanel::Response WebPanel::Restart(const Request &r) {
     if(sent_version_.empty()) return Fail(409, "none");
-    const bool anyway = Asked(r.body).On("anyway");
-    std::size_t pending = 0;
+    return LeaveFor(Leave::Sent, Asked(r.body).On("anyway"), [] { return true; });
+}
+
+WebPanel::Response WebPanel::Version() {
+    Updater::Snapshot u;
+    if(!OnUi([&] { u = sv_.updater->Get(); })) return Fail(503, "busy");
+    return Json({{"version", u.version}, {"notes", SettingsTab::NotesText(u.notes)}});
+}
+
+// The page says what it wants, and not only that the button was pressed: the button may have
+// become another one meanwhile.
+WebPanel::Response WebPanel::DoVersion(const Request &r) {
+    using State = Updater::State;
+    const Asked j(r.body);
+    const std::string what = j.Text("do");
+    if(what == "apply") return LeaveFor(Leave::Found, j.On("anyway"), [this] { return sv_.updater->GetState() == State::Ready; });
+    const char *why = nullptr;
     const bool ok = OnUi([&] {
+        const auto u = sv_.updater->Get();
+        const bool found = u.state == State::Available || (u.state == State::Failed && !u.version.empty());
+        if(what == "check" && u.state != State::Ready) sv_.updater->Check(sv_.config->beta_updates);
+        else if(what == "download" && found) sv_.updater->Download();
+        else if(what == "cancel" && u.state == State::Downloading) sv_.updater->Cancel();
+        else why = "update";
+    });
+    return !ok ? Fail(503, "busy") : why ? Fail(409, why) : Json({{"ok", true}});
+}
+
+WebPanel::Response WebPanel::LeaveFor(Leave to, bool anyway, const std::function<bool()> &can) {
+    std::size_t pending = 0;
+    bool there = false;
+    const bool ok = OnUi([&] {
+        there   = can();
         pending = sv_.queue->PendingCount();
-        if(pending > 0 && !anyway) return;
+        if(!there || (pending > 0 && !anyway)) return;
         restarting_.store(true);
+        restart_to_ = to;
         restart_at_ = Now() + 0.7;  // the answer goes first
     });
     if(!ok) return Fail(503, "busy");
+    if(!there) return Fail(409, "update");
     if(pending > 0 && !anyway) return Json({{"error", "pending"}, {"count", pending}}, 409);
     return Json({{"ok", true}});
 }

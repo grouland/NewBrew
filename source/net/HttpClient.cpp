@@ -150,27 +150,34 @@ std::string OriginOf(const std::string &url) {
     return out;
 }
 
-void ApplyLogin(CURL *curl, const std::string &url) {
+std::optional<Login> LoginFor(const std::vector<Login> &logins, const std::string &url) {
+    std::optional<Login> out;
+    if(logins.empty()) return out;
+    const std::string origin = OriginOf(url);
+    if(origin.empty()) return out;
+    // Two stores on one server: the one whose address is the start of this.
+    std::size_t best = 0;
+    for(const auto &l : logins) {
+        const std::size_t score = url.rfind(l.url, 0) == 0 ? l.url.size() + 1 : 1;
+        if(score > best && OriginOf(l.url) == origin) { best = score; out = l; }
+    }
+    return out;
+}
+
+void ApplyLogin(CURL *curl, const std::string &url, const std::optional<std::vector<Login>> &own = {}) {
     curl_easy_setopt(curl, CURLOPT_USERNAME, nullptr);
     curl_easy_setopt(curl, CURLOPT_PASSWORD, nullptr);
-    Login login;
-    {
+    std::optional<Login> login;
+    if(own) login = LoginFor(*own, url);
+    else {
         std::lock_guard<std::mutex> lk(g_logins_mtx);
-        if(g_logins.empty()) return;
-        const std::string origin = OriginOf(url);
-        if(origin.empty()) return;
-        // Two stores on one server: the one whose address is the start of this.
-        std::size_t best = 0;
-        for(const auto &l : g_logins) {
-            const std::size_t score = url.rfind(l.url, 0) == 0 ? l.url.size() + 1 : 1;
-            if(score > best && OriginOf(l.url) == origin) { best = score; login = l; }
-        }
-        if(best == 0) return;
+        login = LoginFor(g_logins, url);
     }
+    if(!login) return;
     curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
     // Apart, so that a ":" in the user name is not taken for the separator.
-    curl_easy_setopt(curl, CURLOPT_USERNAME, login.username.c_str());
-    curl_easy_setopt(curl, CURLOPT_PASSWORD, login.password.c_str());
+    curl_easy_setopt(curl, CURLOPT_USERNAME, login->username.c_str());
+    curl_easy_setopt(curl, CURLOPT_PASSWORD, login->password.c_str());
 }
 
 struct Sink {
@@ -249,7 +256,7 @@ CURLcode Perform(CURL *curl, std::string url, const HttpOptions &opts, curl_writ
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         struct curl_slist *headers = HeadersFor(opts.extra_headers, hop == 0 || origin.empty() || SameServer(origin, OriginOf(url)));
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-        ApplyLogin(curl, url);
+        ApplyLogin(curl, url, opts.logins);
         curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, ReadSize(url));
         const CURLcode rc = curl_easy_perform(curl);
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
@@ -281,36 +288,17 @@ HttpResponse Get(const std::string &url, const HttpOptions &opts) {
     const CurlHandle handle;
     CURL *curl = handle.Get();
     if(curl == nullptr) {
-        res.error = "curl init failed";
+        res.error = CurlFailure();
         return res;
     }
 
     StringSink sink{{}, opts.body_limit};
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "NewBrew/" APP_VERSION);
-    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+    FileOptions(curl, opts);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, opts.timeout_ms);
-    if(opts.stall_timeout_s > 0) {
-        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
-        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, opts.stall_timeout_s);
-    }
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, opts.stall_timeout_s > 0 ? 1L : 0L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, opts.stall_timeout_s);
     // An index shrinks to a fraction of its size; "" is every format curl knows.
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, opts.connect_timeout_ms);
-
-    if(opts.verify_tls) {
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
-        curl_easy_setopt(curl, CURLOPT_CAINFO, "romfs:/certs/cacert.pem");
-    }
-    else {
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    }
-
-
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, EditionHeaders);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &res);
 
@@ -389,7 +377,7 @@ static DownloadResult DownloadOnce(const std::string &url, const std::string &de
     const CurlHandle handle;
     CURL *curl = handle.Get();
     if(curl == nullptr) {
-        res.error = "curl init failed";
+        res.error = CurlFailure();
         res.problem = Problem::Memory;
         return res;
     }
@@ -411,7 +399,6 @@ static DownloadResult DownloadOnce(const std::string &url, const std::string &de
     // curl delivers a few KB at a time; the card is much faster with large writes.
     std::setvbuf(fp, nullptr, _IOFBF, 1024 * 1024);
 
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     FileOptions(curl, opts);
 
     // Not CURLOPT_RESUME_FROM: with it, the page of a redirect counts as a server that
@@ -629,7 +616,7 @@ static StreamResult StreamOne(const std::string &url, std::uint64_t offset, std:
 
     const CurlHandle handle;
     CURL *curl = handle.Get();
-    if(!curl) { res.error = "curl init failed"; res.problem = Problem::Memory; return res; }
+    if(!curl) { res.error = CurlFailure(); res.problem = Problem::Memory; return res; }
 
     if(size > 0) {
         char range_buf[64];
@@ -656,7 +643,6 @@ static StreamResult StreamOne(const std::string &url, std::uint64_t offset, std:
     std::optional<Pace> pace;
     if(size == 0 || size >= kPartsFrom) ctrl.pace = &pace.emplace(OriginOf(url));
 
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     FileOptions(curl, opts);
     if(header_ctrl.require_partial || header_ctrl.optional) {
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, RangeHeaderCallback);
@@ -807,8 +793,8 @@ class PartsTransfer {
                 std::uint64_t arrived = res_.bytes;
                 for(const auto &p : pieces_) arrived += p->have.load() - p->given;
                 if(on_progress) on_progress(arrived, end_ - from_);
-                if(open_ && !judged_) Judge(arrived);
-                else if(open_ && limit_ > 1) Watch(arrived, found);
+                // Down to one because the server refused the others: that is already known.
+                if(open_ && limit_ > 1) judged_ ? Watch(arrived, found) : Judge(arrived);
                 if(pieces_.empty() && open_) {
                     if(next_ >= end_) { res_.success = true; break; }
                     // On one connection, a single request is better than many.
@@ -945,7 +931,7 @@ class PartsTransfer {
         void Work(bool first) {
             CURLM *multi = curl_multi_init();  // keeps the connection from one piece to the next
             std::unique_lock<std::mutex> lk(mtx_);
-            if(multi == nullptr) Fail(Problem::Memory, "curl init failed");
+            if(multi == nullptr) Fail(Problem::Memory, CurlFailure());
             // Alone, the others leave: even idle, they count for the server.
             while(!over_ && (first || limit_ > 1)) {
                 // An exception here would end the app.

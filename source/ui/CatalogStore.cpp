@@ -524,6 +524,7 @@ struct CatalogStore::Job {
     bool                     from_card = false;  // what is kept is enough: the store is asked later
     std::string              etag, last_modified, digest;  // of what the target has
     pinx::catalog::GenreNames genres;  // translated here: the thread cannot call tr()
+    std::optional<std::vector<pinx::net::Login>> logins;  // only of a try: see Try()
     std::atomic<bool>        cancel{false};
     std::atomic<bool>        done{false};
     std::atomic<std::uint64_t> got{0}, size{0};  // of the answer on the way
@@ -535,9 +536,24 @@ struct CatalogStore::Job {
     Error                 error = Error::None;
     std::string           error_text, message;
     std::vector<EntryRef> folders, files;
+    Tried                 tried;              // of a try, in the place of the items
 };
 
 namespace {
+
+pinx::catalog::GenreNames TranslatedGenres() {
+    pinx::catalog::GenreNames out;
+    for(const char *g : {"game", "tool", "emu", "advanced", "theme", "concept", "legacy", "demo"}) out[g] = pinx::i18n::tr(std::string("genre.") + g);
+    for(const char *g : {"_misc", "misc", "n/a", ""}) out[g] = pinx::i18n::tr("genre.other");
+    return out;
+}
+
+std::vector<pinx::net::Login> LoginsOf(const pinx::app::Config &config) {
+    std::vector<pinx::net::Login> out;
+    for(const Source s : kSources)
+        for(const auto &c : CatalogsOf(config, s)) if(c.enabled && (!c.username.empty() || !c.password.empty())) out.push_back({pinx::catalog::EscapeUrl(c.url), c.username, c.password});
+    return out;
+}
 
 // All that MakeEntry uses besides the index: the app, its language and the files the user
 // may have put on the card.
@@ -586,6 +602,11 @@ void CatalogStore::Worker(void *arg) {
         job.message = parsed.message;
         for(const auto &item : parsed.items) {
             if(job.cancel.load()) return;
+            if(job.logins) {
+                ++(item.kind == pinx::catalog::EntryKind::Directory ? job.tried.folders : job.tried.files);
+                if(job.tried.names.size() < 5) job.tried.names.push_back(MakeEntry(item, job.source, job.catalog)->name);
+                continue;
+            }
             EntryRef e = MakeEntry(item, job.source, job.catalog);
             (e->is_directory ? job.folders : job.files).push_back(std::move(e));
         }
@@ -593,7 +614,7 @@ void CatalogStore::Worker(void *arg) {
     // The next time it opens with the items as they are now.
     const auto keep_list = [&] {
         // The language may have changed in the middle.
-        if(encrypted || job.error != Error::None || job.cancel.load() || ListStamp(job.genres) != stamp) return;
+        if(encrypted || job.logins || job.error != Error::None || job.cancel.load() || ListStamp(job.genres) != stamp) return;
         try {
             EntryList list{job.message, job.folders, job.files};
             cache::SaveList(job.url, job.user, stamp, job.index.digest, PackEntries(list));
@@ -635,6 +656,7 @@ void CatalogStore::Worker(void *arg) {
         opts.stall_timeout_s    = 20;
         opts.body_limit         = 96 * 1024 * 1024;  // a few KB may unpack to more than there is
         opts.connect_timeout_ms = 8000;
+        opts.logins             = job.logins;
         opts.extra_headers.push_back("Accept: application/json");
         if(job.headers) opts.extra_headers.insert(opts.extra_headers.end(), job.headers->begin(), job.headers->end());
         if(!job.etag.empty()) opts.extra_headers.push_back("If-None-Match: " + job.etag);
@@ -648,7 +670,7 @@ void CatalogStore::Worker(void *arg) {
         if(!res.success) {
             if(res.status_code == 401) {
                 job.error = Error::Login;
-                cache::Remove(job.url, job.user);  // it is no longer for this user to see
+                if(!job.logins) cache::Remove(job.url, job.user);  // it is no longer for this user to see
             }
             else if(res.status_code == 403) job.error = Error::Forbidden;
             else job.error = res.no_host ? Error::NoHost : res.status_code >= 400 ? Error::Server : Error::Network;
@@ -661,6 +683,7 @@ void CatalogStore::Worker(void *arg) {
             }
             return;
         }
+        if(job.logins) { read(std::move(res.body), base_url); return; }
         cache::Saved &now = job.index;
         now = {"", base_url, res.etag, res.last_modified, "", static_cast<std::uint64_t>(std::time(nullptr))};
         if(res.status_code != 304) now.digest = cache::Digest(res.body);
@@ -714,11 +737,47 @@ void CatalogStore::Fetch(Source s, const PartRef &target, Turn turn) {
     job->catalog = target->catalog;
     job->user    = UserOf(s, target->catalog);
     job->headers = target->headers;
-    for(const char *g : {"game", "tool", "emu", "advanced", "theme", "concept", "legacy", "demo"}) job->genres[g] = pinx::i18n::tr(std::string("genre.") + g);
-    for(const char *g : {"_misc", "misc", "n/a", ""}) job->genres[g] = pinx::i18n::tr("genre.other");
+    job->genres = TranslatedGenres();
     job->turn = turn;
     const auto at = std::find_if(jobs_.begin(), jobs_.end(), [&](const auto &j) { return !j->started && j->turn < turn; });
     jobs_.insert(at, std::move(job));
+}
+
+bool CatalogStore::Start(Job &job, int core) {
+    Result rc = threadCreate(&job.thread, Worker, &job, nullptr, kStack, 0x2D, core);
+    if(R_FAILED(rc)) rc = threadCreate(&job.thread, Worker, &job, nullptr, kStack, 0x2D, -2);
+    if(R_FAILED(rc)) return false;
+    if(R_FAILED(threadStart(&job.thread))) { threadClose(&job.thread); return false; }
+    return job.started = true;
+}
+
+void CatalogStore::Join(Job &job) {
+    if(!job.started) return;
+    threadWaitForExit(&job.thread);
+    threadClose(&job.thread);
+}
+
+std::uint32_t CatalogStore::Try(Source s, const pinx::app::CatalogSource &store, const pinx::app::Config &with) {
+    for(auto &job : tries_) job->cancel.store(true);
+    const std::uint32_t id = tried_.id + 1;
+    tried_ = {};
+    tried_.id = id;
+    if(tries_.size() >= 3) return 0;  // stores that do not answer: they take some seconds to leave
+    auto job = std::make_unique<Job>();
+    job->source  = s;
+    job->url     = pinx::catalog::EscapeUrl(pinx::catalog::DirectUrl(store.url));
+    job->catalog = store.url;
+    job->genres  = TranslatedGenres();
+    job->logins  = LoginsOf(with);
+    if(!Start(*job, 1)) return 0;
+    tries_.push_back(std::move(job));
+    return id;
+}
+
+CatalogStore::Tried CatalogStore::LastTry() const {
+    Tried out = tried_;
+    if(!out.done && !tries_.empty()) out.got = tries_.back()->got.load();
+    return out;
 }
 
 void CatalogStore::StartJobs() {
@@ -731,10 +790,7 @@ void CatalogStore::StartJobs() {
         if(job.started || running >= limit) { ++it; continue; }
         // Off the UI core when the process allows it, so parsing a big index does
         // not hold the frame. One on each of the others.
-        Result rc = threadCreate(&job.thread, Worker, &job, nullptr, kStack, 0x2D, 1 + static_cast<int>(running % 2));
-        if(R_FAILED(rc)) rc = threadCreate(&job.thread, Worker, &job, nullptr, kStack, 0x2D, -2);
-        if(R_FAILED(rc) || R_FAILED(threadStart(&job.thread))) {
-            if(R_SUCCEEDED(rc)) threadClose(&job.thread);
+        if(!Start(job, 1 + static_cast<int>(running % 2))) {
             const Source  s      = job.source;
             const PartRef target = job.target;
             it = jobs_.erase(it);
@@ -745,19 +801,32 @@ void CatalogStore::StartJobs() {
             Update(s, target);
             continue;
         }
-        job.started = true;
         ++running;
         ++it;
     }
 }
 
 void CatalogStore::Tick() {
+    for(auto it = tries_.begin(); it != tries_.end();) {
+        Job &job = **it;
+        if(!job.done.load()) { ++it; continue; }
+        Join(job);
+        if(!job.cancel.load()) {
+            const std::uint32_t id = tried_.id;
+            tried_ = std::move(job.tried);
+            tried_.id         = id;
+            tried_.done       = true;
+            tried_.error      = job.error;
+            tried_.error_text = std::move(job.error_text);
+            tried_.message    = std::move(job.message);
+        }
+        it = tries_.erase(it);
+    }
     std::vector<std::pair<Source, PartRef>> again;  // opened with what was on the card
     for(auto it = jobs_.begin(); it != jobs_.end();) {
         Job &job = **it;
         if(!job.started || !job.done.load()) { ++it; continue; }
-        threadWaitForExit(&job.thread);
-        threadClose(&job.thread);
+        Join(job);
         Part &p = *job.target;
         const bool had = p.state == State::Ready;
         p.refreshing = false;
@@ -779,7 +848,6 @@ void CatalogStore::Tick() {
             p.stale      = Error::None;
             p.stale_text.clear();
             p.time          = job.index.time;
-            p.base_url      = std::move(job.index.base_url);
             p.etag          = std::move(job.index.etag);
             p.last_modified = std::move(job.index.last_modified);
             p.digest        = std::move(job.index.digest);
@@ -902,13 +970,11 @@ void CatalogStore::Reorder(Source s) {
 }
 
 void CatalogStore::Stop() {
-    for(auto &job : jobs_) job->cancel.store(true);
-    for(auto &job : jobs_) {
-        if(!job->started) continue;
-        threadWaitForExit(&job->thread);
-        threadClose(&job->thread);
+    for(auto *list : {&jobs_, &tries_}) for(auto &job : *list) job->cancel.store(true);
+    for(auto *list : {&jobs_, &tries_}) {
+        for(auto &job : *list) Join(*job);
+        list->clear();
     }
-    jobs_.clear();
 }
 
 void CatalogStore::Combine(Listing &l) {
@@ -958,10 +1024,7 @@ void CatalogStore::Update(Source s, const PartRef &changed) {
 }
 
 void CatalogStore::Reload(Source s) {
-    std::vector<pinx::net::Login> logins;
-    for(const Source o : kSources)
-        for(const auto &c : CatalogsOf(*config_, o)) if(c.enabled && (!c.username.empty() || !c.password.empty())) logins.push_back({pinx::catalog::EscapeUrl(c.url), c.username, c.password});
-    pinx::net::SetLogins(std::move(logins));
+    pinx::net::SetLogins(LoginsOf(*config_));
 
     for(auto &job : jobs_) if(job->source == s) job->cancel.store(true);
     SourceData &d = At(s);

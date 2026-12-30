@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <map>
 #include <string>
 #include <vector>
@@ -11,6 +12,7 @@ struct CatalogSource {
     std::string url;
     std::string username = {}, password = {};  // of a store that asks for them; saved as plain text
     bool enabled = true;  // false: stays in the list, without being loaded
+    bool operator==(const CatalogSource &) const = default;
 };
 
 // The parts of an address, as the form of a store asks for them.
@@ -22,6 +24,14 @@ std::string  JoinAddress(const StoreAddress &a);  // "" without a host
 
 // Moves "user:password@" from the address to its own fields.
 void TakeLogin(CatalogSource &s);
+
+// The rules of the form of a store, on the console and in the page of the web connection.
+// Each returns the text of what is wrong ("settings.bad_port"), or nullptr.
+bool ValidPort(const std::string &s);
+// A host, or a whole address in its place: it fills the other parts, and |login| when it brings one.
+const char *TypeAddress(StoreAddress &a, CatalogSource &login, const std::string &text);
+// Whether |a| may be in |list|. |except|: the place of the one being changed, or -1.
+const char *StoreProblem(const StoreAddress &a, const std::vector<CatalogSource> &list, std::ptrdiff_t except = -1);
 
 // Free programs made by the community: https://hb-app.store/switch
 inline constexpr const char *kHomebrewStore = "https://switch.cdn.fortheusers.org/repo.json";

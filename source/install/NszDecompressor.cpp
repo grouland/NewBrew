@@ -2,22 +2,14 @@
 #include <install/NcaStructs.hpp>
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <memory>
-#include <sys/stat.h>
-#include <sys/types.h>
 #include <vector>
 
 #include <switch.h>
 
-#if __has_include(<zstd.h>)
-#define PINX_HAS_ZSTD 1
 #include <zstd.h>
-#else
-#define PINX_HAS_ZSTD 0
-#endif
 
 namespace pinx::install {
 
@@ -99,8 +91,6 @@ static bool ReEncryptAndWrite(const SequentialWriteCallback &write_cb,
     return true;
 }
 
-#if PINX_HAS_ZSTD
-
 bool DecompressNcz(const RangeReader &reader, std::uint64_t entry_offset, std::uint64_t entry_size,
                    const NczWrite &write, const NczOptions &options) {
     const auto &progress_callback = options.progress;
@@ -138,7 +128,7 @@ bool DecompressNcz(const RangeReader &reader, std::uint64_t entry_offset, std::u
 
     if(!ReadExact(entry_offset, max_prefix, prefix_buf.data())) return false;
 
-    std::size_t ncz_hdr_off = 0, prefix_size = 0;
+    std::size_t prefix_size = 0;  // what comes as it is, before the header of the NCZ
     NczSectionHeader sec_hdr{};
     for(const std::size_t cand : {kNczModernPrefix, kNczLegacyPrefix}) {
         if(cand + sizeof(NczSectionHeader) > entry_size) continue;
@@ -149,24 +139,23 @@ bool DecompressNcz(const RangeReader &reader, std::uint64_t entry_offset, std::u
         }
         if(sec_hdr.magic == kNczSectionMagic && sec_hdr.section_count > 0 &&
            sec_hdr.section_count <= kMaxNczSections) {
-            ncz_hdr_off = cand;
             prefix_size = cand;
             break;
         }
     }
-    if(ncz_hdr_off == 0 || prefix_size < kNcaHeaderSize) return false;
+    if(prefix_size == 0) return false;
 
     NczCryptoState crypto;
     crypto.sections.resize(static_cast<std::size_t>(sec_hdr.section_count));
     {
         const std::size_t sz = sizeof(NczSectionEntry) * crypto.sections.size();
-        const std::uint64_t off = entry_offset + ncz_hdr_off + sizeof(NczSectionHeader);
+        const std::uint64_t off = entry_offset + prefix_size + sizeof(NczSectionHeader);
         if(!ReadExact(off, sz, crypto.sections.data())) return false;
         if(options.sections) *options.sections = crypto.sections;
     }
 
     const std::uint64_t sections_end_off =
-        static_cast<std::uint64_t>(ncz_hdr_off) + sizeof(NczSectionHeader) +
+        static_cast<std::uint64_t>(prefix_size) + sizeof(NczSectionHeader) +
         static_cast<std::uint64_t>(sec_hdr.section_count) * sizeof(NczSectionEntry);
     const std::uint64_t blk_hdr_abs = entry_offset + sections_end_off;
 
@@ -314,13 +303,5 @@ bool DecompressNcz(const RangeReader &reader, std::uint64_t entry_offset, std::u
     }
     return ok;
 }
-
-#else
-
-bool DecompressNcz(const RangeReader &, std::uint64_t, std::uint64_t, const NczWrite &, const NczOptions &) {
-    return false;
-}
-
-#endif
 
 }

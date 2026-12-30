@@ -1,5 +1,6 @@
 # Build output
 /build/
+/build-*/
 *.nro
 *.elf
 *.nacp
@@ -16,16 +17,6 @@
 *.pem
 /keys/
 source/catalog/TinfoilPrivateKey.inc
-
-# Exception: public key for server operators is safe to distribute
-!tools/public_key.pem
-
-# Encrypted index test artifacts
-*.tfl
-
-# Personal tools — not part of the project
-encrypt.py
-index.json
 
 # AI assistant files — local only, never published
 /.claude/

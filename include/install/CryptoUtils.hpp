@@ -5,9 +5,6 @@
 
 namespace pinx::install {
 
-extern const unsigned char kHeaderKekSource[0x10];
-extern const unsigned char kHeaderKeySource[0x20];
-
 struct HeaderKey {
     unsigned char key[0x20];
 };

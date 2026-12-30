@@ -121,7 +121,7 @@ class CatalogStore {
             Error         stale = Error::None;  // why it could not be brought up to date
             std::string   stale_text;
             std::uint64_t time = 0;             // when the store sent this, in seconds
-            std::string   base_url, etag, last_modified, digest;  // of the index here
+            std::string   etag, last_modified, digest;  // of the index here
         };
         using PartRef = std::shared_ptr<Part>;
 
@@ -191,6 +191,21 @@ class CatalogStore {
         // Follows the order of the settings, without the network.
         void Reorder(Source s);
 
+        // Asks for the index of a store that is not in the settings yet, only to say what it has:
+        // nothing is kept, on the card or here. One at a time: the last one asked for.
+        struct Tried {
+            std::uint32_t id = 0;
+            bool          done = false;
+            Error         error = Error::None;
+            std::string   error_text, message;
+            std::size_t   files = 0, folders = 0;
+            std::vector<std::string> names;  // of the first ones
+            std::uint64_t got = 0;           // bytes so far
+        };
+        // |with|: the settings as they would be with it, for the logins. 0: it cannot be tried now.
+        std::uint32_t Try(Source s, const pinx::app::CatalogSource &store, const pinx::app::Config &with);
+        Tried LastTry() const;
+
     private:
         struct Job;
         struct SourceData {
@@ -209,6 +224,8 @@ class CatalogStore {
         const pinx::app::Config *config_;
         std::array<SourceData, static_cast<std::size_t>(Source::Count)> data_;
         std::vector<std::unique_ptr<Job>> jobs_;
+        std::vector<std::unique_ptr<Job>> tries_;  // the last one, and canceled ones on their way out
+        Tried                             tried_;
 
         SourceData       &At(Source s)       { return data_[static_cast<std::size_t>(s)]; }
         const SourceData &At(Source s) const { return data_[static_cast<std::size_t>(s)]; }
@@ -224,6 +241,8 @@ class CatalogStore {
         static void Combine(Listing &l);
         void RebuildAll(Source s);
         static void Worker(void *arg);
+        static bool Start(Job &job, int core);
+        static void Join(Job &job);
 };
 
 }

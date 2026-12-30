@@ -116,7 +116,7 @@ vez. **Versões beta** chegam antes, mas podem ter falhas. Lojas, fila e ajustes
 ## 🌐 Usar pelo navegador
 
 Em **Ajustes → Conexão web**, ligue a chave e aponte a câmera do celular para o **QR Code**: a loja abre direto no navegador. No computador, digite o endereço e o **PIN** mostrados na tela.
-A página tem as mesmas telas do console: Descobrir, as lojas, os detalhes de cada título, Downloads, Instalados e Ajustes, onde também dá para enviar um `NewBrew.nro` novo. O celular ou computador precisa estar na mesma rede, com o NewBrew aberto. Funciona na dock e com a tela apagada, mas não com o console em espera (botão de energia). Vem desligada.
+A página tem as mesmas telas do console: Descobrir, as lojas, os detalhes de cada título, Downloads, Instalados e Ajustes, onde também dá para **cadastrar e testar lojas** e **atualizar o NewBrew**: procurar a versão nova ou enviar um `NewBrew.nro`. O celular ou computador precisa estar na mesma rede, com o NewBrew aberto. Funciona na dock e com a tela apagada, mas não com o console em espera (botão de energia). Vem desligada.
 
 ## 🛒 Cadastrar uma loja
 
@@ -147,6 +147,8 @@ Em **Ajustes → Lojas**, você pode desativá-las, removê-las ou cadastrar out
   <img src=".github/readme/loja-4-pronta.jpg" alt="Lojas da aba Jogos com Minha loja e 12 itens" width="49%">
   <img src=".github/readme/loja-5-aba.jpg" alt="Aba Jogos com os itens da loja cadastrada" width="49%">
 </p>
+
+**Pelo navegador é mais rápido:** com a [conexão web](#-usar-pelo-navegador) ligada, abra **Ajustes → Lojas** na página e cole o endereço. **Testar** mostra quantos itens a loja tem, ou o que deu errado, antes de você salvar.
 
 | O que você tem | O que digitar em Host (exemplos fictícios) |
 |---|---|

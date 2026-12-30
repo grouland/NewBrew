@@ -6,7 +6,7 @@
 namespace pinx::catalog {
 
 // If |raw| is a TINFOIL-encrypted index, decrypt and decompress it to JSON
-// using the private key embedded at romfs:/keys/private.key. Returns nullopt
+// using the private key of TinfoilPrivateKey.inc. Returns nullopt
 // when |raw| is not in TINFOIL format (the caller then treats it as plain
 // JSON) or when decryption fails.
 //
