@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const phone = matchMedia('(max-width: 900px)');
 let T = {}, state = null, timer = 0, sending = false, moved = 0;
 
-const t = (key, ...args) => args.reduce((s, a, i) => s.replaceAll(`{${i}}`, a), T[key] ?? key);
+const t = (key, ...args) => args.reduce((s, a, i) => s.replaceAll(`{${i}}`, () => a), T[key] ?? key);
 
 function el(tag, props = {}, ...kids) {
   const { class: name, at, ...rest } = props;
@@ -20,21 +20,32 @@ const icon = n => el('i', { class: `icon i${n}` });
 const bar = (at, alive) => el('div', { class: alive ? 'bar alive' : 'bar' }, el('i', { at }));
 const tone = said => el('p', { class: said.tone || 'soft' }, said.text);
 
+// What draws a part again takes the focus of the keyboard with it: it goes to who took the place.
+function keep(box, change) {
+  const all = () => [...box.querySelectorAll('a[href], button, input, select, textarea')], old = document.activeElement, at = all().indexOf(old);
+  change();
+  if (at < 0 || document.activeElement !== document.body) return;
+  if (old.isConnected) { old.focus({ preventScroll: true }); return; }  // it was used again
+  const next = all()[at];
+  if (next?.tagName === old.tagName) next.focus({ preventScroll: true });
+}
+
 // Draws a part again only when what it shows is another thing.
 function put(box, what, make) {
   const now = JSON.stringify(what);
   if (box.shown === now) return box;
   box.shown = now;
-  box.replaceChildren(...[make()].flat().filter(Boolean));
+  keep(box, () => box.replaceChildren(...[make()].flat().filter(Boolean)));
   return box;
 }
 
-function size(bytes) {
+// Without the decimal from |whole| on: less where there is little room.
+function size(bytes, whole = 100) {
   if (!bytes) return '';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   while (bytes >= 1024 && i < 4) { bytes /= 1024; i++; }
-  return `${bytes.toFixed(i && bytes < 100 ? 1 : 0)} ${u[i]}`;
+  return `${bytes.toFixed(i && bytes < whole - .05 ? 1 : 0)} ${u[i]}`;
 }
 const speed = b => size(b || 0) ? size(b) + '/s' : '0 B/s';
 
@@ -73,6 +84,7 @@ async function call(path, body) {
 const kNear = { wait: 'library.wait', installing: 'library.installing', running: 'library.running', name: 'details.bad_name' };
 const why = e => !(e instanceof Refused) ? t('web.error_network') : T[kNear[e.message]] ?? T['web.error_' + e.message] ?? T[e.message] ?? t('web.error_network');
 const complain = e => { if (e.status !== 401) toast(why(e), 'bad'); };
+const later = again => setTimeout(again, 5000); // what failed to load is asked for again
 
 // Sends, says what went wrong, and looks at the app again.
 async function act(path, body, said) {
@@ -101,16 +113,20 @@ function picture(item, none) {
   return img;
 }
 
+const rated = item => item.score > 0 ? '★ ' + item.score : '';
 function cover(item, badge) {
   const art = el('span', { class: 'art' });
-  const img = picture(item, () => art.append((item.format || '').toUpperCase()));
+  // There is no cover to come: the name in its place.
+  const img = picture(item, () => { art.classList.add('none'); art.append(el('span', { class: 'lost' }, item.name)); });
   if (img) art.append(img);
-  return el('span', { class: 'cover' }, art, badge && el('span', { class: badge === t('badge.update') ? 'badge call' : 'badge' }, badge), item.score > 0 && el('span', { class: 'score', title: 'Metacritic' }, '★ ' + item.score));
+  return el('span', { class: 'cover' }, art, badge && el('span', { class: badge === t('badge.update') ? 'badge call' : 'badge' }, badge), rated(item) && el('span', { class: 'score', title: 'Metacritic' }, rated(item)));
 }
 
 let lit = '', lightTimer = 0;
-function light(item, strong) {
-  $('light').classList.toggle('strong', !!strong);
+// |how|: true, of what the screen is about; 'calm', of a screen without a cover of its own.
+function light(item, how) {
+  $('light').classList.toggle('strong', how === true);
+  $('light').classList.toggle('calm', how === 'calm');
   clearTimeout(lightTimer);
   if (!item || item.id === lit) return;
   lightTimer = setTimeout(() => {
@@ -153,13 +169,13 @@ function follow(e) {
   aim = e;
 }
 
-const subOf = i => i.tag || size(i.size) ? [el('span', {}, i.tag || size(i.size)), i.tag && size(i.size) && el('span', {}, ' · ' + size(i.size))] : [el('span', {}, (i.format || '').toUpperCase())];
+const subOf = i => i.tag || i.size ? [el('span', {}, i.tag || size(i.size, 10)), i.tag && i.size > 0 && el('span', {}, ' · ' + size(i.size, 10))] : [el('span', {}, (i.format || '').toUpperCase())];
 
 const known = new Map(); // what the covers say of each item, for its page to open with it
 function card(item, sub) {
   known.set(item.id, item);
-  return lights(el('a', { class: 'card', href: '#/item/' + item.id, title: item.name }, cover(item, item.badge && t('badge.' + item.badge)), el('span', { class: 'name line' }, item.name),
-    sub !== false && el('span', { class: 'sub' }, sub || subOf(item))), item);
+  return Object.assign(lights(el('a', { class: 'card', href: '#/item/' + item.id, title: item.name }, cover(item, item.badge && t('badge.' + item.badge)), el('span', { class: 'name line' }, item.name),
+    sub !== false && el('span', { class: 'sub' }, sub || subOf(item))), item), { badge: item.badge });
 }
 
 // ---- What opens over the screen ------------------------------------------------------
@@ -180,18 +196,21 @@ function modal(name, ...kids) {
 }
 const closeAll = () => document.querySelectorAll('dialog').forEach(d => d.close());
 
-// The question of the app: the last button changes nothing, and is where the focus starts.
-function ask(title, text, labels) {
+// The question of the app: the last button changes nothing, and is where the focus starts unless another is given.
+function ask(title, text, labels, first = labels.length - 1) {
   return new Promise(done => {
     let picked = -1;
-    const buttons = labels.map((label, i) => el('button', { class: i === labels.length - 1 ? 'button ring main' : 'button ring', type: 'button', onclick: () => { picked = i === labels.length - 1 ? -1 : i; d.close(); } }, label));
+    const buttons = labels.map((label, i) => el('button', { class: i === first ? 'button ring main' : 'button ring', type: 'button', onclick: () => { picked = i === labels.length - 1 ? -1 : i; d.close(); } }, label));
     const d = modal('ask', el('h1', { class: 'two' }, title), text && el('p', {}, text), el('div', { class: 'buttons' }, buttons));
-    buttons.at(-1).focus();
+    buttons[first].focus();
     d.addEventListener('close', () => done(picked));
   });
 }
 
-const message = (title, text, label, run) => el('div', { class: 'message rise' }, el('h1', {}, title), text && el('p', {}, text), label && el('button', { class: 'button main ring', type: 'button', onclick: run }, label));
+// |other|: a second way out, under the button.
+const message = (title, text, label, run, other) => el('div', { class: 'message rise' }, el('h1', {}, title), text && el('p', {}, text), label && el('button', { class: 'button main ring', type: 'button', onclick: run }, label), other);
+const toStores = () => { location.hash = '#/settings/stores'; };
+const otherWay = () => el('button', { class: 'button ring', type: 'button', onclick: toStores }, t('state.open_settings'));
 
 // ---- Rows of covers -------------------------------------------------------------------
 
@@ -212,14 +231,14 @@ function rail(title, items, total, end) {
 function openFilters(pages, pick, undo) {
   let at = 0;
   const tabs = el('div', { class: 'pills', role: 'tablist' }), list = el('div', { class: 'list' }), foot = el('footer');
-  const draw = () => {
+  const draw = () => keep(d, () => {
     const all = pages(), page = all[at], top = list.scrollTop;
     tabs.replaceChildren(...all.map((p, i) => el('button', { class: 'pill ring ' + (i === at ? 'on' : 'off'), type: 'button', role: 'tab', 'aria-selected': String(i === at), onclick: () => { at = i; list.scrollTop = 0; draw(); } }, p.name)));
     list.replaceChildren(...(page.options.length ? page.options.map(o => el('button', { class: 'mark', type: 'button', role: page.single ? 'radio' : 'checkbox', 'aria-checked': String(!!o.on), onclick: () => { pick(page, o); draw(); } },
       el('i', { class: 'box' }, icon(6)), el('span', { class: 'grow line' }, o.name), o.count !== undefined && el('span', { class: 'soft' }, String(o.count)))) : [el('p', { class: 'none' }, page.none || '')]));
     list.scrollTop = top;
     foot.replaceChildren(page.undo ? el('button', { class: 'button ring', type: 'button', onclick: () => { undo(page); draw(); } }, page.undo) : el('span'), el('button', { class: 'button main ring', type: 'button', onclick: () => d.close() }, t('list.done')));
-  };
+  });
   const d = modal('filters', el('h1', {}, t('list.filters')), tabs, list, foot);
   draw();
 }
@@ -241,12 +260,12 @@ function field(value, label, change) {
 
 function Discover() {
   const box = el('section');
-  let data = null, news = null, shown = 0, mine = 0, seen = '', show, counts = {};
+  let data = null, news = null, shown = 0, mine = 0, seen = '', show, order, counts = {};
   const slides = () => [...(news?.items.length ? [null] : []), ...(data?.highlights || [])].slice(0, 5);
 
   const showing = () => el('button', { class: 'pill ring', type: 'button', onclick: () => {
     const names = [['', t('discover.all'), counts.games + counts.ports + counts.homebrew], ...['games', 'ports', 'homebrew'].map(k => [k, t('nav.' + k), counts[k]])];
-    openFilters(() => [{ name: t('discover.show'), single: true, options: names.map(([id, name, count]) => ({ id, name, count, on: (data?.show || '') === id })) }], (_, o) => { closeAll(); show = o.id; shown = 0; load(); });
+    openFilters(() => [{ name: t('discover.show'), single: true, options: names.map(([id, name, count]) => ({ id, name, count, on: (data?.show || '') === id })) }, orderPage(data?.order || 'sort.best_rated', true)], (page, o) => { closeAll(); if (page.key === 'sort') order = o.id; else show = o.id; shown = 0; load(); });
   } }, data?.show ? t('list.filters') + ` (${t('nav.' + data.show)})` : t('list.filters'));
 
   function offer() {
@@ -263,7 +282,7 @@ function Discover() {
 
   const highlight = e => [el('div', { class: 'back' }, picture(e)), el('div', { class: 'front' }, picture(e)), el('div', { class: 'shade' }),
     el('div', { class: 'text rise' }, el('span', { class: 'tag line' }, dot(t(kKinds[e.kind]), e.genre)), el('h1', { class: 'two' }, e.name),
-      el('p', { class: 'soft line' }, dot(e.year ? String(e.year) : '', size(e.size), e.publisher)), el('p', { class: 'about' }, e.description), el('div', { class: 'go' }, el('a', { class: 'button main ring', href: '#/item/' + e.id }, t('discover.view'))))];
+      el('p', { class: 'soft line' }, dot(rated(e), e.year ? String(e.year) : '', size(e.size), e.publisher)), el('p', { class: 'about' }, e.description), el('div', { class: 'go' }, el('a', { class: 'button main ring', href: '#/item/' + e.id }, t('discover.view'))))];
 
   function drawShow() {
     const all = slides(), now = all[shown = Math.min(shown, all.length - 1)], hero = box.querySelector('.hero'), picks = box.querySelector('.picks');
@@ -271,13 +290,13 @@ function Discover() {
     put(hero, now === null ? news : now, () => now === null ? offer() : highlight(now));
     light(now || news.items[0], true);
     if (hero.lit !== (now || news.items[0]).id) { hero.lit = (now || news.items[0]).id; hero.parentNode.querySelectorAll('.glow, .mirror').forEach(o => o.remove()); hero.before(...[art('glow', now || news.items[0]), art('mirror', now || news.items[0])].filter(Boolean)); }
-    picks.replaceChildren(...all.map((e, i) => {
+    keep(picks, () => picks.replaceChildren(...all.map((e, i) => {
       const line = i === shown && now !== null ? el('i') : null;
       // It changes by itself every 7 s, except while the updates are in sight.
       if (line) line.onanimationend = () => { shown = (shown + 1) % all.length; drawShow(); };
       return el('button', { class: 'tile ring', type: 'button', 'aria-current': i === shown ? 'true' : undefined, 'aria-label': e ? e.name : t('updates.title'), onclick: () => { if (i === shown && e && !phone.matches) location.hash = '#/item/' + e.id; else { shown = i; drawShow(); } } },
-        e ? cover({ ...e, score: 0 }) : el('span', { class: 'count' }, news.items.length > 99 ? '99+' : String(news.items.length)), el('span', { class: 'grow two' }, e ? e.name : t(news.items.length === 1 ? 'updates.title_one' : 'updates.title')), el('span', { class: 'time' }, line));
-    }));
+        e ? cover({ ...e, score: 0 }) : el('span', { class: 'count' }, news.items.length > 99 ? '99+' : String(news.items.length)), el('span', { class: 'grow two' }, e ? e.name : t(news.items.length === 1 ? 'updates.title_one' : 'updates.title')), e && rated(e) && el('span', { class: 'rate' }, rated(e)), el('span', { class: 'time' }, line));
+    })));
   }
 
   function draw() {
@@ -285,8 +304,8 @@ function Discover() {
     if (!slides().length) {
       if (tabs.some(s => s.state === 'loading') || !state) { skeleton(); return; }
       const bad = tabs.find(s => s.state === 'error');
-      put(box, [data.show, tabs], () => [el('div', { class: 'head' }, el('div', { class: 'tools' }, showing())), tabs.every(s => s.state === 'none') ? message(data.show ? t('state.nosource_title', t('nav.' + data.show)) : t('state.nosource_any'), t('state.nosource_text'), t('state.open_settings'), () => { location.hash = '#/settings/stores'; })
-        : message(t(bad ? 'state.error_title' : 'state.empty_title'), bad ? bad.why : t('discover.empty'), t('state.retry'), () => kinds.forEach(k => act('settings', { set: 'reload', tab: k })))]);
+      put(box, [data.show, tabs], () => [el('div', { class: 'head' }, el('div', { class: 'tools' }, showing())), tabs.every(s => s.state === 'none') ? message(data.show ? t('state.nosource_title', t('nav.' + data.show)) : t('state.nosource_any'), t('state.nosource_text'), t('state.open_settings'), toStores)
+        : message(t(bad ? 'state.error_title' : 'state.empty_title'), bad ? bad.why : t('discover.empty'), t('state.retry'), () => kinds.forEach(k => act('settings', { set: 'reload', tab: k })), bad && otherWay())]);
       return;
     }
     const at = scrollY, strips = [...box.querySelectorAll('.strip')].map(s => s.scrollLeft);
@@ -301,14 +320,14 @@ function Discover() {
   async function load() {
     const me = ++mine;
     try {
-      const [d, n] = await Promise.all([call('discover' + (show === undefined ? '' : '?show=' + show)), call('updates')]);
+      const [d, n] = await Promise.all([call('discover?' + new URLSearchParams({ ...(show !== undefined && { show }), ...(order !== undefined && { order }) })), call('updates')]);
       if (me !== mine) return;
       data = d;
       const before = news?.items.length;
       news = n;
       if (!before && n.items.length && moved < 2) shown = 0;
       draw();
-    } catch (e) { complain(e); }
+    } catch (e) { if (me === mine) { complain(e); later(() => { seen = ''; }); } }
   }
   async function refreshNews() { try { news = await call('updates'); draw(); } catch (e) { complain(e); } }
 
@@ -377,9 +396,9 @@ function Shelf(tab) {
     count.textContent = dot(s?.state === 'none' ? '' : total !== s?.count && some ? t('list.count_filtered', total, s?.count ?? 0) : total ? many(total, 'list.count_one', 'list.count') : '', state?.busy && s?.state === 'loading' && total ? t('browse.loading') : '');
     if (total || loading) { if (grid.parentNode !== body) body.replaceChildren(grid, end); return; }
     if (s?.state === 'loading') { body.replaceChildren(grid, end); blocks(); return; }
-    body.replaceChildren(s?.state === 'none' ? message(t('state.nosource_title', t('nav.' + tab)), t('state.nosource_text'), t('state.open_settings'), () => { location.hash = '#/settings/stores'; })
+    body.replaceChildren(s?.state === 'none' ? message(t('state.nosource_title', t('nav.' + tab)), t('state.nosource_text'), t('state.open_settings'), toStores)
       : some ? message(t('state.nomatch_title'), '', t('state.clear_filters'), () => { for (const k in marks) marks[k].clear(); q = ''; text.set(''); load(); })
-        : s?.state === 'error' ? message(t('state.error_title'), s.why, t('state.retry'), () => act('settings', { set: 'reload', tab })) : message(t('state.empty_title'), s?.why || t('state.empty_text'), t('state.retry'), () => act('settings', { set: 'reload', tab })));
+        : s?.state === 'error' ? message(t('state.error_title'), s.why, t('state.retry'), () => act('settings', { set: 'reload', tab }), otherWay()) : message(t('state.empty_title'), s?.why || t('state.empty_text'), t('state.retry'), () => act('settings', { set: 'reload', tab })));
   }
   const blocks = () => grid.replaceChildren(...Array.from({ length: 18 }, () => el('div', { class: 'blank' })));
 
@@ -394,7 +413,7 @@ function Shelf(tab) {
       next = r.next; total = r.total; loading = false;
       draw();
       if (next < total) { watch.unobserve(end); watch.observe(end); }
-    } catch (e) { if (me === mine) { loading = false; complain(e); } }
+    } catch (e) { if (me === mine) { loading = false; complain(e); later(() => { if (me !== mine) return; if (more) { watch.unobserve(end); watch.observe(end); } else seen = ''; }); } }
   }
   const watch = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && !loading && next && next < total) load(true); }, { rootMargin: '1200px' });
   watch.observe(end);
@@ -402,7 +421,7 @@ function Shelf(tab) {
   async function refresh() {
     try {
       const r = await call(query(0));
-      r.items.forEach((i, n) => { const old = grid.children[n]; if (old && old.getAttribute('href') === '#/item/' + i.id && (old.badge || '') !== i.badge) { const c = card(i); c.badge = i.badge; old.replaceWith(c); } });
+      r.items.forEach((i, n) => { const old = grid.children[n]; if (old && old.getAttribute('href') === '#/item/' + i.id && (old.badge || '') !== (i.badge || '')) keep(grid, () => old.replaceWith(card(i))); });
     } catch (e) { complain(e); }
   }
   blocks();
@@ -460,16 +479,34 @@ function Item(id, from) {
   }
   const pickers = new Set();
 
+  // What changes while it is downloaded has its own places: the rest of the page stays still.
+  const go = el('button', { type: 'button', onclick: main }), where = el('div', { class: 'where' });
+  function drawAction() {
+    const a = d.action, on = a.going;
+    go.className = a.main ? 'button main ring' : 'button ring';
+    go.disabled = !a.what;
+    const left = on ? time(on.left) : '';
+    // The same pieces until the end, or the fill would jump.
+    put(go, on ? [] : a.label, () => on ? [el('i', { class: 'fill' }), el('span', { class: 'grow line' }), el('span')] : a.label);
+    go.classList.toggle('going', !!on);
+    if (on) { go.children[1].textContent = on.step.length + left.length > 31 ? a.label : on.step; go.children[2].textContent = left; go.style.setProperty('--at', on.percent / 100); }
+    const big = Math.max(0, ...d.options.map(o => o.size)), low = d.free !== undefined && big > d.free;
+    put(where, [d.dest, d.said, d.free, low], () => [el('p', {}, d.dest), d.said ? tone(d.said) : [d.free !== undefined && el('p', {}, t('details.free', size(d.free))), low && el('p', { class: 'warn' }, t('details.low_space'))]].flat());
+  }
+  const thumb = (s, i) => { const b = el('button', { class: 'ring', type: 'button', 'aria-label': `${t('details.screenshots')} ${i + 1}`, onclick: () => gallery(d, i) }), img = el('img', { alt: '', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
+    img.onload = () => img.classList.add('on'); img.onerror = () => b.replaceChildren(el('span', {}, t('details.screenshot_unavailable'))); img.src = s; b.append(img); return b; };
+
   function draw() {
     light(d, true);
-    const big = Math.max(0, ...d.options.map(o => o.size)), low = d.free !== undefined && big > d.free;
-    put(box, d, () => [over(), el('div', { class: 'details' }, el('div', { class: 'left' }, big_(d),
-      el('div', { class: 'act' }, el('button', { class: d.action.main ? 'button main ring' : 'button ring', type: 'button', disabled: !d.action.what, onclick: main }, d.action.label),
-        d.addons && el('div', { class: 'extra' }, [['dlcs', 'details.dlcs'], ['updates', 'details.updates']].map(([k, name]) => el('button', { class: 'button ring', type: 'button', onclick: () => pick(t(name) + ' · ' + d.name, x => x[k]) }, d.loading ? t(name) : `${t(name)} (${d[k].length})`))),
-        el('div', { class: 'where' }, el('p', {}, d.dest), d.said ? tone(d.said) : [d.free !== undefined && el('p', {}, t('details.free', size(d.free))), low && el('p', { class: 'warn' }, t('details.low_space'))]))),
-      el('div', { class: 'info' }, el('div', { class: 'title' }, el('p', { class: 'soft' }, d.kind_name), el('h1', {}, d.name)),
-        el('div', { class: 'rest' }, el('dl', { class: 'facts' }, d.facts.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))), el('p', { class: d.description ? 'about' : 'about soft' }, d.description || t('details.no_description')),
+    const { action, options, dlcs, updates, said, free, dest, badge, ...rest } = d, extra = [['dlcs', 'details.dlcs'], ['updates', 'details.updates']].filter(([k]) => d[k].length);
+    put(box, [rest, dlcs.length, updates.length], () => [over(), el('div', { class: 'details' }, el('div', { class: 'left' }, big_(d),
+      el('div', { class: 'act' }, go,
+        extra.length > 0 && el('div', { class: 'extra' }, extra.map(([k, name]) => el('button', { class: 'button ring', type: 'button', onclick: () => pick(t(name) + ' · ' + d.name, x => x[k]) }, d.loading ? t(name) : `${t(name)} (${d[k].length})`))),
+        where)),
+      el('div', { class: 'info' }, el('div', { class: 'title' }, el('p', { class: 'soft' }, d.kind_name), el('h1', {}, d.name), rated(d) && el('p', { class: 'rating' }, el('b', {}, rated(d)), el('span', {}, t('details.score')), d.score_platform && el('span', { class: 'faint' }, d.score_platform))),
+        el('div', { class: 'rest' }, el('dl', { class: 'facts' }, d.facts.map(([k, v]) => el('div', {}, el('dt', {}, k), el('dd', {}, v)))), d.shots.length > 0 && el('div', { class: 'thumbs' }, d.shots.slice(0, 3).map(thumb)), el('p', { class: d.description ? 'about' : 'about soft' }, d.description || t('details.no_description')),
           d.changes && [el('h3', {}, t('details.changes')), el('p', { class: 'note' }, d.changes)], d.notes && [el('h3', {}, t('details.notes')), el('p', { class: 'note' }, d.notes)])))]);
+    drawAction();
     pickers.forEach(f => f());
   }
   const first = known.get(id);
@@ -483,7 +520,7 @@ function Item(id, from) {
   } };
 }
 
-function gallery(d) {
+function gallery(d, start = 0) {
   const roll = el('div', { class: 'roll', tabindex: '0' }, d.shots.map(s => {
     const slot = el('div', {}, t('details.screenshot_loading')), img = el('img', { alt: '', referrerPolicy: 'no-referrer' });
     img.onload = () => slot.replaceChildren(img);
@@ -496,6 +533,7 @@ function gallery(d) {
   roll.addEventListener('scroll', look, { passive: true });
   const m = modal('shots', el('h1', { class: 'line' }, d.name), roll, el('footer', {}, n > 1 && [prev, next], at, el('span', { class: 'line' }, d.shots_from || ''), el('button', { class: 'pill ring close', type: 'button', onclick: () => m.close() }, t('hints.close'))));
   m.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); go(e.key === 'ArrowRight' ? 1 : -1); } });
+  roll.scrollLeft = start * roll.clientWidth;
   look();
 }
 
@@ -542,7 +580,7 @@ function Downloads() {
     c.line.firstChild.style.setProperty('--at', done ? 1 : i.percent / 100);
     put(c.said, i.said, () => tone(i.said));
     put(c.steps, [i.steps, i.step], () => i.steps.flatMap((s, n) => [n > 0 && el('span', {}, '→'), el('span', { class: done && n === i.steps.length - 1 ? 'good' : n === i.step ? 'on' : '' }, s)]));
-    put(c.numbers, [i.done, i.speed, i.left, done], () => [el('span', {}, done ? '100%' : i.total ? t('dl.progress', i.percent, size(i.done) || '0 B', size(i.total)) : size(i.done)), !done && i.speed > 0 && el('span', { class: 'soft' }, dot(speed(i.speed), time(i.left)))]);
+    put(c.numbers, [i.done, i.speed, i.left, done], () => [el('span', {}, done ? '100%' : i.total ? t('dl.progress', i.percent, size(i.done) || '0 B', size(i.total)) : size(i.done)), !done && i.speed > 0 && el('span', { class: 'soft quick' }, dot(speed(i.speed), time(i.left)))]);
     put(c.more, [done, i.canceling], () => !done && el('button', { class: 'pill ring', type: 'button', disabled: i.canceling, onclick: () => cancel(i) }, t('hints.cancel')));
     return c.box;
   }
@@ -563,8 +601,10 @@ function Downloads() {
         : lists[pill].map((i, n) => el('div', { class: 'tile' }, el('a', { class: 'grow', href: '#/item/' + i.id }, cover(i), el('span', { class: 'grow' }, el('span', { class: 'name line' }, i.name), el('span', { class: (i.said.tone || 'soft') + ' line name-2' }, i.said.text))),
           pill === 1 ? el('button', { class: 'pill ring', type: 'button', onclick: () => do_(i, 'retry') }, t('state.retry')) : el('span', { class: 'right' }, pill === 0 ? t('dl.position', n + 1) : size(i.size)), el('button', { class: 'more ring', type: 'button', 'aria-label': t('library.options'), onclick: () => options(i, n === 0) }, '⋯'))));
     const a = active[0], pair = (k, v) => el('p', { class: 'pair' }, el('span', { class: 'soft' }, t(k)), el('span', {}, v || '—'));
-    put(side, [a && [a.speed, a.left, a.peak, a.average], lists[0].length, state.space, state.nand], () => [el('p', { class: 'faint' }, t('dl.activity')), el('p', { class: 'speed' }, a ? speed(a.speed) : t('dl.idle')), pair('dl.time_left', a && time(a.left)), pair('dl.peak', a?.peak > 0 && speed(a.peak)), pair('dl.average', a?.average > 0 && speed(a.average)), pair('dl.waiting', String(lists[0].length)),
-      el('hr'), el('p', { class: 'faint' }, t('dl.storage')), ...state.space.map((s, i) => el('div', { class: 'disk' }, el('p', {}, !!i === state.nand ? t('dl.is_dest', state.target[i]) : state.target[i]), s.ok ? [bar(1 - s.free / s.total), el('p', { class: 'soft' }, t('dl.space', size(s.free), size(s.total)))] : el('p', { class: 'soft' }, t('dl.unavailable')))),
+    if (box.isConnected) light(a || show[0] || state.light, a || show[0] ? false : 'calm');
+    // With nothing going on there is only the space.
+    put(side, [a && [a.speed, a.left, a.peak, a.average], state.space, state.nand], () => [...(a ? [el('p', { class: 'faint' }, t('dl.activity')), el('p', { class: 'speed' }, speed(a.speed)), pair('dl.time_left', time(a.left)), pair('dl.peak', a.peak > 0 && speed(a.peak)), pair('dl.average', a.average > 0 && speed(a.average)), el('hr')] : []),
+       el('p', { class: 'faint' }, t('dl.storage')), ...state.space.map((s, i) => el('div', { class: 'disk' }, el('p', {}, !!i === state.nand ? t('dl.is_dest', state.target[i]) : state.target[i]), s.ok ? [bar(1 - s.free / s.total), el('p', { class: 'soft' }, t('dl.space', size(s.free), size(s.total)))] : el('p', { class: 'soft' }, t('dl.unavailable')))),
       a && el('button', { class: 'button ring', type: 'button', onclick: dark }, t('dl.screen_off'))]);
   }
   return { box, name: 'downloads', enter() { pill = -1; ended = ''; if (state) draw(); readFiles(); }, tick() {
@@ -601,7 +641,7 @@ function Library() {
       put(grid, list, () => list.map(i => {
         const badge = i.leaving ? t('library.removing') : i.update ? t('badge.update') : i.kind === 'games' ? '' : t(i.kind === 'ports' ? 'kind.port' : 'kind.homebrew');
         return lights(el('button', { class: i.leaving ? 'card leaving' : 'card', type: 'button', title: i.name, onclick: () => options(i) }, cover({ ...i, score: 0 }, badge), el('span', { class: 'name line' }, i.name),
-          el('span', { class: 'sub' }, i.update ? el('span', {}, `${i.update.from} → ${i.update.to}`) : [el('span', {}, size(i.size) || version(i.version)), size(i.size) && version(i.version) && el('span', {}, ' · ' + i.version)])), i);
+          el('span', { class: 'sub' }, i.update ? el('span', {}, `${version(i.update.from)} → ${i.update.to}`.trim()) : [el('span', {}, size(i.size, 10) || version(i.version)), i.size > 0 && version(i.version) && el('span', {}, ' · ' + i.version)])), i);
       }));
       return;
     }
@@ -612,7 +652,7 @@ function Library() {
 
   async function options(i) {
     const can = [...(i.update && !i.update.state ? [['update', t('details.update_to', i.update.to)]] : []), ['play', t('library.play')], ...(i.homebrew && data.links ? [['link', t('library.link')]] : []), ['remove', t(i.homebrew ? 'library.delete' : 'library.remove')]];
-    const what = can[await ask(i.name, dot(t(kKinds[i.kind]), i.publisher, version(i.version), size(i.size)), [...can.map(c => c[1]), t('hints.cancel')])]?.[0];
+    const what = can[await ask(i.name, dot(t(kKinds[i.kind]), i.publisher, version(i.version), size(i.size)), [...can.map(c => c[1]), t('hints.cancel')], can.findIndex(c => c[0] === 'play'))]?.[0];
     if (what === 'update') { const all = await call('updates').catch(() => null), u = all?.items.find(u => u.title ? u.title === i.title : u.name === i.name); if (u) updateOne(u); else showUpdates(); }
     if (what === 'play' && await ask(t('library.play_title', i.name), t('web.play_text'), [t('library.play'), t('hints.cancel')]) === 0) act('library', { id: i.id, do: 'play' }, t('status.opening', i.name));
     if (what === 'link') act('library', { id: i.id, do: 'link' }, t('library.linking', i.name));
@@ -623,7 +663,7 @@ function Library() {
     else p = await ask(t('library.remove_title', i.name), [dot(i.sd ? t('library.in', size(i.sd), state.target[0]) : '', i.nand ? t('library.in', size(i.nand), state.target[1]) : ''), t('library.remove_text')].filter(Boolean).join('. '), [t('library.remove'), t('hints.cancel')]);
     if (p >= 0 && await act('library', { id: i.id, do: how }, t('library.removing'))) load();
   }
-  async function load() { try { data = await call('library'); draw(); } catch (e) { complain(e); } }
+  async function load() { try { data = await call('library'); draw(); } catch (e) { complain(e); later(() => { seen = ''; }); } }
   draw();
   return { box, name: 'library', enter() { if (data) load(); }, tick() {
     const now = JSON.stringify([state.library_at, state.updates_at, state.updates, data?.state === 'loading' ? Date.now() : 0, data?.items.some(i => i.leaving) ? Date.now() : 0]);
@@ -635,8 +675,8 @@ function Library() {
 
 function Search() {
   const box = el('section'), body = el('div');
-  let q = '', genre = '', mine = 0, seen = '';
-  const text = field('', t('search.placeholder'), v => { history.replaceState(null, '', '#/search' + (v ? '/' + encodeURIComponent(v) : '')); q = v; genre = ''; load(); });
+  let q = '', genre = '', mine = 0, seen = '', calm = true;
+  const text = field('', t('search.placeholder'), v => { if (now?.name !== 'search') return; history.replaceState(null, '', '#/search' + (v ? '/' + encodeURIComponent(v) : '')); path = location.hash.slice(2); q = v; genre = ''; load(); });
   text.classList.add('big');
   box.append(text, body);
   async function load() {
@@ -644,15 +684,18 @@ function Search() {
     try {
       const r = await call('search?' + new URLSearchParams(genre ? { genre } : { q }));
       if (me !== mine) return;
+      calm = !!r.genres || r.rows.every(x => !x.total);
+      if (now?.name === 'search') light(calm ? state?.light : null, calm && 'calm');
       put(body, [r, q, genre, state?.busy], () => {
-        if (r.genres) return r.genres.length ? [el('h2', {}, t('search.by_genre')), el('div', { class: 'genres' }, r.genres.map(([name, n]) => el('a', { class: 'tile ring', href: '#/search//' + encodeURIComponent(name) }, el('span', { class: 'grow two' }, name), el('span', { class: 'soft' }, String(n)))))] : el('p', { class: 'none' }, t(state?.busy ? 'browse.loading' : 'search.start'));
+        if (r.genres) return r.genres.length ? [el('h2', {}, t('search.by_genre')), el('div', { class: 'genres' }, r.genres.map(([name, n, of]) => el('a', { class: of ? 'tile ring lit' : 'tile ring', href: '#/search//' + encodeURIComponent(name) }, of && art('behind', of), el('span', { class: 'grow two' }, name), el('span', { class: of ? '' : 'soft' }, String(n)), of && cover({ ...of, score: 0 }))))] : el('p', { class: 'none' }, t(state?.busy ? 'browse.loading' : 'search.start'));
         if (r.rows.every(x => !x.total)) return message(state?.busy ? t('search.none_yet', genre || q) : t('search.none_title', genre || q), '', t('search.again'), () => { location.hash = '#/search'; text.querySelector('input').focus(); });
         return r.rows.map(x => rail(t(x.key), x.items, x.total));
       });
-    } catch (e) { complain(e); }
+    } catch (e) { if (me === mine) { complain(e); later(() => { if (me === mine) seen = '?'; }); } }
   }
   return { box, name: 'search', enter(a, b) { const v = decodeURIComponent(a || ''), g = decodeURIComponent(b || ''); if (v !== q || g !== genre || !body.children.length) { q = v; genre = g; text.set(g ? t('search.genre', g) : v); load(); } if (!v && !g && !phone.matches) text.querySelector('input').focus({ preventScroll: true }); }, tick() {
     const now = JSON.stringify(state.tabs);
+    if (calm) light(state.light, 'calm');
     if (seen && now !== seen) load();
     seen = now;
   } };
@@ -742,11 +785,24 @@ async function openStore(tab, id, changed) {
   async function remove() { if (await ask(t('settings.remove_title'), t('settings.remove_text', first.name || first.host), [t('hints.remove'), t('hints.cancel')]) === 0) send({ do: 'remove', tab, id }, t('web.store_removed')); }
 }
 
+// The screen of the console in few strokes, with the tabs where they would be: the same drawing of the app.
+function preview(side) {
+  const all = [], block = (x, y, w, h, light) => { const i = el('i'); Object.assign(i.style, { left: x / 19.2 + '%', top: y / 10.8 + '%', width: w / 19.2 + '%', height: h / 10.8 + '%', opacity: light }); all.push(i); };
+  const strong = .86, soft = .35, faint = .15, dx = side ? 88 : 0, dy = side ? -72 : 0, right = 1864;
+  if (side) { block(32, 32, 88, 1016, faint); for (let i = 0; i < 8; i++) block(56, (i < 5 ? 128 : 356) + 88 * i, 40, 40, i ? soft : strong); }
+  else { for (let i = 0; i < 5; i++) block(56 + 236 * i, 52, 196, 36, i ? soft : strong); for (let i = 0; i < 3; i++) block(right - 40 - 80 * i, 50, 40, 40, soft); }
+  const x = 56 + dx, y = 140 + dy, list = 380, big = right - x - list - 32, h = 500 - dy, cell = (right - x - 160) / 6;
+  block(x, y, big, h, faint); block(x + 56, y + h - 116, 260, 60, strong); block(x + 56, y + 80, 520, 44, soft); block(x + 56, y + 152, 380, 26, soft);
+  for (let i = 0; i < 4; i++) block(right - list, y + (h + 24) / 4 * i, list, (h + 24) / 4 - 24, faint);
+  for (let i = 0; i < 6; i++) block(x + (cell + 32) * i, y + h + 44, cell, cell, soft);
+  return el('span', { class: 'screen ring' }, all);
+}
+
 // ---- Settings ------------------------------------------------------------------------------------------------
 
 function Settings() {
   const box = el('section', { class: 'fit' }), menu = el('nav', { class: 'sections pane' }), part = el('div', { class: 'part pane' });
-  const all = [['stores', 9], ['downloads', 4], ['language', 5], ['themes', 11], ['update', 0], ['web', 14], ['about', 8]];
+  const all = [['stores', 17], ['downloads', 4], ['language', 18], ['themes', 11], ['update', 19], ['web', 14], ['about', 8]];
   box.append(el('header', { class: 'head' }, el('h1', {}, t('nav.settings'))), el('div', { class: 'settings columns' }, menu, part));
   let at = 'stores', s = null, file = null, log = 'network', said = ['', ''], seen = '', notes = '', notesOf = '', leaving = '';
 
@@ -762,7 +818,8 @@ function Settings() {
     downloads: () => [el('p', {}, t('settings.dest_text')), group(s.choose ? [false, true].map(n => ({ radio: true, name: t(n ? 'settings.nand' : 'settings.sd_card'), help: t(n ? 'settings.nand_help' : 'settings.sd_help'), value: state.space[+n].ok ? t('details.free', size(state.space[+n].free)) : '', on: s.nand === n, run: () => set({ set: 'nand', on: n }) })) : [],
       flip('delete_after', 'settings.delete_after', 'settings.delete_after_help'), flip('several', 'settings.several', 'settings.several_help'), s.ignored > 0 && { name: t('settings.ignored'), help: t('settings.ignored_help'), value: String(s.ignored), run: () => set({ set: 'ignored' }, t('settings.ignored_back')) })],
     language: () => [el('p', {}, t('settings.language_help')), group([['pt-BR', 'lang_ptbr'], ['en-US', 'lang_en'], ['es', 'lang_es']].map(([v, k]) => ({ radio: true, name: t('settings.' + k), help: t(`settings.${k}_help`), on: s.language === v, run: async () => { if (s.language !== v && await act('settings', { set: 'language', value: v })) location.reload(); } })))],
-    themes: () => [el('p', {}, t('settings.themes_text')), group([false, true].map(v => ({ radio: true, name: t(v ? 'settings.menu_side' : 'settings.menu_titles'), help: t(v ? 'settings.menu_side_help' : 'settings.menu_titles_help'), on: s.side === v, run: () => set({ set: 'side', on: v }) })))],
+    themes: () => [el('p', {}, t(phone.matches ? 'web.themes_phone' : 'settings.themes_text')), el('div', { class: 'themes', role: 'radiogroup' }, [false, true].map(v => el('button', { type: 'button', role: 'radio', 'aria-checked': String(s.side === v), onclick: () => set({ set: 'side', on: v }) }, preview(v),
+      el('i', { class: 'radio' }, icon(6)), el('span', { class: 'name' }, t(v ? 'settings.menu_side' : 'settings.menu_titles')), el('span', { class: 'help' }, t(v ? 'settings.menu_side_help' : 'settings.menu_titles_help')))))],
     update: () => [el('p', {}, t('update.help')), group(flip('auto', 'update.auto', 'update.auto_help'), flip('beta', 'update.beta', 'update.beta_help')), own.box, el('h3', {}, t('web.update_title')), el('p', {}, dot(t('update.current', state.version), t('details.free', size(state.space[0].free)), state.applet ? t('web.applet') : '')), sender(),
       el('h3', {}, t('web.logs_title')), el('div', { class: 'pills' }, [['network', 'web.log_network'], ['covers', 'web.log_covers']].map(([k, name]) => el('button', { class: 'pill ring ' + (log === k ? 'on' : 'off'), type: 'button', onclick: () => { log = k; draw(true); } }, t(name))), el('button', { class: 'pill ring', type: 'button', onclick: readLog }, t('web.refresh'))), el('pre', { class: 'log', id: 'log', tabindex: '0' })],
     web: () => [el('p', {}, t('webset.text')), el('div', { class: 'panel' }, el('p', {}, t('web.asleep'))), el('div', { class: 'send' }, el('button', { class: 'button ring', type: 'button', onclick: dark }, t('dl.screen_off')))],
@@ -875,18 +932,29 @@ function Settings() {
     try { p.textContent = await call('log?name=' + log) || t('web.log_empty'); p.scrollTop = p.scrollHeight; } catch (e) { if (e.status !== 401) p.textContent = why(e); }
   }
 
+  // The mark of the section slides to the new one, as that of the tabs.
+  let marked = '';
+  function mark(from) {
+    if (marked === at || !menu.clientWidth) return;
+    const a = menu.querySelector('[aria-current]'), slides = marked && from && !still.matches;
+    marked = at;
+    if (phone.matches) menu.scrollTo({ left: a.offsetLeft - (menu.clientWidth - a.offsetWidth) / 2, behavior: slides ? 'smooth' : 'auto' });
+    if (slides) a.querySelector('.here').animate([{ transform: `translate(${from.x - a.offsetLeft}px, ${from.y - a.offsetTop}px)`, width: from.w + 'px' }, { transform: 'none', width: a.offsetWidth + 'px' }], { duration: 450, easing: 'cubic-bezier(.16, 1, .3, 1)' });
+  }
+
   function draw(again) {
-    const found = waits();
-    put(menu, [at, found], () => all.map(([k, i]) => el('a', { class: 'ring', href: '#/settings/' + k, 'aria-current': k === at ? 'page' : undefined }, icon(i), t('settings.sec_' + k), k === 'update' && found && el('i', { class: 'dot' }))));
-    if (phone.matches) { const a = menu.querySelector('[aria-current]'); menu.scrollLeft = a.offsetLeft - (menu.clientWidth - a.offsetWidth) / 2; }
+    const found = waits(), old = marked !== at && menu.querySelector('[aria-current]'), from = old && { x: old.offsetLeft, y: old.offsetTop, w: old.offsetWidth };
+    put(menu, [at, found], () => all.map(([k, i]) => el('a', { class: 'ring', href: '#/settings/' + k, 'aria-current': k === at ? 'page' : undefined }, k === at && el('i', { class: 'here' }), icon(i), t('settings.sec_' + k), k === 'update' && found && el('i', { class: 'dot' }))));
+    mark(from);
+    if (state && box.isConnected) light(state.light, 'calm');
     if (!s || !state || (sending && !again)) return;
     if (again) part.shown = '';
     put(part, [at, s, at === 'downloads' ? state.space.map(x => size(x.free)) : 0], () => [el('h2', {}, t('settings.sec_' + at)), ...parts[at]()]);
     if (at === 'update') drawOwn();
-    if (at === 'update' && !$('log').textContent) readLog();
+    if (at === 'update' && $('log')?.textContent === '') readLog();
   }
-  async function load() { try { s = await call('settings'); draw(); } catch (e) { complain(e); } }
-  return { box, name: 'settings', choose, say, open: () => at === 'update', enter(a) { at = all.some(x => x[0] === a) ? a : 'stores'; draw(); load(); }, tick() {
+  async function load() { try { s = await call('settings'); draw(); } catch (e) { complain(e); later(() => { seen = ''; }); } }
+  return { box, name: 'settings', choose, say, press, open: () => at === 'update', enter(a, b, fresh) { if (fresh) marked = ''; at = all.some(x => x[0] === a) ? a : 'stores'; draw(); load(); }, tick() {
     const now = JSON.stringify([state.tabs, state.side]);
     if (now !== seen) { seen = now; load(); } else draw();
   } };
@@ -898,7 +966,15 @@ const kTabs = [['discover', 0], ['games', 1], ['ports', 2], ['homebrew', 10], ['
 const make = { discover: Discover, games: () => Shelf('games'), ports: () => Shelf('ports'), homebrew: () => Shelf('homebrew'), library: Library, search: Search, downloads: Downloads, settings: Settings };
 let made = {}, now = null, tab = 'discover', path = '', scrolls = new Map();
 
-const waits = () => state?.update?.state === 'available' || state?.update?.state === 'ready'; // a new version of the app
+// A new version of the app, until it is in place. One that failed can be tried again.
+const waits = () => ['available', 'ready'].includes(state?.update?.state) || (state?.update?.state === 'failed' && !!state.update.version);
+
+// The button under the mug: the section of the settings, with the download already going.
+function openUpdate() {
+  const there = path === 'settings/update';
+  if (!there) location.hash = '#/settings/update';
+  if (state.update.state !== 'ready') act('version', { do: 'download' }); else if (there) now.press();
+}
 
 function drawTop() {
   document.body.classList.toggle('side', !!state?.side);
@@ -906,6 +982,12 @@ function drawTop() {
     k === 'downloads' && state?.pending > 0 && [el('b', { class: 'n' }, state.pending > 9 ? '9+' : String(state.pending)), bar((state.queue.find(q => q.state === 'active')?.percent || 0) / 100)], ((k === 'library' && state?.updates > 0) || (k === 'settings' && waits())) && el('i', { class: 'dot' }));
   put($('tabs'), [tab, state?.updates > 0], () => kTabs.map(link));
   put($('tools'), [tab, waits(), state?.pending, state?.queue.find(q => q.state === 'active')?.percent], () => kTools.map(link));
+  // Almost empty until then.
+  $('brand').firstElementChild.className = 'icon ' + (waits() || state?.update?.state === 'downloading' ? 'i16' : 'i8');
+  const u = $('update');
+  document.body.classList.toggle('waits', waits());
+  u.hidden = !waits();
+  if (!u.hidden) { u.title = t('details.update_to', state.update.version); u.setAttribute('aria-label', u.title); put(u, u.title, () => [icon(4), el('span', { class: 'short' }, t('update.exit_yes')), el('span', { class: 'long line' }, u.title)]); }
   const b = state?.battery, box = $('battery');
   box.hidden = !b;
   if (!b) return;
@@ -948,10 +1030,10 @@ function route() {
     s.setProperty('--from', known === 'item' || before?.name === 'item' ? '0' : step < 0 ? '-5.6rem' : step > 0 ? '5.6rem' : '0');
     s.setProperty('--rise', known === 'item' ? '2.6rem' : '0');
     $('view').replaceChildren(now.box);
-    if (known !== 'item' && known !== 'discover') $('light').classList.remove('strong');
+    if (known !== 'item' && known !== 'discover') $('light').classList.remove('strong', 'calm');
     document.title = known === 'item' ? 'NewBrew' : `${t('nav.' + known)} · NewBrew`;
   }
-  now.enter?.(a, b);
+  now.enter?.(a, b, now !== before);
   if (state) now.tick();
   const [y = 0, ...at] = known === 'item' ? [] : scrolls.get(path) || [];
   scrollTo(0, y);
@@ -1034,6 +1116,7 @@ async function start() {
   $('expand').setAttribute('aria-label', t('hints.menu'));
   $('toasts').setAttribute('popover', 'manual');
   history.scrollRestoration = 'manual';
+  $('update').onclick = openUpdate;
   $('expand').onclick = () => document.body.classList.toggle('open');
   $('login').onsubmit = async e => { e.preventDefault(); $('pin-error').textContent = ''; if (await login($('pin').value.replace(/\D/g, ''))) enter(); };
   $('pin').oninput = () => { if ($('pin').value.replace(/\D/g, '').length === 6) $('login').requestSubmit(); };

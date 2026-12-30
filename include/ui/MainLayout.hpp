@@ -57,6 +57,12 @@ private:
     s32  menu_at_ = 0;  // the tab in focus while it is open
     motion::Glide pill_y_;
 
+    // Under the logo while a new version of the app waits. In the open menu it takes the
+    // focus above the first tab.
+    static constexpr s32 kOnUpdate = -1;  // in |menu_at_|
+    Box update_box_;                      // as last drawn
+    std::string update_version_;          // the one found
+
     // The hints of the footer, as last drawn: touching one is the same as its button.
     std::vector<std::pair<Box, u64>> footer_;
 
@@ -70,6 +76,7 @@ private:
     struct Notice {
         std::string text, detail = {};  // the detail goes under it, in |color|
         Canvas::Color color = theme::kText2;
+        bool update = false;  // about a new version of the app: larger, and touching it is the button
     };
     std::vector<Notice> notices_;
     int  frames_ = 0;             // since it opened, while that matters
@@ -81,7 +88,8 @@ private:
     Notice      toast_;
     double      toast_start_ = -100;
     // What needs to be read stays longer.
-    double      ToastTime() const { return toast_.detail.empty() ? 3 : 7; }
+    double      ToastTime() const { return toast_.update ? 10 : toast_.detail.empty() ? 3 : 7; }
+    Box         toast_box_;  // as last drawn
 
     // Left side of the footer: what is going on with the stores.
     bool        was_busy_ = false;
@@ -96,7 +104,7 @@ private:
     std::string light_, old_light_, next_light_;  // covers behind everything
     double      light_start_ = -100, next_light_start_ = 0;
     float       light_level_ = 0.5f;
-    motion::Glide pill_x_, pill_w_;
+    motion::Glide pill_x_, pill_w_, counter_;
 
     // Touch: one tap when the finger leaves, or whole drag steps on the way.
     bool touching_ = false, dragged_ = false;
@@ -123,6 +131,7 @@ private:
     void Toast(const std::string &text) override { Show({text}); }
     void Show(Notice notice);
     void LanguageChanged() override;
+    void OpenStores(Source tab) override;
     void StoresChanged() override;
 
     std::unique_ptr<Screen> &At(Tab tab) { return tabs_[static_cast<s32>(tab)]; }
@@ -138,6 +147,7 @@ private:
     bool Side() const;  // the style chosen in Settings
     void ToggleMenu();
     void WatchUpdate();
+    void OpenUpdate();
     void WatchInstalled();
     void SetDark(bool on);
     bool Darkness(bool pressed);
@@ -158,6 +168,8 @@ private:
     Canvas::Color TabColor(Canvas &c, s32 i);
     void DrawPending(Canvas &c, s32 x, s32 y);
     bool UpdateWaits() const;
+    void DrawLogo(Canvas &c, s32 x, s32 y, s32 size);
+    void DrawUpdateButton(Canvas &c, const Box &b, const std::string &label, float shown);
     void DrawFooter(Canvas &c);
     void DrawStatus(Canvas &c, s32 x, s32 right);
     void DrawExit(Canvas &c);

@@ -22,8 +22,10 @@ class SearchTab : public Screen {
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
         EntryRef Ambient() const override {
-            return mode_ != Mode::Start && focus_ >= 0 && focus_ < kSourceCount && !rails_[focus_].items.empty() ? rails_[focus_].items[rails_[focus_].sel] : nullptr;
+            if(Calm()) return BestRated(*sv_.catalog);
+            return focus_ >= 0 && focus_ < kSourceCount && !rails_[focus_].items.empty() ? rails_[focus_].items[rails_[focus_].sel] : nullptr;
         }
+        float AmbientLevel() const override { return Calm() ? kCalmLight : 0.5f; }
 
     private:
         static Box FieldBox() { return {48, 120, theme::Right() - 48, 80}; }
@@ -35,12 +37,11 @@ class SearchTab : public Screen {
         static constexpr s32 kOnField = -1, kOnClear = -2;
 
         enum class Mode { Start, Text, Genre };
-        struct GenreCount { std::string name; s32 count; };
 
         std::array<std::uint32_t, kSourceCount> revisions_{};
         Mode          mode_ = Mode::Start;
         std::string   query_;                 // typed text or genre name
-        std::vector<GenreCount> genres_;
+        std::vector<GenreTile> genres_;
         Rail          rails_[kSourceCount];   // one for each tab
         motion::Glide scroll_;
         s32           focus_ = kOnField;      // or kOnClear; else genre or row index
@@ -50,6 +51,8 @@ class SearchTab : public Screen {
         void Run();
         void Clear() { mode_ = Mode::Start; query_.clear(); focus_ = kOnField; }
         bool Nothing() const { return mode_ != Mode::Start && std::all_of(std::begin(rails_), std::end(rails_), [](const Rail &r) { return r.items.empty(); }); }
+        bool Calm() const { return mode_ == Mode::Start || Nothing(); }  // no cover to light it
+        void DrawGenre(Canvas &c, const GenreTile &g, const Box &b, bool focused);
         s32  FirstRail() const { return std::clamp(focus_ - 1, 0, kSourceCount - 2); }
         s32  NextRail(s32 from, s32 d) const;
 };

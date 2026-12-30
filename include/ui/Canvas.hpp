@@ -13,7 +13,7 @@
 
 namespace pinx::ui {
 
-enum class Icon : s32 { Discover, Games, Ports, Search, Downloads, Settings, Check, Folder, Logo, Library, Homebrew, Themes, Expand, Collapse, Web, Bolt };
+enum class Icon : s32 { Discover, Games, Ports, Search, Downloads, Settings, Check, Folder, Logo, Library, Homebrew, Themes, Expand, Collapse, Web, Bolt, EmptyLogo, Stores, Language, Update };
 
 // The only element of the layout: the whole interface is painted from its
 // OnRender. Plutonium's own Rectangle ignores the corner radius and its Image
@@ -47,12 +47,13 @@ class Canvas : public pu::ui::elm::Element {
         void Rect(s32 x, s32 y, s32 w, s32 h, Color c);
         void RoundRect(s32 x, s32 y, s32 w, s32 h, s32 radius, Color c);
         void Bar(s32 x, s32 y, s32 w, s32 h, double ratio, bool alive = false);
+        void Gradient(s32 x, s32 y, s32 w, s32 h, s32 radius, Color top, Color bottom);
         void FadeDown(s32 x, s32 y, s32 w, s32 h, Color c);  // from nothing to |c|
         void FadeRight(s32 x, s32 y, s32 w, s32 h, s32 radius, Color c);  // from |c| to nothing
         void Skeleton(s32 x, s32 y, s32 w, s32 h, s32 radius);  // something still loading
 
         // Focus: a thin line all around with a light running along it.
-        void Focus(s32 x, s32 y, s32 w, s32 h, s32 radius);
+        void Focus(s32 x, s32 y, s32 w, s32 h, s32 radius, std::uint64_t moving = 0);  // |moving|: a name, for one that slides
         void Halo(s32 x, s32 y, s32 w, s32 h, s32 radius);  // breathing, for light buttons
         void Glare(s32 x, s32 y, s32 w, s32 h, s32 radius, double age);  // one pass of light
         void Shadow(s32 x, s32 y, s32 w, s32 h, s32 radius, s32 spread, float strength);

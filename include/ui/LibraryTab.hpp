@@ -32,7 +32,7 @@ class LibraryTab : public Screen {
         static constexpr s32 kCols = Grid::kCols, kRows = Grid::kRows, kGridY = Grid::kY;
 
         enum Page : s32 { Kinds, Order };  // of the panel
-        struct Item { Title title; Source kind; };
+        struct Item { Title title; Source kind; std::uint64_t when; };  // of the installation, or of the last change
 
         std::vector<Item> all_, view_;     // everything, and what the filters leave
         std::uint32_t revision_ = 0;
@@ -54,7 +54,6 @@ class LibraryTab : public Screen {
         Box           updates_box_;  // as last drawn; empty while it is not there
 
         void   ReadCatalogs();
-        std::uint64_t When(const Title &t) const;
         void   Rebuild();  // reads the library again
         void   Filter();   // what is shown, keeping the focus on the same item
         void   Restart();  // the same from the top

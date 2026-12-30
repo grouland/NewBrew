@@ -50,7 +50,7 @@ class ZipStream {
 
         // The ones of |wanted|, from Files().
         std::uint64_t Missing(const std::vector<std::size_t> &wanted);  // bytes still to be written; before Fetch()
-        Answer Fetch() { const Answer a = Run(); if(a != Answer::Ok) Weigh(); return a; }
+        Answer Fetch() { const Answer a = stale_ ? Fail(pinx::app::Problem::Storage, "could not clear what another zip left") : Run(); if(a != Answer::Ok) Weigh(); return a; }
         std::string PathOf(std::size_t file) const { return req_.folder + std::to_string(file); }
 
         const std::string &Error() const { return error_; }
@@ -71,6 +71,7 @@ class ZipStream {
         std::uint64_t            packed_done_ = 0, packed_all_ = 0, on_card_ = 0;
         std::uint32_t            mark_ = 0;
         bool                     again_ = false;  // the file being unpacked came damaged once
+        bool                     stale_ = false;  // what is in the folder is of another zip, and could not be erased
         bool                     jump_ = false;   // what comes next is far ahead
         double                   saved_at_ = 0;
         Unpacking               *now_ = nullptr;

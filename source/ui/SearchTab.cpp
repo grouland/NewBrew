@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <map>
 
 #include <app/I18n.hpp>
 
@@ -18,14 +17,9 @@ void SearchTab::Tick() {
     if(now == revisions_) return;
     revisions_ = now;
 
-    std::map<std::string, s32> counts;
-    for(const Source s : kSources)
-        for(const auto &e : sv_.catalog->AllFiles(s))
-            for(const auto &name : e->genres) ++counts[name];
-    genres_.clear();
-    for(const auto &[name, n] : counts) genres_.push_back({name, n});
-    std::stable_sort(genres_.begin(), genres_.end(), [](const GenreCount &a, const GenreCount &b) { return a.count > b.count; });
-    if(genres_.size() > kMaxGenres) genres_.resize(kMaxGenres);
+    SourceLists lists{};
+    for(const Source s : kSources) lists[static_cast<std::size_t>(s)] = &sv_.catalog->AllFiles(s);
+    genres_ = TopGenres(lists, kMaxGenres);
     if(mode_ == Mode::Start) focus_ = std::min(focus_, static_cast<s32>(genres_.size()) - 1);
     else Run();
 }
@@ -145,6 +139,29 @@ Hints SearchTab::GetHints() const {
     return h;
 }
 
+// The cover that stands for the genre and, out of focus and dark, behind the name too.
+void SearchTab::DrawGenre(Canvas &c, const GenreTile &g, const Box &b, bool focused) {
+    const std::uint64_t id = 0x7300000000000000ULL ^ (static_cast<std::uint64_t>(b.x) << 32) ^ static_cast<std::uint64_t>(b.y);
+    const float hot = c.Hot(id, focused);
+    c.Glass(b.x, b.y, b.w, b.h, 16, hot);
+    s32 right = b.x + b.w - 24;
+    if(g.art) {
+        const std::string &url = g.art->icon_url;
+        if(SDL_Texture *blur = BlurOf(*sv_.covers, url)) {
+            const float in = sv_.covers->Fade(url, CoverStore::Size::Blur);
+            c.Image(blur, b.x, b.y, b.w, b.h, 16, in);
+            c.RoundRect(b.x, b.y, b.w, b.h, 16, {0, 0, 0, static_cast<u8>(motion::Lerp(153, 128, hot) * in)});
+        }
+        DrawCover(c, *sv_.covers, *g.art, {b.x + b.w - 95, b.y + 1, 94, 94}, 15);
+        right -= 91;
+    }
+    right -= c.TextRight(right, b.y + 29, std::to_string(g.count), kSmall, g.art ? kText : kText2) + 16;
+    c.TextFit(b.x + 24, b.y + 27, right - b.x - 24, g.name, kBody, kText);
+    if(!focused) return;
+    c.Glare(b.x, b.y, b.w, b.h, 16, c.HotAge(id));
+    c.Focus(b.x, b.y, b.w, b.h, 16);
+}
+
 void SearchTab::Draw(Canvas &c) {
     DrawTile(c, FieldBox(), 40, focus_ == kOnField && !Nothing());
     c.DrawIcon(Icon::Search, 80, 144, 32, kText2);
@@ -157,12 +174,7 @@ void SearchTab::Draw(Canvas &c) {
     if(mode_ == Mode::Start) {
         if(genres_.empty()) { c.Text(48, 300, tr("search.start"), kBody, kText2); return; }
         c.Text(48, 232, tr("search.by_genre"), kHead, kText);
-        for(s32 i = 0; i < static_cast<s32>(genres_.size()); ++i) {
-            const Box b = GenreBox(i);
-            DrawTile(c, b, 16, i == focus_);
-            c.TextFit(b.x + 24, b.y + 27, b.w - 148, genres_[i].name, kBody, kText);
-            c.TextRight(b.x + b.w - 24, b.y + 29, std::to_string(genres_[i].count), kSmall, kText2);
-        }
+        for(s32 i = 0; i < static_cast<s32>(genres_.size()); ++i) DrawGenre(c, genres_[i], GenreBox(i), i == focus_);
         return;
     }
     const std::size_t left = sv_.catalog->ScanLeft();

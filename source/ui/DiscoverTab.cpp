@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_map>
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
+#include <catalog/GameMetadata.hpp>
 
 namespace pinx::ui {
 
@@ -15,15 +17,25 @@ using State = CatalogStore::State;
 
 namespace {
 
-bool ByDate(const EntryRef &a, const EntryRef &b) {
-    return a->release_date != b->release_date ? a->release_date > b->release_date : a->key < b->key;
+using List = std::vector<const EntryRef *>;
+
+// The genres everybody looks for, as LocalGenres() knows them, in the order of the rows.
+constexpr const char *kMainGenres[] = {"Action", "Adventure", "Role-Playing", "Racing", "Puzzle", "Platformer", "Fighting", "Sports", "Shooter", "Strategy", "Simulation", "Party"};
+
+// The first |n| of |list|, in order: the rest is not sorted, because a store has thousands of items.
+template <class Before>
+std::vector<EntryRef> First(List list, std::size_t n, Before before) {
+    n = std::min(n, list.size());
+    std::partial_sort(list.begin(), list.begin() + static_cast<std::ptrdiff_t>(n), list.end(), [&](const EntryRef *a, const EntryRef *b) { return before(**a, **b); });
+    std::vector<EntryRef> out;
+    for(std::size_t i = 0; i < n; ++i) out.push_back(*list[i]);
+    return out;
 }
-bool ByScore(const EntryRef &a, const EntryRef &b) { return a->score != b->score ? a->score > b->score : ByDate(a, b); }
 
 // Names with at least |min| items, the most frequent first.
-std::vector<std::string> Frequent(const std::map<std::string, std::size_t> &counts, std::size_t min, std::size_t max) {
+std::vector<std::string> Frequent(const std::map<std::string, List> &lists, std::size_t min, std::size_t max) {
     std::vector<std::pair<std::string, std::size_t>> v;
-    for(const auto &kv : counts) if(!kv.first.empty() && kv.second >= min) v.push_back(kv);
+    for(const auto &[name, list] : lists) if(!name.empty() && list.size() >= min) v.emplace_back(name, list.size());
     std::stable_sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
     std::vector<std::string> out;
     for(std::size_t i = 0; i < std::min(max, v.size()); ++i) out.push_back(v[i].first);
@@ -32,50 +44,77 @@ std::vector<std::string> Frequent(const std::map<std::string, std::size_t> &coun
 
 }
 
-Showcase::Showcase(std::array<std::vector<EntryRef>, kSourceCount> pool) {
+Showcase::Showcase(std::array<std::vector<EntryRef>, kSourceCount> pool, SortBy order) {
     // Highlights: the best rated of each tab, alternating the tabs. Only without enough of them,
     // the others: complete entries first, then the newest.
-    std::vector<EntryRef> all;
-    for(auto &v : pool) {
-        all.insert(all.end(), v.begin(), v.end());
-        std::stable_sort(v.begin(), v.end(), [](const EntryRef &a, const EntryRef &b) {
-            const bool x = !a->icon_url.empty() && !a->description.empty(), y = !b->icon_url.empty() && !b->description.empty();
-            return a->score != b->score ? a->score > b->score : x != y ? x : a->release_date > b->release_date;
+    std::array<std::vector<EntryRef>, kSourceCount> best;
+    List all, rated, dated, sized;
+    for(std::size_t s = 0; s < pool.size(); ++s) {
+        List list;
+        for(const auto &e : pool[s]) list.push_back(&e);
+        best[s] = First(list, kHighlights, [](const Entry &a, const Entry &b) {
+            const bool x = !a.icon_url.empty() && !a.description.empty(), y = !b.icon_url.empty() && !b.description.empty();
+            return a.score != b.score ? a.score > b.score : x != y ? x : a.release_date != b.release_date ? a.release_date > b.release_date : a.key < b.key;
         });
+        all.insert(all.end(), list.begin(), list.end());
     }
-    for(const bool rated : {true, false})
-        for(std::size_t i = 0; highlights.size() < kHighlights && std::any_of(pool.begin(), pool.end(), [i](const auto &v) { return i < v.size(); }); ++i)
-            for(const auto &v : pool)
-                if(i < v.size() && (v[i]->score > 0) == rated && highlights.size() < kHighlights) highlights.push_back(v[i]);
+    for(const bool with : {true, false})
+        for(std::size_t i = 0; i < kHighlights; ++i)
+            for(const auto &v : best)
+                if(i < v.size() && (v[i]->score > 0) == with && highlights.size() < kHighlights) highlights.push_back(v[i]);
 
-    const auto put = [&](std::string key, std::string arg, std::vector<EntryRef> items) {
-        const s32 total = static_cast<s32>(items.size());
-        if(items.size() > kRowItems) items.resize(kRowItems);
-        rows.push_back({std::move(key), std::move(arg), std::move(items), total});
+    // The same genre has another name in each language and store.
+    const auto language = pinx::catalog::MetadataLanguage();
+    const std::string first_person = pinx::catalog::LocalGenres("First-Person Shooter", language);
+    const auto name_of = [&](std::string_view genre) {
+        std::string name = pinx::catalog::LocalGenres(genre, language);
+        return name == first_person ? pinx::catalog::LocalGenres("Shooter", language) : name;
     };
-    const auto add = [&](std::string key, std::string arg, auto order, auto keep) {
-        std::vector<EntryRef> items;
-        std::copy_if(all.begin(), all.end(), std::back_inserter(items), keep);
-        if(items.size() < kMinItems || rows.size() >= kMaxRows) return;
-        std::stable_sort(items.begin(), items.end(), order);
-        put(std::move(key), std::move(arg), std::move(items));
-    };
+    std::map<std::string, List> origins, genres;
+    std::unordered_map<std::string, List *> genre_of;
+    for(const EntryRef *e : all) {
+        const Entry &item = **e;
+        if(item.score != 0) rated.push_back(e);
+        if(item.release_date != 0) dated.push_back(e);
+        if(item.size != 0) sized.push_back(e);
+        if(item.source == Source::Ports) origins[item.ported_from].push_back(e);
+        for(const auto &g : item.genres) {
+            const auto [it, added] = genre_of.try_emplace(g, nullptr);
+            if(added) it->second = &genres[name_of(g)];
+            if(it->second->empty() || it->second->back() != e) it->second->push_back(e);
+        }
+    }
 
-    add("discover.best", "", ByScore, [](const EntryRef &e) { return e->score != 0; });
-    add("discover.recent", "", ByDate, [](const EntryRef &e) { return e->release_date != 0; });
-    std::map<std::string, std::size_t> origins, genres;
-    for(const auto &e : all) {
-        if(e->source == Source::Ports) ++origins[e->ported_from];
-        for(const auto &g : e->genres) ++genres[g];
+    const auto put = [&](std::string key, std::string arg, const List &list, SortBy by) {
+        // The first one comes right under the highlights: it goes on from them.
+        List rest;
+        if(rows.empty()) for(const EntryRef *e : list) if(std::find(highlights.begin(), highlights.end(), *e) == highlights.end()) rest.push_back(e);
+        rows.push_back({std::move(key), std::move(arg), First(rest.size() >= kMinItems ? rest : list, kRowItems, [by](const Entry &a, const Entry &b) { return SortsBefore(by, a, a.release_date, b, b.release_date); }),
+            static_cast<s32>(list.size())});
+    };
+    const auto add = [&](std::string key, std::string arg, const List &list, SortBy by) { if(list.size() >= kMinItems) put(std::move(key), std::move(arg), list, by); };
+
+    // The first row is the chosen order itself; the best and the newest are always there.
+    if(order == SortBy::NameAsc || order == SortBy::NameDesc) add(SortKey(order), "", all, order);
+    else if(order == SortBy::Largest || order == SortBy::Smallest) add(SortKey(order), "", sized, order);
+    else if(order == SortBy::Oldest) add(SortKey(order), "", dated, order);
+    else if(order == SortBy::WorstRated) add(SortKey(order), "", rated, order);
+    if(order == SortBy::Newest) add("discover.recent", "", dated, SortBy::Newest);
+    add("discover.best", "", rated, SortBy::BestRated);
+    if(order != SortBy::Newest) add("discover.recent", "", dated, SortBy::Newest);
+    for(const auto &o : Frequent(origins, kMinItems, 2)) add("discover.from", o, origins[o], order);
+    std::size_t shown = 0;
+    for(const char *g : kMainGenres) {
+        const auto it = genres.find(name_of(g));
+        if(it == genres.end()) continue;
+        if(it->second.size() >= kMinItems) ++shown;
+        add("", it->first, it->second, order);
+        genres.erase(it);
     }
-    for(const auto &o : Frequent(origins, kMinItems, 2))
-        add("discover.from", o, ByScore, [&](const EntryRef &e) { return e->source == Source::Ports && e->ported_from == o; });
-    for(const auto &g : Frequent(genres, kMinItems, 3))
-        add("", g, ByScore, [&](const EntryRef &e) { return std::find(e->genres.begin(), e->genres.end(), g) != e->genres.end(); });
-    if(rows.empty() && !all.empty()) {
-        std::stable_sort(all.begin(), all.end(), [](const EntryRef &a, const EntryRef &b) { return a->key < b->key; });
-        put("discover.catalog", "", std::move(all));
-    }
+    // Homebrews have none of those: what they have the most.
+    genres.erase(name_of("Other"));
+    if(shown < kFewGenres) for(const auto &g : Frequent(genres, kMinItems, kFewGenres - shown)) add("", g, genres[g], order);
+    if(rows.empty() && !all.empty()) put("discover.catalog", "", all, order);
 }
 
 void DiscoverTab::Tick() {
@@ -114,6 +153,7 @@ void DiscoverTab::OnEnter() {
     slide_ = 0;
     last_tick_ = -1;
     updates_.Close();
+    on_other_ = false;
     if(area_ != Area::Rails) ToTop();
 }
 
@@ -153,6 +193,16 @@ s32 DiscoverTab::Showing() const {
 void DiscoverTab::Show(s32 i) {
     if(i == Showing()) return;
     sv_.config->discover = i == 0 ? "" : SourceKey(kSources[static_cast<std::size_t>(i - 1)]);
+    Restart();
+}
+
+void DiscoverTab::SetOrder(SortBy by) {
+    if(by == Order()) return;
+    sv_.config->discover_order = by == Showcase::kFirstOrder ? "" : SortKey(by);
+    Restart();
+}
+
+void DiscoverTab::Restart() {
     if(!sv_.config->Save()) sv_.shell->Toast(tr("settings.save_failed"));
     highlights_.clear();
     rails_.clear();
@@ -170,8 +220,8 @@ void DiscoverTab::OpenPanel() {
             p.options.front().count += n;
             p.options.push_back({TabName(s), n, Showing() == 1 + static_cast<s32>(s)});
         }
-        return std::vector<FilterPanel::Page>{std::move(p)};
-    }, [this](s32, s32 i) { panel_.Close(); Show(i); }, [](s32) {});
+        return std::vector<FilterPanel::Page>{std::move(p), OrderPage(Order(), true)};
+    }, [this](s32 page, s32 i) { panel_.Close(); if(page == 0) Show(i); else SetOrder(static_cast<SortBy>(i)); }, [](s32) {});
 }
 
 EntryRef DiscoverTab::Ambient() const {
@@ -188,7 +238,7 @@ void DiscoverTab::Rebuild() {
 
     std::array<std::vector<EntryRef>, kSourceCount> lists;
     for(const Source s : kSources) if(Shows(s)) lists[static_cast<std::size_t>(s)] = sv_.catalog->AllFiles(s);
-    Showcase show(std::move(lists));
+    Showcase show(std::move(lists), Order());
     highlights_ = std::move(show.highlights);
     for(auto &row : show.rows) {
         Rail r;
@@ -208,7 +258,7 @@ void DiscoverTab::Rebuild() {
         if(row == rails_.end()) continue;
         const bool here = area_ == Area::Rails && was == static_cast<s32>(i);
         if(here) rail_ = static_cast<s32>(row - rails_.begin());
-        if(here && rail_ > 0) stay_top_ = false;  // another row came above: only the first is seen under the highlight
+        if(here) stay_top_ = rail_ == 0;  // only the first is seen under the highlight
         if(old[i].items.empty() || (old[i].sel == 0 && !here)) continue;
         const Entry &item = *old[i].items[old[i].sel];
         for(std::size_t j = 0; j < row->items.size(); ++j)
@@ -223,6 +273,15 @@ bool DiscoverTab::Loading() const {
     return highlights_.empty() && std::any_of(kSources.begin(), kSources.end(), [this](Source s) { return Shows(s) && sv_.catalog->Current(s).state == State::Loading; });
 }
 
+std::optional<Source> DiscoverTab::Failed() const {
+    for(const Source s : kSources) if(Shows(s) && sv_.catalog->Current(s).state == State::Error) return s;
+    return std::nullopt;
+}
+
+bool DiscoverTab::CanFilter() const {
+    return !highlights_.empty() || Showing() != 0 || std::any_of(kSources.begin(), kSources.end(), [this](Source s) { return InUse(s); });
+}
+
 void DiscoverTab::MessageAction() {
     bool any = false;
     for(const Source s : kSources) if(InUse(s)) { any = true; sv_.catalog->Retry(s); }
@@ -233,9 +292,14 @@ void DiscoverTab::OnButton(u64 k) {
     if(panel_.Open()) { panel_.OnButton(k); return; }
     if(updates_.Open()) { updates_.OnButton(k); return; }
     touched_ = true;
-    if(k & key::X) { OpenPanel(); return; }
+    if(k & key::X) { if(CanFilter()) OpenPanel(); return; }
     if(Loading()) return;
-    if(highlights_.empty()) { if(k & key::A) MessageAction(); return; }
+    if(highlights_.empty()) {
+        const auto failed = Failed();
+        if(k & key::A) { if(failed && on_other_) sv_.shell->OpenStores(*failed); else MessageAction(); }
+        else if(k & (key::Up | key::Down)) on_other_ = failed && (k & key::Down);
+        return;
+    }
     if(k & key::B) { ToTop(); return; }
 
     const s32 n = Slides();
@@ -276,7 +340,11 @@ void DiscoverTab::OnTap(s32 x, s32 y) {
     if(updates_.Open()) { updates_.OnTap(x, y); return; }
     touched_ = true;
     if(Loading()) return;
-    if(highlights_.empty()) { if(MessageButton().Has(x, y)) MessageAction(); return; }
+    if(highlights_.empty()) {
+        if(MessageButton().Has(x, y)) MessageAction();
+        else if(const auto failed = Failed(); failed && OtherButton().Has(x, y)) sv_.shell->OpenStores(*failed);
+        return;
+    }
     if(stay_top_) {
         if(PanelBox().Has(x, y)) {
             area_ = Area::Button;
@@ -330,7 +398,7 @@ Hints DiscoverTab::GetHints() const {
         h.push_back({glyph::A, tr(highlights_.empty() ? "hints.select_ok" : start ? "updates.update" : "hints.open")});
     }
     // The choice is written here, because nothing else on the screen tells it.
-    h.push_back({glyph::X, Showing() == 0 ? tr("list.filters") : trf("list.filters_n", {TabName(kSources[static_cast<std::size_t>(Showing() - 1)])})});
+    if(CanFilter()) h.push_back({glyph::X, Showing() == 0 ? tr("list.filters") : trf("list.filters_n", {TabName(kSources[static_cast<std::size_t>(Showing() - 1)])})});
     if(Loading()) return h;
     if(area_ != Area::Button) h.push_back({glyph::B, tr("hints.top")});
     return h;
@@ -420,7 +488,7 @@ void DiscoverTab::DrawHighlight(Canvas &c, const Entry &e) {
     { const Canvas::Layer rise = Rise(c, art_start_, 1, 18); y += 58 * c.TextWrap(96, y, 760, 2, e.name, kTitle, kText) + 12; }
     {
         const Canvas::Layer rise = Rise(c, art_start_, 2, 18);
-        c.TextFit(96, y, 760, JoinDot({e.release_date ? std::to_string(e.release_date / 10000) : "",
+        c.TextFit(96, y, 760, JoinDot({ScoreText(e), e.release_date ? std::to_string(e.release_date / 10000) : "",
             e.size ? pinx::app::HumanSize(e.size) : "", e.publisher}), kSmall, kText2);
     }
     { const Canvas::Layer rise = Rise(c, art_start_, 3, 18); c.TextWrap(96, y + 46, 720, 3, e.description, kSmall, kText); }
@@ -454,8 +522,10 @@ void DiscoverTab::DrawTop(Canvas &c) {
         }
         const Entry &item = *Slide(i);
         DrawCover(c, *sv_.covers, item, {b.x + 12, b.y + (b.h - 72) / 2, 72, 72}, 10);
-        const s32 lines = static_cast<s32>(c.Wrap(item.name, kSmall, 300, 2).lines.size());
-        c.TextWrap(b.x + 100, b.y + (b.h - 4 - 37 * lines) / 2, 300, 2, item.name, kSmall, i == shown_ ? kText : kText2);
+        const std::string score = ScoreText(item);
+        const s32 w = score.empty() ? 300 : 300 - 16 - c.TextRight(b.x + b.w - 16, b.y + (b.h - 41) / 2, score, kSmall, i == shown_ ? kText : kText2);
+        const s32 lines = static_cast<s32>(c.Wrap(item.name, kSmall, w, 2).lines.size());
+        c.TextWrap(b.x + 100, b.y + (b.h - 4 - 37 * lines) / 2, w, 2, item.name, kSmall, i == shown_ ? kText : kText2);
         if(i == shown_ && area_ == Area::Button) c.Bar(b.x + 20, b.y + b.h - 7, 376, 3, slide_ / kSlideTime);
     }
 }
@@ -471,12 +541,12 @@ void DiscoverTab::Draw(Canvas &c) {
         return;
     }
     if(highlights_.empty()) {
-        const auto failed = std::find_if(kSources.begin(), kSources.end(), [this](Source s) { return Shows(s) && sv_.catalog->Current(s).state == State::Error; });
+        const auto failed = Failed();
         if(std::none_of(kSources.begin(), kSources.end(), [this](Source s) { return InUse(s); }))
             DrawMessage(c, Showing() == 0 ? tr("state.nosource_any") : trf("state.nosource_title", {TabName(kSources[static_cast<std::size_t>(Showing() - 1)])}), tr("state.nosource_text"), tr("state.open_settings"));
-        else if(failed != kSources.end()) {
+        else if(failed) {
             const auto &l = sv_.catalog->Current(*failed);
-            DrawMessage(c, tr("state.error_title"), ErrorText(l.error, l.error_text), tr("state.retry"));
+            DrawMessage(c, tr("state.error_title"), ErrorText(l.error, l.error_text), tr("state.retry"), true, tr("state.open_settings"), on_other_);
         } else
             DrawMessage(c, tr("state.empty_title"), tr("discover.empty"), tr("state.retry"));
         return;

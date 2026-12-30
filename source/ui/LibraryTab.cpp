@@ -59,15 +59,13 @@ void LibraryTab::ReadCatalogs() {
     for(const Source s : kSources) known_.Add(s, sv_.catalog->AllFiles(s));
 }
 
-std::uint64_t LibraryTab::When(const Title &t) const {
-    const auto *o = sv_.library->OriginOf(*t.entry);
-    return o ? std::max(o->when, t.when) : t.when;
-}
-
 void LibraryTab::Rebuild() {
     revision_ = sv_.library->Revision();
     all_.clear();
-    for(const auto &t : sv_.library->Titles()) all_.push_back({t, known_.Of(*sv_.library, *t.entry)});
+    for(const auto &t : sv_.library->Titles()) {
+        const auto *o = sv_.library->OriginOf(*t.entry);
+        all_.push_back({t, known_.Of(*sv_.library, *t.entry), o ? std::max(o->when, t.when) : t.when});
+    }
     Filter();
     panel_.Refresh();
 }
@@ -81,7 +79,7 @@ void LibraryTab::Filter() {
         view_.push_back(i);
         shown_size_ += i.title.entry->size;
     }
-    SortGrid(view_, sort_, [](const Item &i) -> const Entry & { return *i.title.entry; }, [this](const Item &i) { return When(i.title); });
+    SortGrid(view_, sort_, [](const Item &i) -> const Entry & { return *i.title.entry; }, [](const Item &i) { return i.when; });
     // Removed: the focus stays in the same place.
     if(!old || !SelectTitle(*old)) Select(sel_);
 }
@@ -162,7 +160,7 @@ void LibraryTab::ShowOptions() {
     const bool link = IsHomebrew(*e) && CanLink();
     if(link) labels.insert(labels.begin() + 1, tr("library.link"));
     if(update) labels.insert(labels.begin(), trf("details.update_to", {u->to}));
-    dialog_.Ask(e->name, JoinDot({KindName(item.kind), e->publisher, e->version, e->size ? HumanSize(e->size) : ""}),
+    dialog_.Ask(e->name, JoinDot({KindName(item.kind), e->publisher, VersionText(e->version), e->size ? HumanSize(e->size) : ""}),
                 std::move(labels), [this, e, update, link](s32 i) {
                     // The list may have changed while the panel was open.
                     if(!SelectTitle(*e)) return;
@@ -172,7 +170,7 @@ void LibraryTab::ShowOptions() {
                     }
                     if(update) --i;
                     if(i == 0) Play(); else if(link && i == 1) MakeShortcut(e); else AskRemove();
-                });
+                }, update ? 1 : 0);  // to start it is what most come for
 }
 
 void LibraryTab::MakeShortcut(const EntryRef &e) {
@@ -291,7 +289,7 @@ Hints LibraryTab::GetHints() const {
     if(ShowsMessage()) h.push_back({glyph::A, tr("hints.select_ok")});
     else if(!view_.empty()) h = {{glyph::A, tr("library.play")}, {glyph::Y, tr("library.options")}};
     if(!all_.empty()) h.push_back({glyph::X, tr("list.filters")});
-    if(!view_.empty()) h.push_back({std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.jump")});
+    if(static_cast<s32>(view_.size()) > kCols * kRows) h.push_back({std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.jump")});
     h.push_back({glyph::B, tr("hints.back")});
     return h;
 }
@@ -301,9 +299,8 @@ Hints LibraryTab::GetHints() const {
 void LibraryTab::Draw(Canvas &c) {
     updates_box_ = {};
     const s32 x = kMargin + c.Text(kMargin, 116, tr("nav.library"), kTitle, kText) + 20;
-    char code[32] = "";
-    if(const Result rc = sv_.library->Error(); R_FAILED(rc))
-        std::snprintf(code, sizeof(code), "%04d-%04d", static_cast<int>(2000 + R_MODULE(rc)), static_cast<int>(R_DESCRIPTION(rc)));
+    const Result rc = sv_.library->Error();
+    const std::string code = R_FAILED(rc) ? ResultCode(rc) : "";
     const s32 kinds = KindCount();
     if(!all_.empty()) bar_.Draw(c, kinds == kSourceCount ? tr("list.filters") : trf("list.filters_n", {std::to_string(kinds)}), HasOverlay());
     if(ShowsMessage()) {
@@ -360,11 +357,11 @@ void LibraryTab::Draw(Canvas &c) {
         else if(view_[i].kind != Source::Games) DrawBadge(c, cx, cy, KindName(view_[i].kind));
         if(on) c.TextSlide(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
         else c.TextFit(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
-        std::string below = leaving ? tr("library.removing") : JoinDot({e.size ? HumanSize(e.size) : "", e.version});
+        std::string below = leaving ? tr("library.removing") : JoinDot({e.size ? HumanSize(e.size, 10) : "", VersionText(e.version)});
         if(update && !leaving) {
             // The new version is what matters: without room for both, it stays.
             below = update->from + " \xE2\x86\x92 " + update->to;
-            if(c.Width(below, kSmall) > Grid::Cell()) below = "\xE2\x86\x92 " + update->to;
+            if(VersionText(update->from).empty() || c.Width(below, kSmall) > Grid::Cell()) below = "\xE2\x86\x92 " + update->to;
         }
         c.TextFit(cx, cy + Grid::Cell() + 45, Grid::Cell(), below, kSmall, kText2);
     }

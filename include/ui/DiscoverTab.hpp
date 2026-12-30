@@ -15,11 +15,14 @@ struct Showcase {
         std::vector<EntryRef> items;  // the first ones
         s32 total = 0;
     };
-    static constexpr std::size_t kHighlights = 5, kMaxRows = 7, kMinItems = 4, kRowItems = 24;
+    static constexpr std::size_t kHighlights = 5, kMinItems = 4, kRowItems = 24, kFewGenres = 7;
     std::vector<EntryRef> highlights;
     std::vector<Row>      rows;
 
-    explicit Showcase(std::array<std::vector<EntryRef>, kSourceCount> lists);
+    static constexpr SortBy kFirstOrder = SortBy::BestRated;
+
+    // |order|: of the rows, except the ones that are about an order themselves.
+    Showcase(std::array<std::vector<EntryRef>, kSourceCount> lists, SortBy order);
 };
 
 // Opening screen: a highlight, its short list, and rows built from what the
@@ -76,6 +79,7 @@ class DiscoverTab : public Screen {
         bool          offered_ = false;  // the first highlight is the one of the updates
         bool          touched_ = false;  // the user has already done something here
         bool          on_see_ = false;   // the focus is on its second button
+        bool          on_other_ = false; // the focus is on the second button of the message
         s32           hold_ = 0;         // frames ignoring A after it came in by itself
 
         // The highlights, after the one of the updates when there is one. That has no entry.
@@ -92,6 +96,9 @@ class DiscoverTab : public Screen {
         // Shown and with a store: one that is not shown counts as not there.
         bool InUse(Source s) const { return Shows(s) && sv_.catalog->Current(s).state != CatalogStore::State::NoSource; }
         void Show(s32 i);
+        SortBy Order() const { return ParseSort(sv_.config->discover_order, Showcase::kFirstOrder); }
+        void SetOrder(SortBy by);
+        void Restart();  // another choice in the panel: from the top
         void OpenPanel();
         void Rebuild();
         void DrawArt(Canvas &c, const Entry &e, float alpha, bool only_light);
@@ -100,6 +107,8 @@ class DiscoverTab : public Screen {
         void ToTop();
         s32  FirstRail() const { return std::max(0, rail_ - 1); }
         void MessageAction();
+        std::optional<Source> Failed() const;  // the first shown that did not open
+        bool CanFilter() const;                // there is, or there may be, something to filter
 };
 
 }

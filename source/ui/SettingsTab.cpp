@@ -31,6 +31,13 @@ bool CanChoose() {
     return pinx::install::CanInstall();
 }
 
+// Full for the one in use.
+void DrawRing(Canvas &c, s32 x, s32 y, bool on) {
+    c.RoundRect(x, y, 40, 40, 20, on ? kText : kText3);
+    if(on) c.DrawIcon(Icon::Check, x + 4, y + 4, 32, kOnLight);
+    else c.RoundRect(x + 3, y + 3, 34, 34, 17, kRaised);
+}
+
 std::string ListTitle(Source s) { return tr(std::string("settings.") + SourceKey(s) + "_catalog"); }
 
 }
@@ -40,8 +47,8 @@ void SettingsTab::Save() {
 }
 
 void SettingsTab::OnEnter() {
-    list_.reset();
-    draft_.reset();
+    // What was typed waits: the shoulder buttons and the tabs leave without asking.
+    if(!draft_ || !Changed()) { draft_.reset(); list_.reset(); }
     ask_.Close();
     removing_ = inside_ = false;
     shown_at_ = panel_at_ = motion::Now();
@@ -54,7 +61,8 @@ void SettingsTab::SelectSection(s32 i) {
     i = std::clamp<s32>(i, 0, SectionCount - 1);
     if(i == section_) return;
     section_  = i;
-    option_   = i == Update ? kUpdateOption : 0;  // the button, which is what most come for
+    // The button, which is what most come for, and the one in use.
+    option_   = i == Update ? kUpdateOption : i == Themes && sv_.config->side_menu ? 1 : 0;
     inside_   = false;
     panel_at_ = motion::Now();
 }
@@ -79,8 +87,10 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
     auto &cfg = *sv_.config;
     std::vector<Option> out;
     if(section_ == Stores) {
-        for(const Source s : kSources)
-            out.push_back({Kind::Link, ListTitle(s), Summary(s), Situation(s), false, [this, s] { OpenList(s); }});
+        for(const Source s : kSources) {
+            const Said now = Situation(s);
+            out.push_back({Kind::Link, ListTitle(s), Summary(s), now.text, false, [this, s] { OpenList(s); }, now.tone});
+        }
         out.push_back({Kind::Link, tr("settings.add_catalog"), tr("settings.add_help"), "", false, [this] { AskWhichTab(); }});
     } else if(section_ == Downloads) {
         const auto free = [&](bool nand) { return space_[nand].ok ? trf("details.free", {pinx::app::HumanSize(space_[nand].free)}) : std::string(); };
@@ -153,6 +163,27 @@ void SettingsTab::ActUpdate() {
         case Updater::State::Failed:      if(u.version.empty()) sv_.updater->Check(sv_.config->beta_updates); else sv_.updater->Download(); break;
         default:                          sv_.updater->Check(sv_.config->beta_updates); break;
     }
+}
+
+void SettingsTab::OpenUpdate() {
+    if(draft_ && Changed()) { LeaveForm(); return; }  // what was typed is not lost
+    draft_.reset();
+    const bool there = !list_ && inside_ && OnUpdateButton();
+    list_.reset();
+    SelectSection(Update);
+    option_ = kUpdateOption;
+    inside_ = true;
+    const auto state = sv_.updater->GetState();
+    if(state == Updater::State::Available || state == Updater::State::Failed || (state == Updater::State::Ready && there)) ActUpdate();
+}
+
+void SettingsTab::ShowStores(Source s) {
+    if(draft_ && Changed()) return;  // what was typed is not lost: its form is what opens
+    draft_.reset();
+    SelectSection(Stores);
+    option_ = static_cast<s32>(s);
+    inside_ = true;
+    OpenList(s);
 }
 
 Said SettingsTab::UpdateStatus(const Updater::Snapshot &u) {
@@ -389,8 +420,10 @@ void SettingsTab::OnButton(u64 k) {
         else if(k & key::Down) SelectSection(section_ + 1);
         return;
     }
-    if(k & (key::B | key::Left)) inside_ = false;
+    if((k & key::Left) && section_ == Themes && option_ > 0) --option_;
+    else if(k & (key::B | key::Left)) inside_ = false;
     else if(k & key::A) Act();
+    else if(section_ == Themes) { if((k & key::Right) && option_ < Focusable() - 1) ++option_; }
     else if((k & key::Up) && option_ > 0) --option_;
     else if((k & key::Down) && option_ < Focusable() - 1) ++option_;
 }
@@ -476,7 +509,7 @@ std::string SettingsTab::Summary(Source s) const {
     return tr(list.empty() ? "settings.not_set" : "settings.none_on");
 }
 
-std::string SettingsTab::Situation(Source s) const {
+Said SettingsTab::Situation(Source s) const {
     std::size_t parts = 0, items = 0, loading = 0, failed = 0;
     for(const auto &o : CatalogsOf(*sv_.config, s)) {
         const auto *p = sv_.catalog->Root(s, o.url);  // not the folder that may be open in the tab
@@ -486,31 +519,86 @@ std::string SettingsTab::Situation(Source s) const {
         loading += p->state == CatalogStore::State::Loading;
         failed  += p->state == CatalogStore::State::Error;
     }
-    if(parts == 0) return "";
-    if(loading > 0) return tr("browse.loading");
-    if(failed > 0) return failed == 1 ? tr("list.failed_one") : trf("list.failed", {std::to_string(failed)});
-    return items == 1 ? tr("list.count_one") : trf("list.count", {std::to_string(items)});
+    if(parts == 0) return {};
+    if(loading > 0) return {Said::Tone::Plain, tr("browse.loading")};
+    if(failed > 0) return {Said::Tone::Bad, failed == 1 ? tr("list.failed_one") : trf("list.failed", {std::to_string(failed)})};
+    return {Said::Tone::Plain, items == 1 ? tr("list.count_one") : trf("list.count", {std::to_string(items)})};
 }
+
+Box SettingsTab::SlideFocus(s32 list, const Box &to) {
+    if(focus_of_ != list) for(auto &g : focus_) g = {};
+    focus_of_ = list;
+    const auto at = [&](s32 i, s32 v) { return static_cast<s32>(focus_[i].To(static_cast<float>(v), 16)); };
+    return {at(0, to.x), at(1, to.y), at(2, to.w), at(3, to.h)};
+}
+
+static constexpr std::uint64_t kSectionId = 0x5F07, kOutlineId = 0x5F08, kNameId = 0x5F00;
 
 void SettingsTab::Draw(Canvas &c) {
     if(draft_) { DrawForm(c); return; }
     if(list_) { DrawList(c); return; }
     static constexpr struct { const char *name; Icon icon; } kSections[SectionCount] = {
-        {"settings.sec_stores", Icon::Library}, {"settings.sec_downloads", Icon::Downloads}, {"settings.sec_language", Icon::Settings},
-        {"settings.sec_themes", Icon::Themes}, {"settings.sec_update", Icon::Discover}, {"settings.sec_web", Icon::Web}, {"settings.sec_about", Icon::Logo}};
+        {"settings.sec_stores", Icon::Stores}, {"settings.sec_downloads", Icon::Downloads}, {"settings.sec_language", Icon::Language},
+        {"settings.sec_themes", Icon::Themes}, {"settings.sec_update", Icon::Update}, {"settings.sec_web", Icon::Web}, {"settings.sec_about", Icon::Logo}};
     c.Text(48, 116, tr("nav.settings"), kTitle, kText);
+    const auto u = sv_.updater->Get();
+    const bool waits = u.state == Updater::State::Available || u.state == Updater::State::Ready || (u.state == Updater::State::Failed && !u.version.empty());
+    {   // One mark, that slides to the current section.
+        const Canvas::Layer rise = Rise(c, shown_at_, section_);
+        Box b = SectionBox(section_);
+        b.y = static_cast<s32>(section_y_.To(static_cast<float>(b.y), 16));
+        const bool focused = !inside_ && !ask_.Open();
+        c.Glass(b.x, b.y, b.w, b.h, 18, c.Hot(kSectionId, focused));
+        if(focused) {
+            c.Glare(b.x, b.y, b.w, b.h, 18, c.HotAge(kSectionId));
+            c.Focus(b.x, b.y, b.w, b.h, 18, kOutlineId);
+        }
+    }
     for(s32 i = 0; i < SectionCount; ++i) {
         const Box b = SectionBox(i);
         const Canvas::Layer rise = Rise(c, shown_at_, i);
-        const bool here = i == section_;
-        if(here) DrawTile(c, b, 18, !inside_ && !ask_.Open());
-        const Color color = here ? kText : kText2;
+        const float hot = c.Hot(kNameId + static_cast<std::uint64_t>(i), i == section_);
+        const Color color{static_cast<u8>(motion::Lerp(kText2.r, kText.r, hot)), static_cast<u8>(motion::Lerp(kText2.g, kText.g, hot)), static_cast<u8>(motion::Lerp(kText2.b, kText.b, hot)), 255};
         c.DrawIcon(kSections[i].icon, b.x + 24, b.y + 24, 40, i == About ? Color{255, 255, 255, 255} : color);
         c.TextFit(b.x + 84, b.y + 23, b.w - 108, tr(kSections[i].name), kBody, color);
-        if(const auto u = sv_.updater->Get().state; i == Update && (u == Updater::State::Available || u == Updater::State::Ready))
+        if(i == Update && waits)
             c.RoundRect(b.x + b.w - 42, b.y + 37, 14, 14, 7, kText);
     }
     DrawPanel(c);
+}
+
+// The screen in few strokes, with the tabs where they would be.
+static void DrawMenuPreview(Canvas &c, const Box &b, bool side) {
+    const float k = static_cast<float>(b.w) / kScreenW;
+    const auto at = [k](s32 v) { return static_cast<s32>(static_cast<float>(v) * k + 0.5f); };
+    const auto block = [&](s32 x, s32 y, s32 w, s32 h, s32 radius, u8 light) { c.RoundRect(b.x + at(x), b.y + at(y), at(w), at(h), at(radius), {255, 255, 255, light}); };
+    constexpr u8 kStrong = 220, kSoft = 90, kFaint = 38;
+    const s32 dx = side ? 88 : 0, dy = side ? -72 : 0, right = 1864;
+    if(side) {
+        block(32, 32, 88, 1016, 28, kFaint);
+        for(s32 i = 0; i < 8; ++i) block(56, (i < 5 ? 128 : 356) + 88 * i, 40, 40, 14, i == 0 ? kStrong : kSoft);
+    } else {
+        for(s32 i = 0; i < 5; ++i) block(56 + 236 * i, 52, 196, 36, 18, i == 0 ? kStrong : kSoft);
+        for(s32 i = 0; i < 3; ++i) block(right - 40 - 80 * i, 50, 40, 40, 14, kSoft);
+    }
+    const s32 x = 56 + dx, y = 140 + dy, list = 380, big = right - x - list - 32, h = 500 - dy;
+    block(x, y, big, h, 28, kFaint);
+    block(x + 56, y + h - 116, 260, 60, 20, kStrong);
+    block(x + 56, y + 80, 520, 44, 16, kSoft);
+    block(x + 56, y + 152, 380, 26, 12, kSoft);
+    for(s32 i = 0; i < 4; ++i) block(right - list, y + (h + 24) / 4 * i, list, (h + 24) / 4 - 24, 20, kFaint);
+    const s32 cell = (right - x - 32 * 5) / 6;
+    for(s32 i = 0; i < 6; ++i) block(x + (cell + 32) * i, y + h + 44, cell, cell, 20, kSoft);
+}
+
+void SettingsTab::DrawTheme(Canvas &c, s32 i, const Option &o) {
+    const Box b = ThemeBox(i);
+    DrawTile(c, b, 18, inside_ && i == option_ && !ask_.Open(), false);
+    DrawMenuPreview(c, b, i == 1);
+    const s32 y = b.y + b.h + 20;
+    DrawRing(c, b.x, y + 1, o.on);
+    c.TextFit(b.x + 56, y, b.w - 56, o.name, kBody, o.on ? kText : kText2);
+    c.TextWrap(b.x + 56, y + 44, b.w - 56, 2, o.help, kSmall, kText2);
 }
 
 void SettingsTab::DrawPanel(Canvas &c) {
@@ -527,17 +615,17 @@ void SettingsTab::DrawPanel(Canvas &c) {
     if(section_ == Stores) c.TextWrap(kPanelX, 832, PanelW(), 4, tr("notice.short"), kSmall, kText2);
 
     const auto all = Options();
+    // Some come and go by themselves: the network, what the page changes.
+    option_ = std::clamp(option_, 0, std::max(0, static_cast<s32>(all.size()) - (section_ == Update ? 0 : 1)));
     for(s32 i = 0; i < static_cast<s32>(all.size()); ++i) {
         const Option &o = all[i];
         const Box b = OptionBox(i);
+        if(section_ == Themes) { DrawTheme(c, i, o); continue; }
         if(o.kind == Option::Kind::Button) { DrawButton(c, b, o.name, ButtonStyle::Secondary, inside_ && i == option_ && !ask_.Open()); continue; }
-        DrawTile(c, b, 18, inside_ && i == option_ && !ask_.Open());
+        DrawTile(c, b, 18, inside_ && i == option_ && !ask_.Open(), false);
         s32 x = b.x + 32, right = b.x + b.w - 32;
         if(o.kind == Option::Kind::Choice) {
-            // A ring, full for the one in use.
-            c.RoundRect(x, b.y + 36, 40, 40, 20, o.on ? kText : kText3);
-            if(o.on) c.DrawIcon(Icon::Check, x + 4, b.y + 40, 32, kOnLight);
-            else c.RoundRect(x + 3, b.y + 39, 34, 34, 17, kRaised);
+            DrawRing(c, x, b.y + 36, o.on);
             x += 68;
         } else if(o.kind == Option::Kind::Switch) {
             right -= 88;
@@ -550,10 +638,15 @@ void SettingsTab::DrawPanel(Canvas &c) {
             c.TextRight(right, b.y + 32, "\xE2\x80\xBA", kHead, kText2);
             right -= 40;
         }
-        if(!o.value.empty()) right -= c.TextRight(right, b.y + 35, c.Fit(o.value, kBody, 420), kBody, kText2) + 32;
+        if(!o.value.empty()) right -= c.TextRight(right, b.y + 35, c.Fit(o.value, kBody, 420), kBody, ToneColor(o.tone)) + 32;
         c.TextFit(x, b.y + 14, right - x, o.name, kBody, kText);
         c.TextFit(x, b.y + 59, right - x, o.help, kSmall, kText2);
     }
+    if(!inside_ || ask_.Open()) return;
+    // The buttons draw their own outline, but the way back starts at them.
+    const bool button = option_ >= static_cast<s32>(all.size()) || all[option_].kind == Option::Kind::Button;
+    const Box f = SlideFocus(section_, option_ >= static_cast<s32>(all.size()) ? kUpdateButton : section_ == Themes ? ThemeBox(option_) : OptionBox(option_));
+    if(!button) c.Focus(f.x, f.y, f.w, f.h, 18, kOutlineId);
 }
 
 void SettingsTab::DrawUpdate(Canvas &c, s32 y) {
@@ -642,7 +735,7 @@ void SettingsTab::DrawList(Canvas &c) {
         const s32 i = top_ + r;
         const Box b = RowBox(r);
         const Canvas::Layer rise = Rise(c, shown_at_, r);
-        DrawTile(c, b, 18, i == item_ && !HasOverlay());
+        DrawTile(c, b, 18, i == item_ && !HasOverlay(), false);
         if(i == Items() - 1) {
             c.TextFit(b.x + 32, b.y + 35, b.w - 64, "+  " + tr("settings.add_catalog"), kBody, kText);
             continue;
@@ -655,6 +748,10 @@ void SettingsTab::DrawList(Canvas &c) {
         const Said said = StoreStatus(sv_, s, id);
         c.TextFit(b.x + 32, b.y + 59, b.w - 312, said.text, kSmall, ToneColor(said.tone));
     }
+    if(HasOverlay()) return;
+    const Canvas::Layer rise = Rise(c, shown_at_, item_ - top_);
+    const Box f = SlideFocus(SectionCount, RowBox(item_ - top_));
+    c.Focus(f.x, f.y, f.w, f.h, 18, kOutlineId);
 }
 
 void SettingsTab::DrawForm(Canvas &c) {
@@ -677,12 +774,16 @@ void SettingsTab::DrawForm(Canvas &c) {
     for(s32 i = 0; i < FieldCount; ++i) {
         const Box b = FieldBox(i);
         const Canvas::Layer rise = Rise(c, shown_at_, i);
-        DrawTile(c, b, 18, i == field_ && !ask_.Open());
+        DrawTile(c, b, 18, i == field_ && !ask_.Open(), false);
         c.TextFit(b.x + 32, b.y + 21, 250, tr(rows[i].name), kBody, kText);
         const bool empty = rows[i].value.empty();
         const s32 value = c.TextRight(b.x + b.w - 32, b.y + 21, c.Fit(empty ? rows[i].empty : rows[i].value, kBody, 700), kBody, empty ? kText3 : kText);
         c.TextFit(b.x + 300, b.y + 24, std::min(760, b.w - 300 - value - 56), tr(rows[i].help), kSmall, kText2);
     }
+    if(ask_.Open()) return;
+    const Canvas::Layer rise = Rise(c, shown_at_, field_);
+    const Box f = SlideFocus(SectionCount + 1, FieldBox(field_));
+    c.Focus(f.x, f.y, f.w, f.h, 18, kOutlineId);
 }
 
 void SettingsTab::DrawOverlay(Canvas &c) {

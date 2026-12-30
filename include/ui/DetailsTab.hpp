@@ -34,7 +34,12 @@ class DetailsTab : public Screen {
             EntryRef owner, file;
             std::vector<EntryRef> sources;
         };
-        struct Action { std::string label; ButtonStyle style; enum { Queue, Update, SeeDownloads, None } what; };
+        struct Action {
+            std::string label;
+            ButtonStyle style;
+            enum { Queue, Update, SeeDownloads, None } what;
+            TransferRef going = {};  // what fills the button
+        };
         static Action ActionFor(const Services &sv, const Entry &e);
         static std::vector<Row> RowsOf(const EntryRef &entry, Choice kind, const Row *parent = nullptr);
         static bool SameEditions(const Entry &e);  // its options are only the same file in several stores
@@ -43,7 +48,6 @@ class DetailsTab : public Screen {
         static Entry Present(const Entry &e, const DetailMetadataResult &found);
         static std::vector<std::string> Shots(const DetailMetadataResult &found, bool &online);
         static std::string ShotsFrom(const std::string &url, bool online);
-        static bool HasAddOns(const Entry &e);
         static bool Loading(const Services &sv, Source s);
         static bool ToNand(const Services &sv, const Entry &e);
         static TransferRef TransferFor(const Services &sv, const Row &row);
@@ -60,15 +64,19 @@ class DetailsTab : public Screen {
         static constexpr Box kCloseGallery{1452, 890, 180, 60};
         static constexpr Box kCover{48, 184, 480, 480};
         static constexpr Box kAction{48, 696, 480, 84};
-        static constexpr Box kDlcs{48, 792, 230, 60}, kUpdates{298, 792, 230, 60};
+        static constexpr Box kDlcs{48, 804, 230, 60}, kUpdates{298, 804, 230, 60}, kOnlyOne{48, 804, 480, 60};
         static constexpr Box kReader{360, 60, 1200, 960};
         static constexpr s32 kTextX = 576;
         static s32 TextW()   { return theme::Right() - kTextX; }
-        static s32 TextEnd() { return theme::Bottom() - 55; }
+        static constexpr s32 kScoreW = 180;  // on the right of the title
+        // The first screenshots, at the end of the column of the text.
+        static constexpr s32 kShots = 3, kShotGap = 24;
+        static Box ShotBox(s32 i) { const s32 w = (TextW() - kShotGap * (kShots - 1)) / kShots; return {kTextX + (w + kShotGap) * i, theme::Bottom() - 250, w, w * 9 / 16}; }
+        s32 TextEnd() const { return Shots() > 0 ? ShotBox(0).y - 24 : theme::Bottom() - 55; }
         static constexpr std::size_t kPageLines = 18;
         static constexpr std::size_t kMaxScreenshots = 6;
 
-        enum class Focus { Action, Dlcs, Updates };
+        enum class Focus { Action, Dlcs, Updates, Shots };
         struct Picker {
             Choice kind;
             std::vector<Row> rows;
@@ -88,12 +96,12 @@ class DetailsTab : public Screen {
         std::vector<std::string> screenshots_;
         bool screenshots_online_ = false;
         bool gallery_ = false;
-        s32 shot_ = 0;
+        s32 shot_ = 0, shot_at_ = 0;  // in the gallery, and the one with the focus on the page
         std::uint32_t revision_ = 0;
         double    opened_ = 0;
         Focus     focus_ = Focus::Action;
         std::vector<Picker> pickers_;
-        std::size_t update_count_ = 0;
+        std::size_t dlc_count_ = 0, update_count_ = 0;
         SpaceInfo space_;
         s32       space_wait_ = 0;
         bool      cut_     = false;  // something did not fit: the reader is available
@@ -108,12 +116,21 @@ class DetailsTab : public Screen {
         const Entry &Presentation() const { return presentation_ ? *presentation_ : *entry_; }
         void RebuildPresentation();
         void UpdateScreenshots();
-        void OpenGallery();
+        void OpenGallery(s32 at = 0);
+        s32  Shots() const { return std::min(kShots, static_cast<s32>(screenshots_.size())); }
+        void DrawShots(Canvas &c);
+        void CountAddOns();
         void CloseGallery();
         void MoveShot(s32 step);
         void DrawGallery(Canvas &c);
         void Queue(const EntryRef &e);
-        bool HasAddOns() const { return HasAddOns(*entry_); }
+        bool HasAddOns() const { return dlc_count_ + update_count_ > 0; }
+        Focus FirstAddOn() const { return dlc_count_ > 0 ? Focus::Dlcs : Focus::Updates; }
+        // Empty without any of them.
+        Box  AddOnBox(Focus which) const {
+            if((which == Focus::Dlcs ? dlc_count_ : update_count_) == 0) return {};
+            return dlc_count_ == 0 || update_count_ == 0 ? kOnlyOne : which == Focus::Dlcs ? kDlcs : kUpdates;
+        }
         bool LoadingContent() const { return Loading(sv_, entry_->source); }
         std::string AddOnLabel(Focus button) const;
         void FixFocus();

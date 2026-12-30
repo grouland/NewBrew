@@ -10,6 +10,8 @@ using pu::ui::Color;
 
 constexpr Color kBg         = {   0,   0,   0, 255 };
 constexpr Color kRaised     = {  33,  33,  37, 255 };
+// Instead of a cover that does not exist, from top to bottom.
+constexpr Color kNoCoverTop = {  42,  42,  48, 255 }, kNoCoverEnd = {  23,  23,  26, 255 };
 constexpr Color kText       = { 242, 242, 243, 255 };
 constexpr Color kText2      = { 163, 163, 171, 255 };
 constexpr Color kText3      = { 138, 138, 148, 255 };
@@ -19,7 +21,7 @@ constexpr Color kWarn       = { 210, 153,  34, 255 };
 constexpr Color kErr        = { 248,  81,  73, 255 };
 
 // Font sizes, in pixels. Canvas::LineHeight has the line reserved for each.
-constexpr s32 kSmall = 27, kBody = 30, kHead = 37, kTitle = 45, kHuge = 56;
+constexpr s32 kBadge = 24, kSmall = 27, kBody = 30, kHead = 37, kTitle = 45, kHuge = 56;
 
 constexpr s32 kScreenW = 1920, kScreenH = 1080;
 constexpr s32 kMargin  = 48;                    // left side of the content

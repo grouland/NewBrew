@@ -218,6 +218,11 @@ void WebPanel::Stop() {
     tasks_cv_.notify_all();
     server_.Stop();
     lookup_.reset();  // after the thread that uses it
+    // The lists would keep the entries of the stores in memory with nobody to see them.
+    shelves_ = {};
+    showcase_.reset();
+    kinds_.Clear();
+    icons_.clear();
 }
 
 void WebPanel::Tick() {
@@ -422,6 +427,7 @@ WebPanel::Response WebPanel::State() {
         out["updates_at"] = sv_.updates->Revision();
         out["library_at"] = sv_.library->Revision();
         out["side"]    = sv_.config->side_menu;
+        if(const EntryRef best = BestRated(*sv_.catalog)) out["light"] = Card(*best);  // what lights the screens without a cover
         // Without the notes, which are long: they are asked once.
         static constexpr const char *kStates[] = {"idle", "checking", "latest", "available", "downloading", "ready", "failed"};
         const auto u = sv_.updater->Get();
@@ -510,15 +516,17 @@ bool WebPanel::Badges(const std::vector<EntryRef> &list, std::vector<std::string
 }
 
 WebPanel::Response WebPanel::Discover(const Request &r) {
-    std::string show;
-    if(r.query.contains("show")) show = r.Query("show");
-    else if(!OnUi([&] { show = sv_.config->discover; })) return Fail(503, "busy");
+    // What the page does not ask for is as in the app.
+    std::string show = r.Query("show"), order = r.Query("order");
+    const bool shows = r.query.contains("show"), orders = r.query.contains("order");
+    if((!shows || !orders) && !OnUi([&] { if(!shows) show = sv_.config->discover; if(!orders) order = sv_.config->discover_order; })) return Fail(503, "busy");
     if(!Refresh()) return Fail(503, "busy");
     const auto only = ParseSource(show);
-    if(const std::string of = show + std::to_string(shelves_at_); !showcase_ || showcase_of_ != of) {
+    const SortBy by = ParseSort(order, Showcase::kFirstOrder);
+    if(const std::string of = show + " " + SortKey(by) + " " + pinx::catalog::ShortCode(pinx::catalog::MetadataLanguage()) + " " + std::to_string(shelves_at_); !showcase_ || showcase_of_ != of) {
         std::array<std::vector<EntryRef>, kSourceCount> lists;
         for(const Source s : kSources) if(!only || *only == s) lists[static_cast<std::size_t>(s)] = shelves_[static_cast<std::size_t>(s)].all;
-        showcase_.emplace(std::move(lists));
+        showcase_.emplace(std::move(lists), by);
         showcase_of_ = of;
     }
     json tops = json::array(), rows = json::array();
@@ -532,7 +540,7 @@ WebPanel::Response WebPanel::Discover(const Request &r) {
         for(const auto &e : row.items) items.push_back(Card(*e));
         rows.push_back({{"key", row.key}, {"arg", row.arg}, {"total", row.total}, {"items", std::move(items)}});
     }
-    return Json({{"show", only ? show : ""}, {"highlights", std::move(tops)}, {"rows", std::move(rows)}});
+    return Json({{"show", only ? show : ""}, {"order", SortKey(by)}, {"highlights", std::move(tops)}, {"rows", std::move(rows)}});
 }
 
 // The marks of the panel, with how many items each has: "" is of what the store does not say.
@@ -564,13 +572,10 @@ WebPanel::Response WebPanel::Search(const Request &r) {
     if(!Refresh()) return Fail(503, "busy");
     const std::string genre = r.Query("genre"), text = Fold(r.Query("q"));
     if(genre.empty() && text.empty()) {
-        std::map<std::string, std::size_t> counts;
-        for(const auto &s : shelves_) for(const auto &e : s.items) for(const auto &g : e->genres) ++counts[g];
-        std::vector<std::pair<std::string, std::size_t>> v(counts.begin(), counts.end());
-        std::stable_sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
-        if(v.size() > 24) v.resize(24);
+        SourceLists lists{};
+        for(std::size_t i = 0; i < lists.size(); ++i) lists[i] = &shelves_[i].items;
         json genres = json::array();
-        for(const auto &[name, n] : v) genres.push_back({name, n});
+        for(const auto &g : TopGenres(lists, 24)) genres.push_back({g.name, g.count, g.art ? Card(*g.art) : json()});
         return Json({{"genres", std::move(genres)}});
     }
     json rows = json::array();
@@ -592,7 +597,7 @@ WebPanel::Response WebPanel::Items(const Request &r) {
     const auto tab = ParseSource(r.Query("tab"));
     if(!tab) return Fail(400, "tab");
     if(!Refresh()) return Fail(503, "busy");
-    const std::string text = Fold(r.Query("q")), sort = r.Query("sort");
+    const std::string text = Fold(r.Query("q"));
     const auto genres = Marked(r, "genre"), regions = Marked(r, "region"), bands = Marked(r, "band");
     const auto &all = shelves_[static_cast<std::size_t>(*tab)].items;
     std::vector<EntryRef> found;
@@ -603,9 +608,7 @@ WebPanel::Response WebPanel::Items(const Request &r) {
         if(!bands.empty() && !bands.contains(std::to_string(BrowseTab::BandOf(*e)))) continue;
         found.push_back(e);
     }
-    SortBy by = BrowseTab::FirstOrder(*tab);
-    for(s32 i = 0; i < static_cast<s32>(SortBy::Count); ++i) if(sort == SortKey(static_cast<SortBy>(i))) by = static_cast<SortBy>(i);
-    SortGrid(found, by, [](const EntryRef &e) -> const Entry & { return *e; }, [](const EntryRef &e) { return e->release_date; });
+    SortGrid(found, ParseSort(r.Query("sort"), BrowseTab::FirstOrder(*tab)), [](const EntryRef &e) -> const Entry & { return *e; }, [](const EntryRef &e) { return e->release_date; });
 
     const std::size_t from = std::min<std::size_t>(std::strtoul(r.Query("from").c_str(), nullptr, 10), found.size()), to = std::min(from + kPage, found.size());
     const std::vector<EntryRef> page(found.begin() + static_cast<std::ptrdiff_t>(from), found.begin() + static_cast<std::ptrdiff_t>(to));
@@ -660,11 +663,13 @@ WebPanel::Response WebPanel::Item(const Request &r) {
         const auto action = DetailsTab::ActionFor(sv_, *e);
         const char *const whats[] = {"queue", "update", "downloads", ""};
         out["action"] = {{"label", action.label}, {"main", action.style == ButtonStyle::Primary}, {"what", whats[action.what]}};
+        if(const auto &t = action.going) out["action"]["going"] = {{"percent", t->Percent()}, {"step", StepPercent(*t)}, {"left", t->seconds_left}};
         if(const auto *u = sv_.updates->For(*e)) out["update"] = u->key;
         json facts = json::array();
         for(const auto &[label, value] : DetailsTab::Facts(sv_, *e, shown)) facts.push_back({label, value});
         out["facts"]       = std::move(facts);
         out["kind_name"]   = KindName(e->source);
+        out["score_platform"] = shown.score_platform;
         out["description"] = shown.description;
         out["changes"]     = e->changes;
         out["notes"]       = e->notes;
@@ -673,7 +678,6 @@ WebPanel::Response WebPanel::Item(const Request &r) {
         else editions = DetailsTab::RowsOf(e, Choice::Editions);
         out["options"]     = list(editions, !e->options.empty() && DetailsTab::SameEditions(*e) ? Choice::Sources : Choice::Editions);
         out["same"]        = !e->options.empty() && DetailsTab::SameEditions(*e);
-        out["addons"]      = DetailsTab::HasAddOns(*e);
         out["loading"]     = DetailsTab::Loading(sv_, e->source);
         out["dlcs"]        = list(DetailsTab::RowsOf(e, Choice::Dlcs), Choice::Dlcs);
         out["updates"]     = list(DetailsTab::RowsOf(e, Choice::Updates), Choice::Updates);
@@ -756,11 +760,7 @@ WebPanel::Response WebPanel::Library() {
             items.push_back(std::move(j));
         }
         out = {{"state", state == LibraryStore::State::Loading ? "loading" : state == LibraryStore::State::Error ? "error" : "ready"}, {"items", std::move(items)}, {"links", pinx::install::CanInstall()}};
-        if(const Result rc = sv_.library->Error(); R_FAILED(rc)) {
-            char code[32];
-            std::snprintf(code, sizeof(code), "%04d-%04d", static_cast<int>(2000 + R_MODULE(rc)), static_cast<int>(R_DESCRIPTION(rc)));
-            out["error"] = code;
-        }
+        if(const Result rc = sv_.library->Error(); R_FAILED(rc)) out["error"] = ResultCode(rc);
     });
     return ok ? Json(out) : Fail(503, "busy");
 }

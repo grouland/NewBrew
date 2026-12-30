@@ -49,8 +49,16 @@ std::string_view LocalGenre(std::string_view genre, Language language) {
         {"Music", "Música", "Música"}, {"Multiplayer", "Multijogador", "Multijugador"}, {"Other", "Outros", "Otros"}, {"Party", "Festa", "Fiesta"},
         {"Platformer", "Plataforma", "Plataformas"}, {"Puzzle", "Quebra-cabeça", "Rompecabezas"}, {"Racing", "Corrida", "Carreras"}, {"Role-Playing", "RPG", "RPG"},
         {"Shooter", "Tiro", "Disparos"}, {"Simulation", "Simulação", "Simulación"}, {"Sports", "Esportes", "Deportes"}, {"Strategy", "Estratégia", "Estrategia"},
-        {"Utility", "Utilitário", "Utilidades"},
+        {"Utility", "Utilitário", "Utilidades"}, {"First-Person Shooter", "Tiro em primeira pessoa", "Disparos en primera persona"},
+        {"Training", "Treinamento", "Entrenamiento"}, {"Communication", "Comunicação", "Comunicación"}, {"Video", "Vídeo", "Vídeo"}, {"Updates", "Atualizações", "Actualizaciones"},
     };
+    // As the Brazilian and the Japanese eShop call them, and what is the same by another name.
+    static constexpr std::pair<std::string_view, std::string_view> also[] = {{"Esporte", "Sports"}, {"Grupo", "Party"}, {"Tabuleiro", "Board Game"}, {"Tiro em primeira pessoa (FPS)", "First-Person Shooter"},
+        {"Ferramentas de comunicação", "Communication"}, {"Aprendizagem", "Education"}, {"Study", "Education"}, {"Praticidade", "Utility"}, {"Practical", "Utility"},
+        {"アドベンチャー", "Adventure"}, {"アクション", "Action"}, {"パズル", "Puzzle"}, {"ロールプレイング", "Role-Playing"}, {"シミュレーション", "Simulation"}, {"アーケード", "Arcade"}, {"パーティー", "Party"},
+        {"実用", "Utility"}, {"学習", "Education"}, {"その他", "Other"}, {"トレーニング", "Training"}, {"シューティング", "Shooter"}, {"ストラテジー", "Strategy"}, {"テーブル", "Board Game"},
+        {"スポーツ", "Sports"}, {"コミュニケーション", "Communication"}, {"レース", "Racing"}, {"格闘", "Fighting"}, {"音楽", "Music"}};
+    for(const auto &[name, known] : also) if(AsciiEqual(genre, name)) genre = known;
     for(const auto &names : labels)
         if(std::any_of(names.begin(), names.end(), [&](std::string_view n) { return AsciiEqual(genre, n); })) return names[static_cast<std::size_t>(language)];
     return genre;

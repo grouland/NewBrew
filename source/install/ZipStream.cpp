@@ -15,6 +15,7 @@
 #include <nlohmann/json.hpp>
 #include <zlib.h>
 
+#include <app/Erase.hpp>
 #include <app/Files.hpp>
 #include <install/ArchiveInstaller.hpp>
 #include <install/NcmWrapper.hpp>
@@ -181,6 +182,9 @@ std::uint64_t ZipStream::Missing(const std::vector<std::size_t> &wanted) {
     const auto o = nlohmann::json::parse(kept.substr(0, kept.find('\n')), nullptr, false);
     const bool same = o.is_object() && o.value("url", "") == req_.url && o.value("edition", "") == req_.edition &&
                       o.value("size", std::uint64_t{0}) == size_ && o.value("mark", std::uint32_t{0}) == mark_;
+    // Erased, and not only written over: a try that stops halfway leaves its own |state|, and
+    // the next one would take for its own the files of the other zip that have the same size.
+    stale_ = !same && R_FAILED(pinx::app::EraseFolder(req_.folder.substr(0, req_.folder.size() - 1)));
     std::uint64_t missing = 0;
     wanted_.clear();
     packed_done_ = packed_all_ = on_card_ = 0;

@@ -27,7 +27,7 @@ constexpr long        kMaxFile     = 16 * 1024 * 1024;
 constexpr std::uint32_t kRetryFrames = 60 * 5, kMaxRetryFrames = 60 * 60;  // twice as long each time
 // Where the icon of a game is, by its ID, and who fetches a public image for us.
 constexpr char kIconsById[] = "https://tinfoil.media/ti/", kImageProxy[] = "https://wsrv.nl/?url=", kNLib[] = "https://api.nlib.cc/nx/";
-constexpr s32 kBlurSide = 64, kScreenshotW = 1152, kScreenshotH = 648;
+constexpr s32 kBlurSide = 64, kScreenshotW = 1152, kScreenshotH = 648, kShotW = 416, kShotH = 234;
 
 pinx::app::FolderLimit g_limit(kDir, kMaxOnCard);
 
@@ -67,13 +67,13 @@ bool Decode(const std::string &bytes, CoverStore::Size size, s32 &w, s32 &h, std
     SDL_FreeSurface(raw);
     if(!s) return false;
 
-    const bool screenshot = size == CoverStore::Size::Screenshot;
+    const bool small = size == CoverStore::Size::Shot, screenshot = small || size == CoverStore::Size::Screenshot;
     const s32 crop = std::min(s->w, s->h);
     const s32 src_w = screenshot ? s->w : crop, src_h = screenshot ? s->h : crop;
     const s32 ox = (s->w - src_w) / 2, oy = (s->h - src_h) / 2;
     const s32 side = size == CoverStore::Size::Large ? 480 : size == CoverStore::Size::Blur ? kBlurSide : 288;
     if(screenshot) {
-        const double scale = std::min({1.0, static_cast<double>(kScreenshotW) / src_w, static_cast<double>(kScreenshotH) / src_h});
+        const double scale = std::min({1.0, static_cast<double>(small ? kShotW : kScreenshotW) / src_w, static_cast<double>(small ? kShotH : kScreenshotH) / src_h});
         w = std::max(1, static_cast<s32>(src_w * scale));
         h = std::max(1, static_cast<s32>(src_h * scale));
     } else w = h = std::min(crop, side);
@@ -130,7 +130,7 @@ std::string HostOf(const std::string &url) {
 }
 
 std::string KeyOf(const std::string &url, CoverStore::Size size) {
-    return (size == CoverStore::Size::Screenshot ? "S" : size == CoverStore::Size::Large ? "L" : size == CoverStore::Size::Blur ? "B" : "T") + url;
+    return (size == CoverStore::Size::Screenshot ? "S" : size == CoverStore::Size::Shot ? "P" : size == CoverStore::Size::Large ? "L" : size == CoverStore::Size::Blur ? "B" : "T") + url;
 }
 
 }
@@ -182,6 +182,11 @@ SDL_Texture *CoverStore::Get(const std::string &url, Size size) {
 bool CoverStore::Failed(const std::string &url, Size size) const {
     const auto it = items_.find(KeyOf(url, size));
     return it != items_.end() && !it->second.tex && frame_ < it->second.retry;
+}
+
+bool CoverStore::Missed(const std::string &url, Size size) const {
+    const auto it = items_.find(KeyOf(url, size));
+    return it != items_.end() && !it->second.tex && it->second.tries > 0;
 }
 
 SDL_Texture *CoverStore::Ready(const std::string &url, Size size) {
@@ -363,7 +368,7 @@ void CoverStore::Log(const std::string &url, const std::string &error) {
 
 bool CoverStore::Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out, bool *silent) {
     pinx::net::HttpOptions opts;
-    opts.verify_tls         = r.size == Size::Screenshot || url.starts_with(pinx::catalog::kGameCoverCdn) ||
+    opts.verify_tls         = r.size == Size::Screenshot || r.size == Size::Shot || url.starts_with(pinx::catalog::kGameCoverCdn) ||
                               url.starts_with(kIconsById) || url.starts_with(kImageProxy) || url.starts_with(kNLib) ||
                               url.starts_with("https://art.gametdb.com/switch/") ||
                               url.starts_with("https://raw.githubusercontent.com/Langegen/switch-game-collection/");

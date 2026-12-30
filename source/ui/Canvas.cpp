@@ -274,6 +274,11 @@ void Canvas::RoundRect(s32 x, s32 y, s32 w, s32 h, s32 radius, Color c) {
     Fill(x, y, w, h, radius, 1, 1, nullptr, kNoUv, [&](float, float) { return c; });
 }
 
+void Canvas::Gradient(s32 x, s32 y, s32 w, s32 h, s32 radius, Color top, Color bottom) {
+    const auto mix = [](Uint8 a, Uint8 b, float t) { return Byte(motion::Lerp(a, b, t)); };
+    Fill(x, y, w, h, radius, 1, 1, nullptr, kNoUv, [&](float, float fy) { return Color(mix(top.r, bottom.r, fy), mix(top.g, bottom.g, fy), mix(top.b, bottom.b, fy), mix(top.a, bottom.a, fy)); });
+}
+
 void Canvas::FadeDown(s32 x, s32 y, s32 w, s32 h, Color c) {
     Fill(x, y, w, h, 0, 1, 1, nullptr, kNoUv, [&](float, float fy) { return Color(c.r, c.g, c.b, Byte(c.a * fy)); });
 }
@@ -303,8 +308,8 @@ void Canvas::Skeleton(s32 x, s32 y, s32 w, s32 h, s32 radius) {
     });
 }
 
-void Canvas::Focus(s32 x, s32 y, s32 w, s32 h, s32 radius) {
-    const auto id = (static_cast<std::uint64_t>(static_cast<std::uint16_t>(x)) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint16_t>(y)) << 32) |
+void Canvas::Focus(s32 x, s32 y, s32 w, s32 h, s32 radius, std::uint64_t moving) {
+    const auto id = moving ? moving : (static_cast<std::uint64_t>(static_cast<std::uint16_t>(x)) << 48) | (static_cast<std::uint64_t>(static_cast<std::uint16_t>(y)) << 32) |
                     (static_cast<std::uint64_t>(static_cast<std::uint16_t>(w)) << 16) | static_cast<std::uint16_t>(h);
     // Never invisible: it lands at half strength and lights up.
     const Layer in(*this, 0.5f + 0.5f * Hot(id, true));

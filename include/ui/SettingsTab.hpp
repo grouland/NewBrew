@@ -30,6 +30,12 @@ class SettingsTab : public Screen {
         static std::string UpdateLabel(const pinx::app::Updater::Snapshot &u);
         static std::string NotesText(const std::string &notes);  // without the marks of Markdown
         void StoresChanged();  // by a browser, maybe with this list or its form open
+        // The shortcut of the frame: its section, with the download already going. A version that
+        // is ready only gets the focus; asking again, from there, puts it in place.
+        void OpenUpdate();
+        void ShowStores(Source s);  // the list of that tab, asked by another screen
+        EntryRef Ambient() const override { return BestRated(*sv_.catalog); }
+        float AmbientLevel() const override { return kCalmLight; }
 
     private:
         using Updater = pinx::app::Updater;
@@ -40,7 +46,12 @@ class SettingsTab : public Screen {
         static constexpr s32 kWebY = 560;
         // Beside the PIN. It comes after the two lines of the section.
         static Box DarkButton() { return {theme::Right() - 392, kWebY + 152, 360, 72}; }
-        Box OptionBox(s32 i) const { return section_ == Web && i == 2 ? DarkButton() : Box{kPanelX, 312 + 124 * i, PanelW(), 112}; }
+        // Side by side: the screen as it would be and, under it, the name.
+        static Box ThemeBox(s32 i) { const s32 w = (PanelW() - 24) / 2; return {kPanelX + (w + 24) * i, 312, w, w * 9 / 16}; }
+        Box OptionBox(s32 i) const {
+            if(section_ == Themes) { Box b = ThemeBox(i); b.h += 136; return b; }
+            return section_ == Web && i == 2 ? DarkButton() : Box{kPanelX, 312 + 124 * i, PanelW(), 112};
+        }
         static constexpr s32 kUpdateOption = 2;  // its button, after the switches
         static constexpr s32 kUpdateY = 324 + 124 * kUpdateOption;
         static constexpr Box kUpdateButton{kPanelX, kUpdateY + 104, 560, 72};
@@ -51,6 +62,7 @@ class SettingsTab : public Screen {
             std::string name, help, value;
             bool on = false;
             std::function<void()> act;  // empty: nothing to do here
+            Said::Tone tone = Said::Tone::Plain;  // of the value
         };
 
         // List of catalogs
@@ -69,6 +81,10 @@ class SettingsTab : public Screen {
         // Text of the release, made once per version.
         std::string notes_, notes_of_;
         double shown_at_ = 0;  // when this list appeared
+        // The mark of the section, and the outline of the row in focus: they slide as the pill of the header does.
+        motion::Glide section_y_, focus_[4];
+        s32 focus_of_ = -1;  // the list it is on: from one to another it does not travel
+        Box SlideFocus(s32 list, const Box &to);
 
         // List of catalogs, and the row that adds another.
         std::optional<Source> list_;
@@ -103,6 +119,7 @@ class SettingsTab : public Screen {
         void ActUpdate();
         const std::string &Notes(const Updater::Snapshot &u);
         void DrawPanel(Canvas &c);
+        void DrawTheme(Canvas &c, s32 i, const Option &o);
         void DrawUpdate(Canvas &c, s32 y);
         void DrawAbout(Canvas &c, s32 y);
         void DrawWeb(Canvas &c, s32 y);
@@ -125,7 +142,7 @@ class SettingsTab : public Screen {
         void DrawList(Canvas &c);
         void DrawForm(Canvas &c);
         std::string Summary(Source s) const;    // names of the stores in use
-        std::string Situation(Source s) const;  // "519 itens"
+        Said Situation(Source s) const;         // "519 itens"
 };
 
 }

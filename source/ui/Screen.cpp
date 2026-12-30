@@ -6,6 +6,8 @@
 #include <cctype>
 #include <fstream>
 #include <cstdio>
+#include <map>
+#include <set>
 #include <sys/statvfs.h>
 
 #include <app/Format.hpp>
@@ -33,6 +35,22 @@ void DrawButton(Canvas &c, const Box &b, const std::string &label, ButtonStyle s
     c.TextCenter(b.x + 12, b.y, b.w - 24, b.h, label, kBody, style == ButtonStyle::Primary ? kOnLight : style == ButtonStyle::Secondary ? kText : kText2);
 }
 
+void DrawProgressButton(Canvas &c, const Box &b, const Transfer &t, bool focused) {
+    const Canvas::Layer press(c, 1, 0, 0, focused ? c.PressScale() : 1, static_cast<float>(b.x) + static_cast<float>(b.w) / 2, static_cast<float>(b.y) + static_cast<float>(b.h) / 2);
+    c.Glass(b.x, b.y, b.w, b.h, 14, focused ? 1 : 0.35f);
+    if(const s32 full = static_cast<s32>(b.w * std::clamp(t.Overall(), 0.0, 1.0)); full > 0) {
+        c.Clip(b.x, b.y, full, b.h);
+        c.RoundRect(b.x, b.y, b.w, b.h, 14, {255, 255, 255, 56});
+        c.Unclip();
+    }
+    if(focused) c.Focus(b.x, b.y, b.w, b.h, 14);
+    const s32 y = b.y + (b.h - 41) / 2;
+    const std::string left = FormatTime(t.seconds_left);
+    const s32 room = b.w - 56 - (left.empty() ? 0 : c.TextRight(b.x + b.w - 28, y, left, kBody, kText) + 20);
+    const std::string step = StepPercent(t);
+    c.TextFit(b.x + 28, y, room, c.Width(step, kBody) <= room ? step : PercentText(t), kBody, kText);
+}
+
 void DrawPill(Canvas &c, const Box &b, const std::string &label, PillStyle style, bool focused) {
     const bool on = style == PillStyle::On || focused;
     c.Glass(b.x, b.y, b.w, b.h, b.h / 2, on ? 1 : style == PillStyle::Action ? 0.35f : 0);
@@ -40,12 +58,12 @@ void DrawPill(Canvas &c, const Box &b, const std::string &label, PillStyle style
     c.TextCenter(b.x + 12, b.y, b.w - 24, b.h, label, kSmall, on || style == PillStyle::Action ? kText : kText2);
 }
 
-void DrawTile(Canvas &c, const Box &b, s32 radius, bool focused) {
+void DrawTile(Canvas &c, const Box &b, s32 radius, bool focused, bool outline) {
     const std::uint64_t id = 0x7100000000000000ULL ^ (static_cast<std::uint64_t>(b.x) << 32) ^ static_cast<std::uint64_t>(b.y);
     c.Glass(b.x, b.y, b.w, b.h, radius, c.Hot(id, focused));
     if(!focused) return;
     c.Glare(b.x, b.y, b.w, b.h, radius, c.HotAge(id));
-    c.Focus(b.x, b.y, b.w, b.h, radius);
+    if(outline) c.Focus(b.x, b.y, b.w, b.h, radius);
 }
 
 SDL_Texture *BlurOf(CoverStore &covers, const std::string &url) {
@@ -58,6 +76,15 @@ Canvas::Layer Rise(Canvas &c, double start, int i, float dy) {
     return Canvas::Layer(c, t, 0, (1 - t) * dy);
 }
 
+// There is no cover to come: the name in its place.
+static void DrawNoCover(Canvas &c, const Entry &e, const Box &b, s32 radius) {
+    c.Gradient(b.x, b.y, b.w, b.h, radius, kNoCoverTop, kNoCoverEnd);
+    if(b.w < 180) return;
+    const auto lines = c.Wrap(e.name, kSmall, b.w - 40, 3).lines;
+    s32 y = b.y + (b.h - 37 * static_cast<s32>(lines.size())) / 2;
+    for(const auto &line : lines) { c.TextCenter(b.x + 20, y, b.w - 40, 37, line, kSmall, kText2); y += 37; }
+}
+
 void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, CoverStore::Size size) {
     const bool alternate = !e.alternate_icon_url.empty() && (e.icon_url.empty() || covers.Failed(e.icon_url, size));
     const std::string &url = alternate ? e.alternate_icon_url : e.icon_url;
@@ -66,9 +93,11 @@ void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 
     // While the main one is tried again, the other stays.
     if(!tex && !alternate && !e.alternate_icon_url.empty() && (tex = covers.Ready(e.alternate_icon_url, size))) fade = 1;
     if(!tex || fade < 1) {
+        const auto none = [&](const std::string &u) { return u.empty() || covers.Missed(u, size); };
         // Under the large one while it loads: the thumbnail, or the placeholder.
         SDL_Texture *thumb = size == CoverStore::Size::Large ? covers.Get(url, CoverStore::Size::Thumb) : nullptr;
         if(thumb) c.Image(thumb, b.x, b.y, b.w, b.h, radius);
+        else if(!tex && !e.is_directory && none(e.icon_url) && none(e.alternate_icon_url)) DrawNoCover(c, e, b, radius);
         else c.RoundRect(b.x, b.y, b.w, b.h, radius, kRaised);
     }
     if(tex) {
@@ -76,11 +105,6 @@ void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 
     } else if(e.is_directory) {
         const s32 s = std::min(96, b.w * 2 / 3);
         c.DrawIcon(Icon::Folder, b.x + (b.w - s) / 2, b.y + (b.h - s) / 2, s, kText3);
-    } else if(b.w >= 100) {
-        std::string f = e.format;
-        for(char &ch : f) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        if(size != CoverStore::Size::Large || !covers.Get(url, CoverStore::Size::Thumb))
-            c.TextCenter(b.x, b.y, b.w, b.h, f, kBody, kText3);
     }
 }
 
@@ -101,28 +125,30 @@ void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 r
 }
 
 void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text, bool light) {
-    c.RoundRect(x + 8, y + 8, c.Width(text, kSmall) + 24, 40, 20, light ? kText : Color{13, 13, 15, 205});
-    c.Text(x + 20, y + 9, text, kSmall, light ? kOnLight : kText);
+    const s32 w = c.Width(text, kBadge) + 20;
+    c.RoundRect(x + 8, y + 8, w, 36, 10, light ? kText : Color{13, 13, 15, 205});
+    c.TextCenter(x + 8, y + 8, w, 36, text, kBadge, light ? kOnLight : kText);
 }
+
+std::string ScoreText(const Entry &e) { return e.score == 0 ? "" : "★ " + std::to_string(e.score); }
 
 void DrawScore(Canvas &c, const Box &cover, const Entry &e) {
-    if(e.score == 0) return;
-    const std::string text = "★ " + std::to_string(e.score);
-    DrawBadge(c, cover.x + cover.w - c.Width(text, kSmall) - 40, cover.y, text);
+    const std::string text = ScoreText(e);
+    if(!text.empty()) DrawBadge(c, cover.x + cover.w - c.Width(text, kBadge) - 36, cover.y, text);
 }
 
-void Dialog::Ask(std::string title, std::string text, std::vector<std::string> options, std::function<void(s32)> answer) {
+void Dialog::Ask(std::string title, std::string text, std::vector<std::string> options, std::function<void(s32)> answer, s32 start) {
     title_   = std::move(title);
     text_    = std::move(text);
     options_ = std::move(options);
     answer_  = std::move(answer);
-    sel_     = static_cast<s32>(options_.size()) - 1;
+    sel_ = main_ = start < 0 ? static_cast<s32>(options_.size()) - 1 : start;
     area_    = {};
 }
 
 Box Dialog::Button(s32 i) const {
     const s32 n = static_cast<s32>(options_.size());
-    return {area_.x + 48, area_.y + area_.h - 36 - 84 * (n - i), area_.w - 96, 72};
+    return {area_.x + 48, area_.y + area_.h - 28 - kStep * (n - i), area_.w - 96, 72};
 }
 
 void Dialog::Pick(s32 i) {
@@ -149,7 +175,7 @@ void Dialog::OnTap(s32 x, s32 y) {
 void Dialog::Draw(Canvas &c) {
     const s32 n = static_cast<s32>(options_.size());
     const auto lines = c.Wrap(text_, kBody, 768, 8).lines;
-    const s32 h = 108 + 41 * static_cast<s32>(lines.size()) + 28 + 84 * n + 36;
+    const s32 h = 108 + 41 * static_cast<s32>(lines.size()) + 28 + kStep * n + 28;
     area_ = {528, (kScreenH - h) / 2, 864, h};
 
     const float t = c.Enter();
@@ -160,15 +186,17 @@ void Dialog::Draw(Canvas &c) {
     for(std::size_t i = 0; i < lines.size(); ++i)
         c.Text(area_.x + 48, area_.y + 104 + 41 * static_cast<s32>(i), lines[i], kBody, kText2);
     for(s32 i = 0; i < n; ++i)
-        DrawButton(c, Button(i), options_[i], i == n - 1 ? ButtonStyle::Primary : ButtonStyle::Secondary, i == sel_);
+        DrawButton(c, Button(i), options_[i], i == main_ ? ButtonStyle::Primary : ButtonStyle::Secondary, i == sel_);
 }
 
-void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button, bool focused) {
+void DrawMessage(Canvas &c, const std::string &title, const std::string &text, const std::string &button, bool focused,
+                 const std::string &other, bool on_other) {
     c.TextCenter(kMargin, 400, Right() - kMargin, 61, title, kTitle, kText);
     const auto lines = c.Wrap(text, kBody, 1100, 2).lines;
     for(std::size_t i = 0; i < lines.size(); ++i)
         c.TextCenter((kMargin + Right()) / 2 - 550, 476 + 41 * static_cast<s32>(i), 1100, 41, lines[i], kBody, kText2);
-    if(!button.empty()) DrawButton(c, MessageButton(), button, ButtonStyle::Primary, focused);
+    if(!button.empty()) DrawButton(c, MessageButton(), button, ButtonStyle::Primary, focused && !on_other);
+    if(!other.empty()) DrawButton(c, OtherButton(), other, ButtonStyle::Secondary, focused && on_other);
 }
 
 void Rail::Draw(Canvas &c, CoverStore &covers, s32 y0, bool focused, const std::string &empty_text) const {
@@ -189,6 +217,7 @@ void Rail::Draw(Canvas &c, CoverStore &covers, s32 y0, bool focused, const std::
         const Entry &e = *items[i];
         const s32 x = kMargin + i * kStep, y = y0 + kCoverDy;
         DrawCard(c, covers, e, {x, y, kSize, kSize}, 14, on);
+        DrawScore(c, {x, y, kSize, kSize}, e);
         if(on) c.TextSlide(x, y0 + kNameDy, kSize, e.name, kSmall, kText);
         else c.TextFit(x, y0 + kNameDy, kSize, e.name, kSmall, kText2);
     }
@@ -214,6 +243,44 @@ EntryRef Rail::Hit(s32 y0, s32 x, s32 y) {
     sel   = i;
     first = std::clamp(first, sel - kVisible + 1, sel);
     return items[i];
+}
+
+// Which of two has the better cover to stand for others.
+static bool Better(const Entry &a, const Entry &b) {
+    return a.score != b.score ? a.score > b.score : a.release_date != b.release_date ? a.release_date > b.release_date : a.key < b.key;
+}
+
+EntryRef BestRated(const CatalogStore &catalog) {
+    static std::array<std::uint32_t, kSourceCount> read{};
+    static EntryRef best;
+    std::array<std::uint32_t, kSourceCount> now{};
+    for(const Source s : kSources) now[static_cast<std::size_t>(s)] = catalog.Revision(s);
+    if(now == read) return best;
+    read = now;
+    best = nullptr;
+    for(const Source s : kSources)
+        for(const auto &e : catalog.AllFiles(s)) if(!e->icon_url.empty() && (!best || Better(*e, *best))) best = e;
+    return best;
+}
+
+std::vector<GenreTile> TopGenres(const SourceLists &lists, std::size_t max) {
+    std::map<std::string, std::vector<const EntryRef *>> all;
+    for(const auto *list : lists) for(const auto &e : *list) for(const auto &g : e->genres) all[g].push_back(&e);
+    std::vector<GenreTile> out;
+    for(const auto &[name, items] : all) out.push_back({name, static_cast<s32>(items.size()), nullptr});
+    std::stable_sort(out.begin(), out.end(), [](const GenreTile &a, const GenreTile &b) { return a.count > b.count; });
+    if(out.size() > max) out.resize(max);
+    std::set<std::string> taken;
+    for(auto &tile : out) {
+        const EntryRef *any = nullptr, *fresh = nullptr;
+        for(const EntryRef *e : all[tile.name]) {
+            if((*e)->icon_url.empty()) continue;
+            if(!any || Better(**e, **any)) any = e;
+            if((!fresh || Better(**e, **fresh)) && !taken.contains((*e)->icon_url)) fresh = e;
+        }
+        if(const EntryRef *art = fresh ? fresh : any) { tile.art = *art; taken.insert((*art)->icon_url); }
+    }
+    return out;
 }
 
 bool StartsWord(const std::string &hay, const std::string &q) {
@@ -399,6 +466,11 @@ void FilterPanel::Draw(Canvas &c) {
     c.TextFit(1280, 1030, 592, hints, kSmall, kText2);
 }
 
+SortBy ParseSort(const std::string &key, SortBy otherwise) {
+    for(s32 i = 0; i < static_cast<s32>(SortBy::Count); ++i) if(key == SortKey(static_cast<SortBy>(i))) return static_cast<SortBy>(i);
+    return otherwise;
+}
+
 FilterPanel::Page OrderPage(SortBy now, bool rated) {
     FilterPanel::Page p{tr("list.order"), {}, true};
     const SortBy end = rated ? SortBy::Count : SortBy::BestRated;
@@ -530,6 +602,15 @@ std::string PercentText(const Transfer &t) {
     return trf(t.install || t.stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(t.Percent())});
 }
 
+std::string StepPercent(const Transfer &t) {
+    const auto steps = t.Steps();
+    const auto now = std::find(steps.begin(), steps.end(), t.Current());
+    if(now == steps.end()) return PercentText(t);
+    return StepNames(t)[static_cast<std::size_t>(now - steps.begin())] + " " + std::to_string(t.Percent()) + "%";
+}
+
+std::string VersionText(const std::string &version) { return version == "0" || version == "v0" ? "" : version; }
+
 std::string BusyText(const CatalogStore &catalog) {
     const auto a = catalog.Now();
     return JoinDot({a.stores > 1 ? trf("status.updating_n", {std::to_string(std::min(a.done + 1, a.total)), std::to_string(a.total)})
@@ -577,6 +658,12 @@ std::string FormatDay(std::uint64_t seconds) {
     TimeCalendarAdditionalInfo more{};
     if(R_FAILED(timeToCalendarTimeWithMyRule(seconds, &day, &more))) return "";
     return FormatDate(day.year * 10000ull + day.month * 100ull + day.day);
+}
+
+std::string ResultCode(Result rc) {
+    char text[32];
+    std::snprintf(text, sizeof(text), "%04d-%04d", static_cast<int>(2000 + R_MODULE(rc)), static_cast<int>(R_DESCRIPTION(rc)));
+    return text;
 }
 
 std::string FormatSpeed(double v) {

@@ -2,6 +2,8 @@
 #include <install/Leftovers.hpp>
 #include <install/StreamInstallEngine.hpp>
 
+#include <exception>
+
 namespace pinx::install {
 
 InstallManager::~InstallManager() {
@@ -24,7 +26,18 @@ bool InstallManager::start(const Request &req) {
         notices.clear();
     }
     state.store(State::Running);
-    worker = std::thread([this, req] { run(req); });
+    worker = std::thread([this, req] {
+        try { run(req); }
+        catch(const std::exception &e) {  // memory, for the most part
+            {
+                std::lock_guard<std::mutex> lk(str_mtx);
+                error   = e.what();
+                problem = Problem::Memory;
+            }
+            state.store(State::Failed);
+            busy.store(false);
+        }
+    });
     return true;
 }
 
@@ -33,7 +46,7 @@ bool InstallManager::tidy(std::vector<std::string> keep_urls) {
     if(!busy.compare_exchange_strong(expected, true)) return false;
     if(worker.joinable()) worker.join();
     worker = std::thread([this, keep_urls = std::move(keep_urls)] {
-        leftovers::KeepOnly(keep_urls);
+        try { leftovers::KeepOnly(keep_urls); } catch(const std::exception &) {}  // what is left goes the next time
         busy.store(false);
     });
     return true;

@@ -120,7 +120,10 @@ int CompareVersions(const std::string &a, const std::string &b) {
 void Updater::Start(void (Updater::*job)()) {
     if(worker_.joinable()) worker_.join();  // it ended: Check() and Download() look at the state
     cancel_.store(false);
-    worker_ = std::thread(job, this);
+    worker_ = std::thread([this, job] {
+        try { (this->*job)(); }
+        catch(const std::exception &e) { Fail(GetState() == State::Downloading ? Problem::File : Problem::Answer, e.what()); }  // memory, for the most part
+    });
 }
 
 void Updater::Stop() {

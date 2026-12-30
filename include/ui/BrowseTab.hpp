@@ -14,7 +14,7 @@ class BrowseTab : public Screen {
     public:
         BrowseTab(const Services &sv, Source source) : Screen(sv), source_(source) {}
 
-        void OnEnter() override { bar_.Leave(); }
+        void OnEnter() override { bar_.Leave(); on_other_ = false; }
         void Tick() override;
         void Draw(Canvas &c) override;
         bool HasOverlay() const override { return panel_.Open(); }
@@ -56,6 +56,7 @@ class BrowseTab : public Screen {
         std::set<std::string> genres_, regions_;  // "" = not specified
         std::set<s32>         bands_;             // see BandOf()
 
+        bool on_other_ = false;                   // the focus is on the second button of the message
         GridBar                  bar_;
         FilterPanel              panel_;
         std::vector<std::string> values_[2];  // genres and regions, in the order of the panel
@@ -71,6 +72,7 @@ class BrowseTab : public Screen {
         void Activate(s32 i);
         void Back();
         void MessageAction();
+        bool Failed() const { return ShowsMessage() && sv_.catalog->Current(source_).state == CatalogStore::State::Error; }
         bool ShowsMessage() const;
         s32  FilterCount() const { return static_cast<s32>(genres_.size() + regions_.size() + bands_.size()); }
         bool Narrowed() const { return FilterCount() > 0 || !bar_.Text().empty(); }

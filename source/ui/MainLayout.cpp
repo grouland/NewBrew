@@ -1,6 +1,7 @@
 #include <ui/MainLayout.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <utility>
@@ -56,7 +57,7 @@ u64 KeyOf(const std::string &g) {
     static const std::pair<const char *, u64> kKeys[] = {
         {glyph::A, key::A}, {glyph::B, key::B}, {glyph::X, key::X}, {glyph::Y, key::Y}, {glyph::ZL, key::ZL}, {glyph::ZR, key::ZR},
         {glyph::L, HidNpadButton_L}, {glyph::R, HidNpadButton_R}, {glyph::Plus, HidNpadButton_Plus}, {glyph::Minus, HidNpadButton_Minus},
-        {glyph::StickL, HidNpadButton_StickL}};
+        {glyph::StickL, HidNpadButton_StickL}, {glyph::StickR, HidNpadButton_StickR}};
     for(const auto &[text, k] : kKeys) if(g == text) return k;
     return 0;
 }
@@ -148,6 +149,11 @@ void MainLayout::LanguageChanged() {
     At(Tab::Search)   = std::make_unique<SearchTab>(sv);
 }
 
+void MainLayout::OpenStores(Source tab) {
+    GoTo(Tab::Settings);
+    static_cast<SettingsTab &>(*At(Tab::Settings)).ShowStores(tab);
+}
+
 void MainLayout::StoresChanged() { static_cast<SettingsTab &>(*At(Tab::Settings)).StoresChanged(); }
 
 // ---- Input --------------------------------------------------------------------
@@ -181,7 +187,7 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     }
     // The first frames are slow: a notice would be over before anyone saw it.
     if(frames_ <= kSettled && ++frames_ == kSettled) updater_.Check(app_->GetConfig()->beta_updates, true);
-    if(!notices_.empty() && frames_ >= kSettled && motion::Now() - toast_start_ > ToastTime()) {
+    if(!notices_.empty() && !dark_ && frames_ >= kSettled && motion::Now() - toast_start_ > ToastTime()) {
         Show(std::move(notices_.front()));
         notices_.erase(notices_.begin());
     }
@@ -220,22 +226,16 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
             if(IsHomebrew(*end.title)) queue_.ForgetHomebrew(end.title->url);
             else queue_.Forget(end.title->title_id);
         }
-        // As the console writes them, to look it up.
-        const auto code = [](Result rc) {
-            char text[16];
-            std::snprintf(text, sizeof(text), "%04d-%04d", static_cast<int>(2000 + R_MODULE(rc)), static_cast<int>(R_DESCRIPTION(rc)));
-            return std::string(text);
-        };
         for(const auto id : end.shortcuts) queue_.Forget(id);
         if(R_SUCCEEDED(end.rc) || end.folder_left) {
             // The app is gone: what stayed of it goes under that.
             const bool stayed = end.shortcut_running || R_FAILED(end.shortcut_rc);
-            std::string more = end.folder_left ? trf("library.folder_left", {code(end.rc)}) : "";
-            if(stayed) more += (more.empty() ? "" : ". ") + (end.shortcut_running ? tr("library.shortcut_running") : trf("library.shortcut_left", {code(end.shortcut_rc)}));
+            std::string more = end.folder_left ? trf("library.folder_left", {ResultCode(end.rc)}) : "";
+            if(stayed) more += (more.empty() ? "" : ". ") + (end.shortcut_running ? tr("library.shortcut_running") : trf("library.shortcut_left", {ResultCode(end.shortcut_rc)}));
             else if(more.empty() && !end.shortcuts.empty()) more = tr("library.shortcut_removed");
             Show({trf("library.removed", {end.title->name}), more, stayed || end.folder_left ? kWarn : kText2});
         }
-        else Toast(end.rc == LibraryStore::kRefused ? tr("library.refused") : trf("library.remove_failed", {code(end.rc)}));
+        else Toast(end.rc == LibraryStore::kRefused ? tr("library.refused") : trf("library.remove_failed", {ResultCode(end.rc)}));
     }
     if(LibraryStore::Shortcut made; library_.TakeShortcut(made)) {
         const std::string &name = made.title->name;
@@ -310,6 +310,7 @@ void MainLayout::WatchInstalled() {
         told_updates_ = true;
         if((tab_ != Tab::Discover || in_details_) && updates_.Left() > 0) notices_.push_back({n == 1 ? tr("updates.found_one") : trf("updates.found", {std::to_string(n)}), tr("updates.where")});
     }
+    if(updating_ && n == 0 && catalog_.Busy()) return;  // a store that is being read again has none
     if(updating_ && n == 0) notices_.push_back({tr("updates.done")});
     updating_ = n > 0 && (updating_ || running > 0);
 }
@@ -334,6 +335,7 @@ void MainLayout::WatchUpdate() {
     if(const State now = updater_.GetState(); now == update_seen_ && now != State::Available && now != State::Ready) return;
     const auto u = updater_.Get();
     const State before = std::exchange(update_seen_, u.state);
+    update_version_ = u.version;
     const bool automatic = app_->GetConfig()->auto_update && Updater::CanReplace() && !update_stays_;
 
     // The setting may change at any time, also with a version already found.
@@ -343,9 +345,18 @@ void MainLayout::WatchUpdate() {
     if(u.state == State::Ready) Updater::SetPending(automatic, u);
 
     if(before == u.state || tab_ == Tab::Settings) return;
-    if(u.state == State::Available && before == State::Checking) notices_.push_back({trf("update.found_toast", {u.version})});
-    else if(u.state == State::Ready) notices_.push_back({automatic ? trf("update.pending_toast", {u.version}) : tr("update.ready_toast")});
+    if(u.state == State::Available && before == State::Checking) notices_.push_back({trf("update.found_title", {u.version}), trf("update.found_text", {glyph::StickR}), kText2, true});
+    else if(u.state == State::Ready) notices_.push_back({trf("update.ready_title", {u.version}), trf(automatic ? "update.pending_text" : "update.ready_text", {glyph::StickR}), kText2, true});
     else if(u.state == State::Failed) notices_.push_back({tr("update.failed_toast")});
+}
+
+// The button under the logo, its notice and the right stick.
+void MainLayout::OpenUpdate() {
+    menu_open_ = false;
+    if(toast_.update) toast_start_ = -100;
+    std::erase_if(notices_, [](const Notice &n) { return n.update; });
+    GoTo(Tab::Settings);
+    static_cast<SettingsTab &>(*At(Tab::Settings)).OpenUpdate();
 }
 
 void MainLayout::OnButtons(u64 k) {
@@ -357,6 +368,7 @@ void MainLayout::OnButtons(u64 k) {
         return;
     }
     if(k & HidNpadButton_Plus) { menu_open_ = false; AskExit(); return; }
+    if((k & HidNpadButton_StickR) && UpdateWaits() && !Current().HasOverlay()) { OpenUpdate(); return; }
     if(menu_open_) { OnMenu(k); return; }
     if((k & HidNpadButton_StickL) && Side() && !Current().HasOverlay()) { ToggleMenu(); return; }
 
@@ -378,14 +390,16 @@ void MainLayout::ToggleMenu() {
 
 // While it is open the screen gets no buttons.
 void MainLayout::OnMenu(u64 k) {
+    if(menu_at_ == kOnUpdate && !UpdateWaits()) menu_at_ = 0;
     if(k & (key::B | HidNpadButton_StickL)) menu_open_ = false;
+    else if((k & key::A) && menu_at_ == kOnUpdate) OpenUpdate();
     else if(k & key::A) { menu_open_ = false; GoTo(static_cast<Tab>(menu_at_)); }
     else if(k & HidNpadButton_Minus) { menu_open_ = false; GoTo(Tab::Downloads); }
     else if(k & (HidNpadButton_L | HidNpadButton_R)) {
         menu_at_ = (static_cast<s32>(tab_) + ((k & HidNpadButton_R) ? 1 : kTabCount - 1)) % kTabCount;
         GoTo(static_cast<Tab>(menu_at_));
     }
-    else if((k & key::Up) && menu_at_ > 0) --menu_at_;
+    else if((k & key::Up) && menu_at_ > (UpdateWaits() ? kOnUpdate : 0)) --menu_at_;
     else if((k & key::Down) && menu_at_ < kTabCount - 1) ++menu_at_;
 }
 
@@ -420,7 +434,18 @@ void MainLayout::OnTap(s32 x, s32 y) {
         return;
     }
     if(Current().HasOverlay()) { Current().OnTap(x, y); return; }
-    for(s32 i = 0; i < kTabCount; ++i) if(tab_box_[i].Has(x, y)) { menu_open_ = false; GoTo(static_cast<Tab>(i)); return; }
+    if(UpdateWaits()) {
+        const bool told = toast_.update && motion::Now() - toast_start_ < ToastTime();
+        // The button is low: around it counts too, but not below, where the page begins.
+        const Box &b = update_box_, wide{b.x - 8, b.y - 4, b.w + 16, b.h + 4};
+        if(wide.Has(x, y) || (told && toast_box_.Has(x, y))) { OpenUpdate(); return; }
+    }
+    for(s32 i = 0; i < kTabCount; ++i) {
+        Box b = tab_box_[i];
+        // The whole height of the header, and half of the way to the next one.
+        if(!Side()) { const s32 gap = i < kLabeled ? 4 : 8; b = {b.x - gap, 0, b.w + 2 * gap, 96}; }
+        if(b.Has(x, y)) { menu_open_ = false; GoTo(static_cast<Tab>(i)); return; }
+    }
     if(Side()) {
         const s32 w = menu_open_ ? kMenuW : kRailW;
         if(y < kMenuTop && x < w + kArrow / 2 + 8) { ToggleMenu(); return; }
@@ -468,7 +493,7 @@ void MainLayout::StartGame(const EntryRef &title) {
     // Asked before closing anything, so that a refusal leaves the app as it was.
     const Result rc = LibraryStore::Launch(*title);
     if(R_FAILED(rc)) {
-        Toast(trf("library.play_failed", {std::to_string(2000 + R_MODULE(rc)) + "-" + std::to_string(R_DESCRIPTION(rc))}));
+        Toast(trf("library.play_failed", {ResultCode(rc)}));
         return;
     }
     Exit();
@@ -564,13 +589,24 @@ void MainLayout::DrawToast(Canvas &c) {
     const double age = Now() - toast_start_;
     const double time = ToastTime();
     if(age > time) return;
-    // Two reasons may need a second line.
-    const s32 lines = toast_.detail.empty() ? 0 : static_cast<s32>(c.Wrap(toast_.detail, kSmall, 604, 2).lines.size());
-    const s32 h = 72 + lines * 40;
     const float in = EaseOut(Progress(toast_start_, 0.45)), out = Progress(toast_start_, 0.25, time - 0.25);
     c.Capture();
     const s32 dx = current_page.dx + Right() - 1872;  // against the right side of the page
     const Canvas::Layer slide(c, in * (1 - out), static_cast<float>(dx) + (1 - in) * 60 + out * out * 36, static_cast<float>(current_page.dy));
+    if(toast_.update) {
+        const Box b{1112, 108, 760, 148};
+        toast_box_ = {b.x + dx, b.y + current_page.dy, b.w, b.h};
+        c.Shadow(b.x, b.y, b.w, b.h, 20, 32, 0.6f);
+        c.Glass(b.x, b.y, b.w, b.h, 20, 0.8f);
+        DrawLogo(c, b.x + 24, b.y + 30, 84);
+        c.TextFit(b.x + 128, b.y + 24, b.w - 152, toast_.text, kHead, kText);
+        c.TextFit(b.x + 128, b.y + 80, b.w - 152, toast_.detail, kSmall, toast_.color);
+        c.RoundRect(b.x + 20, b.y + b.h - 6, static_cast<s32>((b.w - 40) * (1 - age / time)), 2, 1, kText2);
+        return;
+    }
+    // Two reasons may need a second line.
+    const s32 lines = toast_.detail.empty() ? 0 : static_cast<s32>(c.Wrap(toast_.detail, kSmall, 604, 2).lines.size());
+    const s32 h = 72 + lines * 40;
     c.Shadow(1212, 108, 660, h, 16, 24, 0.5f);
     c.Glass(1212, 108, 660, h, 16, 0.6f);
     c.TextFit(1240, 124, 604, toast_.text, kSmall, kText);
@@ -588,7 +624,32 @@ Canvas::Color MainLayout::TabColor(Canvas &c, s32 i) {
 
 // A new version waits for the user: until it is in place.
 bool MainLayout::UpdateWaits() const {
-    return update_seen_ == pinx::app::Updater::State::Available || update_seen_ == pinx::app::Updater::State::Ready;
+    using State = pinx::app::Updater::State;
+    return update_seen_ == State::Available || update_seen_ == State::Ready || (update_seen_ == State::Failed && !update_version_.empty());
+}
+
+// The mug, the only icon with its own colors: almost empty until the new version fills it.
+void MainLayout::DrawLogo(Canvas &c, s32 x, s32 y, s32 size) {
+    const bool empty = UpdateWaits() || update_seen_ == pinx::app::Updater::State::Downloading;
+    c.DrawIcon(empty ? Icon::EmptyLogo : Icon::Logo, x, y, size, {255, 255, 255, 255});
+}
+
+// Light, going slowly down to gray and back. Only the arrow, or also |label| as |shown| goes to 1.
+void MainLayout::DrawUpdateButton(Canvas &c, const Box &b, const std::string &label, float shown) {
+    update_box_ = b;
+    const float light = 0.5f + 0.5f * static_cast<float>(std::cos(motion::Now() * 2.6));
+    auto fill = kText;
+    fill.r = fill.g = static_cast<u8>(motion::Lerp(kText2.r, kText.r, light));
+    fill.b = static_cast<u8>(motion::Lerp(kText2.b, kText.b, light));
+    for(const s32 out : {6, 3}) c.RoundRect(b.x - out, b.y - out, b.w + 2 * out, b.h + 2 * out, b.h / 2 + out, {255, 255, 255, static_cast<u8>(36 * light)});
+    c.RoundRect(b.x, b.y, b.w, b.h, b.h / 2, fill);
+    constexpr s32 kArrowW = 26, kGap = 8;
+    const std::string &text = c.Fit(label, kSmall, b.w - kArrowW - kGap - 32);
+    const s32 all = kArrowW + kGap + c.Width(text, kSmall), alone = b.x + (b.w - kArrowW) / 2, beside = b.x + (b.w - all) / 2;
+    c.DrawIcon(Icon::Downloads, static_cast<s32>(motion::Lerp(alone, beside, shown)), b.y + (b.h - kArrowW) / 2, kArrowW, kOnLight);
+    if(shown <= 0) return;
+    const Canvas::Layer name(c, shown);
+    c.Text(beside + kArrowW + kGap, b.y + (b.h - Canvas::LineHeight(kSmall)) / 2, text, kSmall, kOnLight);
 }
 
 // How many downloads are not over yet.
@@ -614,7 +675,7 @@ void MainLayout::DrawMenu(Canvas &c, float open) {
     c.Shadow(0, 0, w, kScreenH, 0, 60, 0.6f * open);
     c.Glass(-40, -40, w + 40, kScreenH + 80, 28);
     c.Clip(0, 0, w, kScreenH);
-    c.DrawIcon(Icon::Logo, 16, 24, 48, {255, 255, 255, 255});  // the only icon with its own colors
+    DrawLogo(c, 16, 24, 48);
     if(open > 0) {
         const Canvas::Layer names(c, open);
         c.Text(80, 23, "NewBrew", kHead, kText);
@@ -632,12 +693,17 @@ void MainLayout::DrawMenu(Canvas &c, float open) {
         }
         if(menu_open_ && i == menu_at_) c.Focus(12, y + 4, w - 24, 56, 16);
     }
+    if(UpdateWaits()) {
+        const Box b{static_cast<s32>(motion::Lerp(10, 16, open)), 77, w - static_cast<s32>(motion::Lerp(20, 32, open)), 36};
+        DrawUpdateButton(c, b, trf("details.update_to", {update_version_}), open);
+        if(menu_open_ && menu_at_ == kOnUpdate) c.Focus(b.x, b.y, b.w, b.h, b.h / 2);
+    }
     for(const auto &[tab, waits] : {std::pair{Tab::Settings, UpdateWaits()}, {Tab::Library, updates_.Left() > 0}})
         if(waits) c.RoundRect(static_cast<s32>(motion::Lerp(52, kMenuW - 54, open)), MenuY(static_cast<s32>(tab)) + static_cast<s32>(motion::Lerp(8, 25, open)), 14, 14, 7, kText);
     if(Battery().ok) {
         const std::string percent = std::to_string(Battery().percent) + "%";
         DrawBattery(c, 16, static_cast<s32>(motion::Lerp(758, 791, open)));
-        if(open < 1) { const Canvas::Layer under(c, 1 - open); c.Text((kRailW - c.Width(percent, kSmall)) / 2, 784, percent, kSmall, kText2); }
+        if(open < 1) { const Canvas::Layer under(c, 1 - open); c.Text((kRailW - c.Width(percent, kBadge)) / 2, 786, percent, kBadge, kText2); }
         if(open > 0) { const Canvas::Layer beside(c, open); c.Text(80, 783, percent, kSmall, kText2); }
     }
     const s32 y = MenuY(static_cast<s32>(Tab::Downloads));
@@ -653,7 +719,11 @@ void MainLayout::DrawMenu(Canvas &c, float open) {
 }
 
 void MainLayout::DrawHeader(Canvas &c) {
-    c.DrawIcon(Icon::Logo, kMargin - 4, 22, 52, {255, 255, 255, 255});  // the only icon with its own colors
+    DrawLogo(c, kMargin - 4, 22, 52);
+    if(UpdateWaits()) {
+        const std::string label = tr("update.exit_yes");
+        DrawUpdateButton(c, {kMargin, 75, c.Width(label, kSmall) + 70, 36}, label, 1);
+    }
     s32 x = 104 + c.Text(104, 23, "NewBrew", kHead, kText) + 24;
     for(s32 i = 0; i < kLabeled; ++i) {
         tab_box_[i] = {x, 18, 68 + c.Width(tr(kLabels[i]), kBody) + 24, 60};
@@ -666,12 +736,14 @@ void MainLayout::DrawHeader(Canvas &c) {
         const std::string percent = std::to_string(Battery().percent) + "%";
         c.Text(1834 - c.Width(percent, kSmall) / 2, 47, percent, kSmall, kText2);
     }
-    tab_box_[static_cast<s32>(Tab::Search)]    = {end - 264, 18, 64, 60};
-    tab_box_[static_cast<s32>(Tab::Downloads)] = {end - 184, 18, 112, 60};
+    // The icons are 80 apart, and make room for the counter only while there is one.
+    const bool counts = queue_.PendingCount() > 0;
+    const s32 room = static_cast<s32>(counter_.To(counts ? 40 : 0, 16));
+    tab_box_[static_cast<s32>(Tab::Search)]    = {end - 224 - room, 18, 64, 60};
+    tab_box_[static_cast<s32>(Tab::Downloads)] = {end - 144 - room, 18, counts ? 112 : 64, 60};
     tab_box_[static_cast<s32>(Tab::Settings)]  = {end - 64, 18, 64, 60};
     // One pill that slides to the current tab.
-    Box now = tab_box_[static_cast<s32>(tab_)];
-    if(tab_ == Tab::Downloads && queue_.PendingCount() == 0) now.w = 64;  // no counter
+    const Box &now = tab_box_[static_cast<s32>(tab_)];
     c.Glass(static_cast<s32>(pill_x_.To(static_cast<float>(now.x), 16)), now.y, static_cast<s32>(pill_w_.To(static_cast<float>(now.w), 16)), now.h, now.h / 2, 0.7f);
     for(s32 i = 0; i < kTabCount; ++i) {
         const Box &b = tab_box_[i];
@@ -684,10 +756,11 @@ void MainLayout::DrawHeader(Canvas &c) {
         c.RoundRect(tab_box_[static_cast<s32>(Tab::Settings)].x + 44, 26, 14, 14, 7, kText);
     if(updates_.Left() > 0) c.RoundRect(tab_box_[static_cast<s32>(Tab::Library)].x + 48, 26, 14, 14, 7, kText);
 
-    if(queue_.PendingCount() == 0) return;
-    DrawPending(c, end - 126, 28);
+    if(!counts) return;
+    const s32 at = tab_box_[static_cast<s32>(Tab::Downloads)].x;
+    DrawPending(c, at + 58, 28);
     const auto active = queue_.Active();
-    if(!active.empty() && active.front()->Overall() > 0) c.Bar(end - 168, 72, 80, 4, active.front()->Overall());
+    if(!active.empty() && active.front()->Overall() > 0) c.Bar(at + 16, 72, 80, 4, active.front()->Overall());
 }
 
 void MainLayout::DrawFooter(Canvas &c) {
@@ -695,13 +768,16 @@ void MainLayout::DrawFooter(Canvas &c) {
     if(menu_open_) hints = {{glyph::A, tr("hints.open")}, {glyph::B, tr("hints.minimize")}};
     else hints = Current().GetHints();
     if(Side() && !menu_open_) hints.push_back({glyph::StickL, tr("hints.menu")});
+    // The button of the frame says the same: without room, what happened to a store comes first.
+    if(UpdateWaits() && (hints.size() < 6 || catalog_.Troubles().empty())) hints.push_back({glyph::StickR, tr("update.exit_yes")});
     hints.push_back({std::string(glyph::L) + " " + glyph::R, tr("hints.tabs")});
     hints.push_back({glyph::Plus, tr("hints.exit")});
     footer_.clear();
     s32 right = current_page.dx + Right();
     for(auto it = hints.rbegin(); it != hints.rend(); ++it) {
         const auto &[buttons, label] = *it;
-        const s32 w = c.TextRight(right, 1030, buttons + "  " + label, kSmall, kText2), x = right - w;
+        // What can be done here stands out from the two that are always there.
+        const s32 w = c.TextRight(right, 1030, buttons + "  " + label, kSmall, it - hints.rbegin() < 2 ? kText2 : kText), x = right - w;
         // Half of the gap on each side. Of a pair, the first glyph is the first button
         // and all the rest is the second.
         const Box all{x - 18, kFooterY, w + 36, kScreenH - kFooterY};
@@ -722,6 +798,7 @@ void MainLayout::DrawFooter(Canvas &c) {
 // app is used: this tells it, and stays when one could not be.
 void MainLayout::DrawStatus(Canvas &c, s32 x, s32 right) {
     using namespace motion;
+    if(right - x < 160) return;
     const bool busy = catalog_.Busy();
     if(busy != was_busy_) {
         (busy ? busy_since_ : rested_at_) = Now();
@@ -733,7 +810,7 @@ void MainLayout::DrawStatus(Canvas &c, s32 x, s32 right) {
         refreshed_ = std::max(refreshed_, a.stores);
         const Canvas::Layer in(c, Progress(busy_since_, 0.3, 0.2));
         c.Bar(x, 1044, 160, 8, std::max(0.04, static_cast<double>(status_bar_.To(static_cast<float>(a.ratio * 160), 8)) / 160), true);
-        c.TextFit(x + 180, 1030, right - x - 180, BusyText(catalog_), kSmall, kText2);
+        if(right - x > 300) c.TextFit(x + 180, 1030, right - x - 180, BusyText(catalog_), kSmall, kText2);
         return;
     }
 

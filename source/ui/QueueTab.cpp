@@ -288,7 +288,6 @@ void QueueTab::DrawCard(Canvas &c, s32 i) {
     } else {
         c.Text(288, b.y + 188, HumanSize(t.done), kSmall, kText);
     }
-    if(t.speed > 0) c.TextRight(TextRight(), b.y + 188, JoinDot({FormatSpeed(t.speed), FormatTime(t.seconds_left)}), kSmall, kText2);
 }
 
 void QueueTab::DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index) {
@@ -326,26 +325,27 @@ void QueueTab::DrawSpace(Canvas &c, s32 y, bool nand) {
 }
 
 void QueueTab::DrawSide(Canvas &c) {
-    const Transfer *t = active_.empty() ? nullptr : active_[Target()].get();
+    // With nothing going on there is only the space.
+    const s32 y0 = active_.empty() ? 200 : 516;
+    c.Text(SideX(), y0, tr("dl.storage"), kSmall, kText3);
+    DrawSpace(c, y0 + 52, false);
+    DrawSpace(c, y0 + 192, true);
+    if(active_.empty()) return;
+    const Transfer &t = *active_[Target()];
     c.Text(SideX(), 200, tr("dl.activity"), kSmall, kText3);
-    c.TextFit(SideX(), 240, kSideW, t ? FormatSpeed(t->speed) : tr("dl.idle"), kHuge, kText);
+    c.TextFit(SideX(), 240, kSideW, FormatSpeed(t.speed), kHuge, kText);
     const std::string none = "\xE2\x80\x94";
     const std::pair<const char *, std::string> lines[] = {
-        {"dl.time_left", t && t->seconds_left >= 0 ? FormatTime(t->seconds_left) : none},
-        {"dl.peak",      t && t->peak > 0 ? FormatSpeed(t->peak) : none},
-        {"dl.average",   t && t->average > 0 ? FormatSpeed(t->average) : none},
-        {"dl.waiting",   std::to_string(counts_[0])}};
+        {"dl.time_left", t.seconds_left >= 0 ? FormatTime(t.seconds_left) : none},
+        {"dl.peak",      t.peak > 0 ? FormatSpeed(t.peak) : none},
+        {"dl.average",   t.average > 0 ? FormatSpeed(t.average) : none}};
     s32 y = 336;
     for(const auto &[label, value] : lines) {
         c.TextFit(SideX(), y, 260, tr(label), kSmall, kText2);
         c.TextRight(Right(), y, value, kSmall, kText);
         y += 44;
     }
-    c.Rect(SideX(), 536, kSideW, 2, {255, 255, 255, 32});
-    c.Text(SideX(), 560, tr("dl.storage"), kSmall, kText3);
-    DrawSpace(c, 612, false);
-    DrawSpace(c, 752, true);
-    if(!t) return;
+    c.Rect(SideX(), 492, kSideW, 2, {255, 255, 255, 32});
     DrawButton(c, DarkBox(), tr("dl.screen_off"), ButtonStyle::Secondary, area_ == Area::Dark);
     c.TextFit(SideX(), 956, kSideW, tr("dl.screen_off_help"), kSmall, kText3);
 }

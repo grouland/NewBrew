@@ -80,13 +80,18 @@ void DetailsTab::Open(const EntryRef &entry) {
     cut_        = false;
     space_wait_ = 0;
     gallery_ = false;
-    shot_ = 0;
+    shot_ = shot_at_ = 0;
     screenshots_.clear();
     metadata_.reset();
     presentation_.reset();
     metadata_lookup_.Start(entry_->title_id, pinx::catalog::LanguageOf(sv_.config->language));
-    update_count_ = MakeRows(Choice::Updates).size();
+    CountAddOns();
     FixFocus();
+}
+
+void DetailsTab::CountAddOns() {
+    dlc_count_    = MakeRows(Choice::Dlcs).size();
+    update_count_ = MakeRows(Choice::Updates).size();
 }
 
 void DetailsTab::Close() {
@@ -144,14 +149,15 @@ void DetailsTab::UpdateScreenshots() {
     if(metadata_) screenshots_ = Shots(*metadata_, screenshots_online_);
 }
 
-void DetailsTab::OpenGallery() {
+void DetailsTab::OpenGallery(s32 at) {
     if(screenshots_.empty()) return;
-    shot_ = 0;
+    shot_ = std::clamp(at, 0, static_cast<s32>(screenshots_.size()) - 1);
     gallery_ = true;
 }
 
 void DetailsTab::CloseGallery() {
     gallery_ = false;
+    if(focus_ == Focus::Shots) shot_at_ = std::min(shot_, kShots - 1);
     UpdateScreenshots();
 }
 
@@ -175,7 +181,7 @@ void DetailsTab::Tick() {
     if(const auto rev = sv_.catalog->Revision(entry_->source); rev != revision_) {
         revision_ = rev;
         entry_    = sv_.catalog->Latest(entry_);
-        update_count_ = MakeRows(Choice::Updates).size();
+        CountAddOns();
         RefreshPickers();
         redraw = true;
     }
@@ -195,7 +201,7 @@ DetailsTab::Action DetailsTab::ActionFor(const Services &sv, const Entry &e) {
         case Transfer::State::Waiting:
             return {tr("details.see_queue"), ButtonStyle::Secondary, Action::SeeDownloads};
         case Transfer::State::Active:
-            return {PercentText(*t), ButtonStyle::Secondary, Action::SeeDownloads};
+            return {PercentText(*t), ButtonStyle::Secondary, Action::SeeDownloads, t};
         case Transfer::State::Done:
             for(const auto &o : e.options) {
                 const TransferRef other = sv.queue->Find(o->url);
@@ -211,7 +217,7 @@ DetailsTab::Action DetailsTab::ActionFor(const Services &sv, const Entry &e) {
         const TransferRef now = sv.queue->Find(u->item->url);
         if(!now || !now->Pending()) return {trf("details.update_to", {u->to}), ButtonStyle::Primary, Action::Update};
         if(now->state == Transfer::State::Waiting) return {tr("details.see_queue"), ButtonStyle::Secondary, Action::SeeDownloads};
-        return {PercentText(*now), ButtonStyle::Secondary, Action::SeeDownloads};
+        return {PercentText(*now), ButtonStyle::Secondary, Action::SeeDownloads, now};
     }
     if(sv.updates->Installed(e)) return {tr("details.again"), ButtonStyle::Secondary, Action::Queue};
     return {tr(e.is_installable ? "details.install" : "details.download"), ButtonStyle::Primary, Action::Queue};
@@ -254,11 +260,6 @@ bool DetailsTab::IsHere(const Services &sv, const Entry &e, const Entry &update)
     return title && title->number && number && *number > 0 && *number <= *title->number;
 }
 
-bool DetailsTab::HasAddOns(const Entry &e) {
-    return e.is_installable || !e.dlcs.empty() || !e.updates.empty() ||
-           std::any_of(e.options.begin(), e.options.end(), [](const EntryRef &o) { return o->is_installable; });
-}
-
 bool DetailsTab::Loading(const Services &sv, Source s) {
     const auto &listing = sv.catalog->Current(s);
     return listing.state == CatalogStore::State::Loading || listing.loading > 0 || sv.catalog->ScanLeft() > 0;
@@ -267,18 +268,20 @@ bool DetailsTab::Loading(const Services &sv, Source s) {
 std::string DetailsTab::AddOnLabel(Focus button) const {
     const bool dlcs = button == Focus::Dlcs;
     std::string text = tr(dlcs ? "details.dlcs" : "details.updates");
-    if(!LoadingContent()) text += " (" + std::to_string(dlcs ? entry_->dlcs.size() : update_count_) + ")";
+    if(!LoadingContent()) text += " (" + std::to_string(dlcs ? dlc_count_ : update_count_) + ")";
     return text;
 }
 
 void DetailsTab::FixFocus() {
-    if(!HasAddOns()) focus_ = Focus::Action;
-    else if(focus_ == Focus::Action && GetAction().what == Action::None)
-        focus_ = entry_->dlcs.empty() && !entry_->updates.empty() ? Focus::Updates : Focus::Dlcs;
+    // What had the focus may be gone, and a button that does nothing never has it.
+    if(focus_ == Focus::Shots ? Shots() == 0 : focus_ != Focus::Action && AddOnBox(focus_).w == 0) focus_ = Focus::Action;
+    if(focus_ == Focus::Action && GetAction().what == Action::None) focus_ = HasAddOns() ? FirstAddOn() : Shots() > 0 ? Focus::Shots : Focus::Action;
+    shot_at_ = std::clamp(shot_at_, 0, std::max(0, Shots() - 1));
 }
 
 void DetailsTab::ActivateFocus() {
     if(focus_ == Focus::Action) Act();
+    else if(focus_ == Focus::Shots) OpenGallery(shot_at_);
     else OpenPicker(focus_ == Focus::Dlcs ? Choice::Dlcs : Choice::Updates);
 }
 
@@ -418,12 +421,16 @@ void DetailsTab::OnButton(u64 k) {
     else if(k & key::A) ActivateFocus();
     else if((k & key::Y) && cut_) { reading_ = true; page_ = 0; }
     else if(k & key::X) OpenGallery();
-    else if(HasAddOns()) {
-        if((k & key::Down) && focus_ == Focus::Action) focus_ = Focus::Dlcs;
-        else if((k & key::Up) && GetAction().what != Action::None) focus_ = Focus::Action;
-        else if((k & key::Left) && focus_ == Focus::Updates) focus_ = Focus::Dlcs;
-        else if((k & key::Right) && focus_ == Focus::Dlcs) focus_ = Focus::Updates;
+    else if(focus_ == Focus::Shots) {
+        if((k & key::Right) && shot_at_ < Shots() - 1) ++shot_at_;
+        else if((k & key::Left) && shot_at_ > 0) --shot_at_;
+        else if(k & key::Left) { focus_ = Focus::Action; FixFocus(); }
     }
+    else if((k & key::Down) && focus_ == Focus::Action && HasAddOns()) focus_ = FirstAddOn();
+    else if((k & key::Up) && focus_ != Focus::Action && GetAction().what != Action::None) focus_ = Focus::Action;
+    else if((k & key::Left) && focus_ == Focus::Updates && dlc_count_ > 0) focus_ = Focus::Dlcs;
+    else if((k & key::Right) && focus_ == Focus::Dlcs && update_count_ > 0) focus_ = Focus::Updates;
+    else if((k & key::Right) && Shots() > 0) { focus_ = Focus::Shots; shot_at_ = 0; }
 }
 
 void DetailsTab::OnTap(s32 x, s32 y) {
@@ -449,12 +456,17 @@ void DetailsTab::OnTap(s32 x, s32 y) {
         else TurnPage(1);
         return;
     }
-    if(kBack.Has(x, y)) sv_.shell->CloseDetails();
-    else if(kGalleryButton.Has(x, y) && !screenshots_.empty()) OpenGallery();
+    // Around those two there is nothing else to touch.
+    const auto near = [&](const Box &b) { return Box{b.x - 12, b.y - 12, b.w + 24, b.h + 24}.Has(x, y); };
+    if(near(kBack) && x < (kBack.x + kBack.w + kGalleryButton.x) / 2) sv_.shell->CloseDetails();
+    else if(near(kGalleryButton) && !screenshots_.empty()) OpenGallery();
     else if(kAction.Has(x, y) && GetAction().what != Action::None) { focus_ = Focus::Action; Act(); }
-    else if(HasAddOns() && kDlcs.Has(x, y)) { focus_ = Focus::Dlcs; ActivateFocus(); }
-    else if(HasAddOns() && kUpdates.Has(x, y)) { focus_ = Focus::Updates; ActivateFocus(); }
-    else if(cut_ && x >= kTextX && y >= kCover.y && y < Bottom()) { reading_ = true; page_ = 0; }
+    else if(AddOnBox(Focus::Dlcs).Has(x, y)) { focus_ = Focus::Dlcs; ActivateFocus(); }
+    else if(AddOnBox(Focus::Updates).Has(x, y)) { focus_ = Focus::Updates; ActivateFocus(); }
+    else {
+        for(s32 i = 0; i < Shots(); ++i) if(ShotBox(i).Has(x, y)) { focus_ = Focus::Shots; shot_at_ = i; OpenGallery(i); return; }
+        if(cut_ && x >= kTextX && y >= kCover.y && y < TextEnd()) { reading_ = true; page_ = 0; }
+    }
 }
 
 void DetailsTab::OnDrag(s32 dx, s32 dy) {
@@ -466,7 +478,8 @@ void DetailsTab::OnDrag(s32 dx, s32 dy) {
 Hints DetailsTab::GetHints() const {
     Hints h;
     const Action a = GetAction();
-    if(focus_ != Focus::Action) h.push_back({glyph::A, tr(focus_ == Focus::Dlcs ? "details.dlcs" : "details.updates")});
+    if(focus_ == Focus::Shots) h.push_back({glyph::A, tr("hints.open")});
+    else if(focus_ != Focus::Action) h.push_back({glyph::A, tr(focus_ == Focus::Dlcs ? "details.dlcs" : "details.updates")});
     else if(a.what != Action::None) h.push_back({glyph::A, a.what == Action::SeeDownloads ? tr("nav.downloads") : a.label});
     if(!screenshots_.empty()) h.push_back({glyph::X, tr("details.screenshots")});
     if(cut_) h.push_back({glyph::Y, tr("hints.read")});
@@ -480,11 +493,12 @@ std::vector<std::pair<std::string, std::string>> DetailsTab::Facts(const Service
         const std::string name = sv.catalog->CatalogName(o->source, o->catalog);
         if((", " + from + ", ").find(", " + name + ", ") == std::string::npos) from += (from.empty() ? "" : ", ") + name;
     }
-    std::string version = OfOptions(shown, [](const Entry &o) { return o.version; });
-    if(const Title *here = sv.updates->Installed(e); here && !here->entry->version.empty())
-        version = version.empty() ? here->entry->version : trf("details.version_here", {version, here->entry->version});
+    std::string version = OfOptions(shown, [](const Entry &o) { return VersionText(o.version); });
+    if(const Title *title = sv.updates->Installed(e)) {
+        const std::string here = VersionText(title->entry->version);
+        if(!here.empty()) version = version.empty() ? here : trf("details.version_here", {version, here});
+    }
     const std::pair<const char *, std::string> all[] = {
-        {"details.score", shown.score ? JoinDot({std::to_string(shown.score) + "/100", shown.score_platform}) : ""},
         {"list.genre", shown.genre}, {"details.publisher", shown.publisher}, {"details.origin", shown.ported_from},
         {"list.region", shown.region}, {"details.release", FormatDate(shown.release_date)}, {"details.version", version},
         {"details.size", OfOptions(shown, SizeText)},
@@ -508,7 +522,7 @@ DetailsTab::RowText DetailsTab::TextOf(const Services &sv, const Entry &e, const
     else if(kind == Choice::Updates && IsHere(sv, e, o)) state = tr("badge.installed");
     const std::string store = sv.catalog->CatalogName(o.source, o.catalog);
     return {kind == Choice::Sources ? store : o.name, JoinDot({state, o.size ? SizeText(o) : tr("list.unknown")}),
-            JoinDot({trf("pick.region", {o.region.empty() ? tr("list.unknown") : o.region}), trf("pick.version", {o.version.empty() ? tr("list.unknown") : o.version}),
+            JoinDot({trf("pick.region", {o.region.empty() ? tr("list.unknown") : o.region}), o.version.empty() || !VersionText(o.version).empty() ? trf("pick.version", {o.version.empty() ? tr("list.unknown") : o.version}) : "",
                      Upper(o.format), kind == Choice::Editions ? store : ""}), Locked(t)};
 }
 
@@ -526,16 +540,19 @@ void DetailsTab::Draw(Canvas &c) {
 
     const Action a = GetAction();
     const bool add_ons = HasAddOns();
-    const s32 dest_y = add_ons ? 864 : 796;
-    DrawButton(c, kAction, a.label, a.style, focus_ == Focus::Action && a.what != Action::None && !HasOverlay());
-    if(add_ons) {
-        DrawButton(c, kDlcs, AddOnLabel(Focus::Dlcs), ButtonStyle::Secondary, focus_ == Focus::Dlcs && !HasOverlay());
-        DrawButton(c, kUpdates, AddOnLabel(Focus::Updates), ButtonStyle::Secondary, focus_ == Focus::Updates && !HasOverlay());
-    }
-    c.TextFit(48, dest_y, 480, trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}), kSmall, kText2);
+    s32 dest_y = add_ons ? 876 : 796;
+    const bool on_action = focus_ == Focus::Action && a.what != Action::None && !HasOverlay();
+    if(a.going) DrawProgressButton(c, kAction, *a.going, on_action);
+    else DrawButton(c, kAction, a.label, a.style, on_action);
+    for(const Focus which : {Focus::Dlcs, Focus::Updates})
+        if(const Box b = AddOnBox(which); b.w > 0) DrawButton(c, b, AddOnLabel(which), ButtonStyle::Secondary, focus_ == which && !HasOverlay());
     const TransferRef now = sv_.queue->Find(e);
     const std::string notices = now && now->state == Transfer::State::Active ? NoticesText(*now) : "";
-    if(now && now->state == Transfer::State::Failed) {
+    const bool failed = now && now->state == Transfer::State::Failed;
+    // With those buttons there is room for the target or for the three lines of a warning.
+    if(add_ons && (failed || !notices.empty())) dest_y -= 37;
+    else c.TextFit(48, dest_y, 480, trf("details.dest", {Target().is_installable ? TargetName(ToNand()) : DestinationName(false)}), kSmall, kText2);
+    if(failed) {
         c.TextWrap(48, dest_y + 37, 480, 3, ProblemText(now->problem) + ". " + ProblemHelp(now->problem), kSmall, kErr);
     } else if(!notices.empty()) {
         c.TextWrap(48, dest_y + 37, 480, 3, Sentence(notices), kSmall, kWarn);
@@ -549,8 +566,16 @@ void DetailsTab::Draw(Canvas &c) {
 
     { const Canvas::Layer rise = Rise(c, opened_, 1); c.Text(kTextX, 184, KindName(e.source), kSmall, kText2); }
     s32 y = 224;
-    const bool title_cut = c.Wrap(e.name, kHuge, TextW(), 2).cut;
-    { const Canvas::Layer rise = Rise(c, opened_, 2); y += 76 * c.TextWrap(kTextX, y, TextW(), 2, e.name, kHuge, kText) + 16; }
+    const s32 title_w = TextW() - (e.score ? kScoreW + 16 : 0);
+    const bool title_cut = c.Wrap(e.name, kHuge, title_w, 2).cut;
+    { const Canvas::Layer rise = Rise(c, opened_, 2); y += 76 * c.TextWrap(kTextX, y, title_w, 2, e.name, kHuge, kText) + 16; }
+    if(e.score) {
+        const Canvas::Layer rise = Rise(c, opened_, 2);
+        c.TextRight(Right(), 231, ScoreText(e), kTitle, kText);
+        c.TextRight(Right(), 289, tr("details.score"), kSmall, kText2);
+        if(!e.score_platform.empty()) c.TextRight(Right(), 326, c.Fit(e.score_platform, kSmall, kScoreW), kSmall, kText3);
+        y = std::max(y, e.score_platform.empty() ? 342 : 379);
+    }
 
     s32 n = 0;
     for(const auto &[label, value] : Facts(sv_, *entry_, e)) {
@@ -563,17 +588,46 @@ void DetailsTab::Draw(Canvas &c) {
     y += (n + 1) / 2 * 44 + 24;
 
     const auto [notes_name, notes] = Notes();
-    const s32 notes_h = notes.empty() ? 0 : 20 + 37 * 4;
+    s32 notes_h = notes.empty() ? 0 : 20 + 37 * 4;
+    const bool with_notes = notes_h > 0 && (Shots() == 0 || TextEnd() - y - notes_h >= 41 * 2);  // else only in the reader
+    if(!with_notes) notes_h = 0;
     const std::size_t lines = static_cast<std::size_t>(std::max(1, (TextEnd() - y - notes_h) / 41));
     const std::string &desc = e.description.empty() ? tr("details.no_description") : e.description;
-    cut_ = title_cut || c.Wrap(desc, kBody, TextW(), lines).cut;
+    cut_ = title_cut || (!notes.empty() && !with_notes) || c.Wrap(desc, kBody, TextW(), lines).cut;
+    DrawShots(c);
     const Canvas::Layer rise = Rise(c, opened_, 7);
     y += 41 * c.TextWrap(kTextX, y, TextW(), lines, desc, kBody, e.description.empty() ? kText2 : kText);
-    if(!notes.empty()) {
+    if(with_notes) {
         y += 20;
         c.Text(kTextX, y, tr(notes_name), kSmall, kText3);
         cut_ = cut_ || c.Wrap(notes, kSmall, TextW(), 3).cut;
         c.TextWrap(kTextX, y + 37, TextW(), 3, notes, kSmall, kText2);
+    }
+}
+
+void DetailsTab::DrawShots(Canvas &c) {
+    if(Shots() == 0) return;
+    constexpr auto size = CoverStore::Size::Shot;
+    // They wait for the cover, which is what the screen is about.
+    const std::string &cover = Presentation().icon_url;
+    const bool now = cover.empty() || sv_.covers->Ready(cover, CoverStore::Size::Large) || sv_.covers->Missed(cover, CoverStore::Size::Large);
+    const Canvas::Layer rise = Rise(c, opened_, 8);
+    for(s32 i = 0; i < Shots(); ++i) {
+        const Box b = ShotBox(i);
+        const auto &url = screenshots_[static_cast<std::size_t>(i)];
+        const bool on = focus_ == Focus::Shots && i == shot_at_ && !HasOverlay();
+        SDL_Texture *tex = now ? sv_.covers->Get(url, size) : nullptr;
+        const float fade = sv_.covers->Fade(url, size);
+        if(sv_.covers->Missed(url, size)) {
+            c.RoundRect(b.x, b.y, b.w, b.h, 14, kRaised);
+            c.TextCenter(b.x + 12, b.y, b.w - 24, b.h, c.Fit(tr("details.screenshot_unavailable"), kSmall, b.w - 24), kSmall, kText2);
+        } else if(fade < 1) c.Skeleton(b.x, b.y, b.w, b.h, 14);
+        if(tex) c.Image(tex, b.x, b.y, b.w, b.h, 14, fade);
+        const std::uint64_t id = 0x7200000000000000ULL + static_cast<std::uint64_t>(i);
+        c.Hot(id, on);
+        if(!on) continue;
+        c.Glare(b.x, b.y, b.w, b.h, 14, c.HotAge(id));
+        c.Focus(b.x, b.y, b.w, b.h, 14);
     }
 }
 

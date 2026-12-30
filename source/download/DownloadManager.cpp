@@ -102,7 +102,18 @@ bool DownloadManager::start(const Request &req) {
         problem = Problem::None;
     }
 
-    worker = std::thread(&DownloadManager::run, this, req);
+    worker = std::thread([this, req] {
+        try { run(req); }
+        catch(const std::exception &e) {  // memory, for the most part
+            {
+                std::lock_guard<std::mutex> lock(str_mtx);
+                error   = e.what();
+                problem = Problem::Memory;
+            }
+            state.store(State::Failed);
+            busy.store(false);
+        }
+    });
     return true;
 }
 

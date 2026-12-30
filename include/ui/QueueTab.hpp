@@ -21,7 +21,8 @@ class QueueTab : public Screen {
         Hints GetHints() const override;
         bool HasOverlay() const override { return dialog_.Open(); }
         void DrawOverlay(Canvas &c) override { dialog_.Draw(c); }
-        EntryRef Ambient() const override { return active_.empty() ? nullptr : active_[Target()]->entry; }
+        EntryRef Ambient() const override { return !active_.empty() ? active_[Target()]->entry : ended_ ? ended_->entry : BestRated(*sv_.catalog); }
+        float AmbientLevel() const override { return active_.empty() && !ended_ ? kCalmLight : 0.5f; }
 
     private:
         static constexpr s32 kCardH = 240, kCardStep = 256;

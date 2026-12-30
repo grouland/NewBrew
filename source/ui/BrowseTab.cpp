@@ -141,8 +141,10 @@ void BrowseTab::OnButton(u64 k) {
     if(k & key::B) { Back(); return; }
     touched_ = true;
     if(ShowsMessage()) {
-        if(k & key::A) MessageAction();
+        if((k & key::A) && Failed() && on_other_) sv_.shell->OpenStores(source_);
+        else if(k & key::A) MessageAction();
         else if((k & key::Up) && HasBar()) bar_.Enter();
+        else if(k & (key::Up | key::Down)) on_other_ = Failed() && (k & key::Down);
         return;
     }
     if(view_.empty()) return;
@@ -166,6 +168,7 @@ void BrowseTab::OnTap(s32 x, s32 y) {
     if(HasBar()) if(const auto a = bar_.OnTap(x, y); a != GridBar::Action::None) { OnBar(a); return; }
     if(ShowsMessage()) {
         if(MessageButton().Has(x, y)) MessageAction();
+        else if(Failed() && OtherButton().Has(x, y)) sv_.shell->OpenStores(source_);
         return;
     }
     if(view_.empty()) return;
@@ -190,7 +193,8 @@ Hints BrowseTab::GetHints() const {
         h = {{glyph::A, tr("hints.select_ok")}};
         if(HasBar()) h.push_back({glyph::X, tr("list.filters")});
     } else if(!view_.empty()) {
-        h = {{glyph::A, tr("hints.open")}, {glyph::X, tr("list.filters")}, {std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.jump")}};
+        h = {{glyph::A, tr("hints.open")}, {glyph::X, tr("list.filters")}};
+        if(static_cast<s32>(view_.size()) > kCols * kRows) h.push_back({std::string(glyph::ZL) + " " + glyph::ZR, tr("hints.jump")});
     }
     h.push_back({glyph::B, tr("hints.back")});
     return h;
@@ -214,7 +218,7 @@ void BrowseTab::Draw(Canvas &c) {
         if(l.state == State::NoSource)
             DrawMessage(c, trf("state.nosource_title", {TabName(source_)}), tr("state.nosource_text"), tr("state.open_settings"));
         else if(l.state == State::Error)
-            DrawMessage(c, tr("state.error_title"), ErrorText(l.error, l.error_text), tr("state.retry"));
+            DrawMessage(c, tr("state.error_title"), ErrorText(l.error, l.error_text), tr("state.retry"), true, tr("state.open_settings"), on_other_);
         else if(l.state == State::Ready && Narrowed())
             DrawMessage(c, tr("state.nomatch_title"), "", tr("state.clear_filters"), !bar_.Focused());
         else
@@ -251,7 +255,7 @@ void BrowseTab::Draw(Canvas &c) {
         else c.TextFit(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
         std::string first = e.is_directory ? tr("list.folder")
             : source_ == Source::Ports ? e.ported_from : e.genres.empty() ? "" : e.genres.front();
-        const std::string size = e.size ? pinx::app::HumanSize(e.size) : "";
+        const std::string size = e.size ? pinx::app::HumanSize(e.size, 10) : "";
         if(first.empty() && size.empty())
             for(const char ch : e.format) first += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         // A long genre is cut, never the size.

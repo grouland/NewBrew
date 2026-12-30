@@ -248,6 +248,7 @@ bool WebServer::Serve(Client &c) {
     c.in.clear();
     if(kept && c.left > 0) return true;
     const auto sink = std::move(c.sink);
+    c.born = Now();  // a long file took its time: the answer has its own
     Reply(c, sink->end(kept));
     return true;
 }

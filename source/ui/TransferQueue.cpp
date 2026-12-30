@@ -485,6 +485,7 @@ void TransferQueue::PollLive(Lane &lane) {
         case AState::Unfit:
             // It goes back to the line, to be saved first.
             archives_.ForgetStream(path);
+            if(t.cancel_requested) { Finish(lane, Transfer::State::Canceled); return; }  // it came with the answer
             t.live    = false;
             t.no_live = true;
             t.done = t.total = 0;

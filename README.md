@@ -81,7 +81,8 @@
 
 ### 🚀 Atualizar
 
-Em **Ajustes → Atualização**, aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> em **Baixar a versão**. Com a **Atualização automática** ligada, a versão nova já abre na próxima
+Quando há versão nova, a caneca fica quase vazia e aparece o botão **Atualizar** embaixo dela: toque nele ou aperte o analógico direito, e o
+download começa. Também dá para ir em **Ajustes → Atualização** e apertar <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> em **Baixar a versão**. Com a **Atualização automática** ligada, a versão nova já abre na próxima
 vez. **Versões beta** chegam antes, mas podem ter falhas. Lojas, fila e ajustes são mantidos.
 
 <p align="center">
@@ -92,7 +93,7 @@ vez. **Versões beta** chegam antes, mas podem ter falhas. Lojas, fila e ajustes
 
 | Tela | O que você encontra |
 |---|---|
-| ✨ **Descobrir** | Destaque, lançamentos e o que tem versão nova |
+| ✨ **Descobrir** | Destaque, os mais bem avaliados, lançamentos, fileiras por tipo (ação, corrida, quebra-cabeça e outros), com nota e ordem à escolha, e o que tem versão nova |
 | 🎮 **Jogos** | Os jogos das lojas que você cadastrar |
 | 🔄 **Portados** | Os ports das lojas que você cadastrar |
 | 👾 **Homebrews** | Programas e jogos da comunidade |

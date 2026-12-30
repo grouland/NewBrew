@@ -1,6 +1,7 @@
 #include <switch.h>
 
 #include <app/Erase.hpp>
+#include <app/Nro.hpp>
 #include <install/ArchiveInstaller.hpp>
 #include <install/NcmWrapper.hpp>
 #include <install/StreamInstallEngine.hpp>
@@ -464,6 +465,7 @@ ArchiveInstaller::State ArchiveInstaller::Homebrew(const Request &req) {
     File in(req.path, "rb");
     char magic[4] = {};
     if(!in.f || !in.ReadAt(0x10, magic, sizeof(magic)) || std::memcmp(magic, "NRO0", 4) != 0) return Fail("not a valid NRO", Problem::Format);
+    if(!pinx::app::WholeNro(req.path)) return Fail("the NRO is cut short", Problem::Damaged);
     std::fseek(in.f, 0, SEEK_END);
     const auto size = static_cast<std::uint64_t>(std::ftell(in.f));
     std::rewind(in.f);

@@ -406,7 +406,6 @@
         "done": "NewBrew atualizado para a versão {0}",
         "not_replaced": "Não foi possível trocar o app. A versão antiga continua.",
         "elsewhere": "A versão nova está em switch/NewBrew",
-        "ready_toast": "Atualização pronta: veja em Ajustes",
         "failed_toast": "A atualização falhou: veja em Ajustes",
         "exit_title": "Atualizar agora?",
         "exit_yes": "Atualizar",
@@ -414,8 +413,11 @@
         "auto_help": "Baixa a versão nova e troca o app na próxima abertura",
         "beta": "Versões beta",
         "beta_help": "Recebe também as versões de teste, que podem ter falhas",
-        "found_toast": "Há uma atualização: {0}. Veja em Ajustes",
-        "pending_toast": "Versão {0} pronta: reabra o app"
+        "found_title": "NewBrew {0} disponível",
+        "found_text": "Toque aqui ou aperte {0} para atualizar",
+        "ready_title": "NewBrew {0} pronto",
+        "ready_text": "Toque aqui ou aperte {0} para trocar",
+        "pending_text": "Entra na próxima abertura, ou agora com {0}"
     },
     "genre": {
         "game": "Jogo",
@@ -509,7 +511,7 @@
         "title_one": "Atualização disponível"
     },
     "webset": {
-        "text": "Use o NewBrew no navegador. Ligada, o console não dorme sozinho e a tela se apaga em 5 minutos.",
+        "text": "Ligada, o console não dorme sozinho e a tela se apaga em 5 minutos.",
         "on": "Conexão web",
         "on_help": "Abre uma página do NewBrew na sua rede, protegida por PIN",
         "used": "Em uso",
@@ -580,6 +582,7 @@
         "error_trying": "Ainda há testes terminando. Espere alguns segundos.",
         "error_tried": "Outro teste tomou o lugar deste.",
         "play_text": "O NewBrew fecha no console, e esta página só volta quando ele for aberto de novo.",
-        "reopen_now": "Reabrir agora"
+        "reopen_now": "Reabrir agora",
+        "themes_phone": "Vale para o console e telas grandes: no celular, as abas ficam sempre embaixo."
     }
 }

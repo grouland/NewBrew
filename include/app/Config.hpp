@@ -63,6 +63,7 @@ struct Config {
     std::map<std::string, std::string> ignored_updates;
 
     std::string discover;  // what Discover shows: "" = everything, "games", "ports", "homebrew"
+    std::string discover_order;  // of its rows, as in SortKey(); "" = the best rated first
 
     static Config Load();
     static bool   Exists();  // false before the first Save()

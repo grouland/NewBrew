@@ -28,7 +28,7 @@ class CoverStore {
         // The image itself, of a "title:" or of a "nro:"; "" without one. Reads the console: call from a worker.
         static std::string InstalledIcon(const std::string &url);
 
-        enum class Size : u8 { Thumb, Large, Blur, Screenshot };  // screenshots keep their proportions
+        enum class Size : u8 { Thumb, Large, Blur, Screenshot, Shot };  // screenshots keep their proportions; Shot is a small one
 
         CoverStore();
         ~CoverStore() { Stop(); }
@@ -37,6 +37,8 @@ class CoverStore {
         // call order is the loading priority.
         SDL_Texture *Get(const std::string &url, Size size);
         bool Failed(const std::string &url, Size size) const;
+        // It was tried and there is none so far: stays true while it is tried again.
+        bool Missed(const std::string &url, Size size) const;
         SDL_Texture *Ready(const std::string &url, Size size);  // only if it is here: asks for nothing
         // 0..1 in the first moments of a cover on screen.
         float Fade(const std::string &url, Size size) const;

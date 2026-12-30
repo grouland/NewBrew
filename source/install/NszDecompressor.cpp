@@ -162,7 +162,9 @@ bool DecompressNcz(const RangeReader &reader, std::uint64_t entry_offset, std::u
     NczBlockHeader blk_hdr{};
     bool have_blk_hdr = false;
     if(sections_end_off + sizeof(NczBlockHeader) <= entry_size) {
-        have_blk_hdr = ReadExact(blk_hdr_abs, sizeof(NczBlockHeader), &blk_hdr);
+        // Without an answer it is not known: taken for a single stream, it would start over.
+        if(!ReadExact(blk_hdr_abs, sizeof(NczBlockHeader), &blk_hdr)) return false;
+        have_blk_hdr = true;
     }
 
     const std::uint32_t kMaxBlocks =

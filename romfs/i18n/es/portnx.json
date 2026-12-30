@@ -406,7 +406,6 @@
         "done": "NewBrew actualizado a la versión {0}",
         "not_replaced": "No se pudo reemplazar la app. Sigue la versión antigua.",
         "elsewhere": "La versión nueva está en switch/NewBrew",
-        "ready_toast": "Actualización lista: mírala en Ajustes",
         "failed_toast": "La actualización falló: míralo en Ajustes",
         "exit_title": "¿Actualizar ahora?",
         "exit_yes": "Actualizar",
@@ -414,8 +413,11 @@
         "auto_help": "Descarga la versión nueva y la aplica al volver a abrir",
         "beta": "Versiones beta",
         "beta_help": "Recibe también las versiones de prueba, que pueden tener fallos",
-        "found_toast": "Hay una actualización: {0}. Mírala en Ajustes",
-        "pending_toast": "Versión {0} lista: vuelve a abrir la app"
+        "found_title": "NewBrew {0} disponible",
+        "found_text": "Toca aquí o pulsa {0} para actualizar",
+        "ready_title": "NewBrew {0} listo",
+        "ready_text": "Toca aquí o pulsa {0} para cambiar",
+        "pending_text": "Se abre la próxima vez, o ahora con {0}"
     },
     "genre": {
         "game": "Juego",
@@ -509,7 +511,7 @@
         "title_one": "Actualización disponible"
     },
     "webset": {
-        "text": "Usa NewBrew en el navegador. Activada, la consola no se suspende sola y la pantalla se apaga en 5 minutos.",
+        "text": "Activada, la consola no se suspende sola y la pantalla se apaga en 5 minutos.",
         "on": "Conexión web",
         "on_help": "Abre una página de NewBrew en tu red, protegida por PIN",
         "used": "En uso",
@@ -580,6 +582,7 @@
         "error_trying": "Aún hay pruebas terminando. Espera unos segundos.",
         "error_tried": "Otra prueba ocupó el lugar de esta.",
         "play_text": "NewBrew se cierra en la consola, y esta página solo vuelve cuando se abra de nuevo.",
-        "reopen_now": "Reabrir ahora"
+        "reopen_now": "Reabrir ahora",
+        "themes_phone": "Vale para la consola y pantallas grandes: en el móvil, las pestañas quedan siempre abajo."
     }
 }
