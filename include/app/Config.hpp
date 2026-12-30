@@ -30,16 +30,22 @@ inline constexpr const char *kHomebrewStore = "https://switch.cdn.fortheusers.or
 struct Config {
     std::vector<CatalogSource> games;   // "Games" catalogs
     std::vector<CatalogSource> ports;   // "Ports" catalogs
-    // "Homebrew" catalogs. The Homebrew App Store is the only store the app brings.
+    // "Homebrew" catalogs, including the default for configurations without this list.
     std::vector<CatalogSource> homebrew = {{"Homebrew App Store", kHomebrewStore}};
     std::string language;           // "" = system, "en-US", "pt-BR", "es"
 
     // Install options
     bool install_to_nand  = false;  // false = SD card (default)
+    bool several_connections = false;  // large files come on more than one, when that is faster
     bool delete_after_install = true;  // the downloaded file, once installed
 
     bool auto_update = false;  // a new version is downloaded and takes the place of this one
     bool beta_updates = false; // pre-releases count as new versions too
+
+    // The app in a browser of the local network. The key is what a browser keeps once the PIN
+    // was typed: a new PIN brings a new key, and all of them are out.
+    bool web = false;
+    std::string web_pin, web_key;
 
     bool side_menu = false;    // the tabs on the left, instead of on the top
 

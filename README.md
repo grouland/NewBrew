@@ -99,7 +99,7 @@ vez. **Versões beta** chegam antes, mas podem ter falhas. Lojas, fila e ajustes
 | 📚 **Instalados** | O que está no console e no cartão, para iniciar, desinstalar ou criar atalho |
 | 🔎 **Buscar** | Procura em todas as abas |
 | 📥 **Downloads** | O andamento, a fila e o espaço livre |
-| 🔧 **Ajustes** | Lojas, idioma, atualização e opções do app |
+| 🔧 **Ajustes** | Lojas, idioma, atualização, conexão web e opções do app |
 
 ## 🎮 Controles
 
@@ -113,10 +113,15 @@ vez. **Versões beta** chegam antes, mas podem ter falhas. Lojas, fila e ajustes
 
 👆 Tudo também funciona por toque, inclusive as dicas do rodapé.
 
+## 🌐 Usar pelo navegador
+
+Em **Ajustes → Conexão web**, ligue a chave e aponte a câmera do celular para o **QR Code**: a loja abre direto no navegador. No computador, digite o endereço e o **PIN** mostrados na tela.
+A página tem as mesmas telas do console: Descobrir, as lojas, os detalhes de cada título, Downloads, Instalados e Ajustes, onde também dá para enviar um `NewBrew.nro` novo. O celular ou computador precisa estar na mesma rede, com o NewBrew aberto. Funciona na dock e com a tela apagada, mas não com o console em espera (botão de energia). Vem desligada.
+
 ## 🛒 Cadastrar uma loja
 
-Já vem a **Homebrew App Store**, em Homebrews. As abas **Jogos** e **Portados** começam vazias: para enchê-las, basta o endereço de uma loja no
-formato do Tinfoil ou de um catálogo em JSON.
+Na primeira execução, o NewBrew vem com **Sakura Shop** em Jogos, **PortNX** em Portados e **Homebrew App Store** em Homebrews. As três lojas já estão ativas.
+Em **Ajustes → Lojas**, você pode desativá-las, removê-las ou cadastrar outras lojas no formato do Tinfoil ou de um catálogo em JSON.
 
 **1.** Em **Ajustes → Lojas**, escolha **Adicionar loja ou catálogo**.
 
@@ -277,8 +282,8 @@ make -j$(nproc)
 
 ## 📜 Aviso legal
 
-O NewBrew **não apoia a pirataria** e não hospeda jogos. As lojas são de terceiros, que respondem pelo que oferecem. A única que vem no app é a
-Homebrew App Store; cadastrar e usar qualquer outra é decisão e responsabilidade sua. O projeto não tem vínculo com a Nintendo.
+O NewBrew **não apoia a pirataria** e não hospeda jogos. As lojas pré-configuradas e as que você cadastrar são de terceiros, que respondem pelo que oferecem.
+Use apenas conteúdo que você tem direito de usar. O projeto não tem vínculo com a Nintendo.
 
 ## 🙏 Créditos e licença
 
@@ -289,6 +294,9 @@ imagens dela.
 
 O carregador dos atalhos vem do [nx-hbloader](https://github.com/switchbrew/nx-hbloader), por meio do
 [sphaira](https://github.com/ITotalJustice/sphaira) e do [OQB-updater](https://github.com/ohquebacan/OQB-updater).
+
+As notas do Metacritic vêm das citações da [Wikipédia em inglês](https://en.wikipedia.org/wiki/Category:Nintendo_Switch_games)
+([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). O projeto não tem vínculo com o Metacritic.
 
 Usa libnx, Plutonium, SDL2, mbedTLS, libcurl, nlohmann/json, zstd, zlib e libarchive.
 Licença [GNU GPL v3.0](LICENSE).

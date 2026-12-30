@@ -12,6 +12,7 @@
 #include <switch.h>
 
 #include <app/Config.hpp>
+#include <app/Nro.hpp>
 #include <download/FsGuard.hpp>
 #include <download/Integrity.hpp>
 #include <net/HttpClient.hpp>
@@ -28,7 +29,7 @@ constexpr char kTag[]     = "newbrew-v";
 constexpr char kAsset[]   = "NewBrew.nro";
 
 std::string g_self;            // "" when unknown
-bool        g_accepted = false, g_pending = false;
+bool        g_accepted = false, g_pending = false, g_uploaded = false;
 
 std::string NewFile()    { return Updater::Target() + ".new"; }
 std::string OldFile()    { return Updater::Target() + ".old"; }
@@ -48,9 +49,14 @@ bool Replace() {
         fs::rename(NewFile(), target, ec);
         std::error_code undo;
         if(ec && had) fs::rename(OldFile(), target, undo);
+        else if(g_uploaded && had) {
+            fs::remove(target + ".bak", undo);
+            fs::rename(OldFile(), target + ".bak", undo);
+        }
         else fs::remove(OldFile(), undo);
     }
-    std::ofstream(ResultFile(), std::ios::trunc) << (ec ? "failed" : "ok " APP_VERSION);
+    // What was sent may have the number of this one, which then says nothing.
+    std::ofstream(ResultFile(), std::ios::trunc) << (ec ? "failed" : g_uploaded && Updater::KnowsSelf() ? "ok web" : "ok " APP_VERSION);
     return !ec;
 }
 
@@ -304,6 +310,27 @@ std::string Updater::Target() { return g_self.empty() ? Config::Dir() + "/" + kA
 bool Updater::CanReplace() { return KnowsSelf() || FromTest(); }
 void Updater::Accept() { g_accepted = true; }
 
+std::string Updater::UploadFile() { return Target() + ".web"; }
+
+bool Updater::CheckUpload(const std::string &path, std::string &version) {
+    NroInfo info;
+    if(!WholeNro(path) || !ReadNro(path, info) || info.name != APP_TITLE) return false;
+    version = info.version;
+    return true;
+}
+
+bool Updater::AcceptUpload() {
+    std::error_code ec;
+    std::string version;
+    if(!CheckUpload(UploadFile(), version)) return false;
+    fs::remove(NewFile(), ec);  // one from GitHub: this is the one that was asked for
+    ec.clear();
+    fs::rename(UploadFile(), NewFile(), ec);
+    if(ec) return false;
+    g_uploaded = g_accepted = true;
+    return true;
+}
+
 void Updater::SetPending(bool on, const Snapshot &ready) {
     if(on == g_pending) return;
     g_pending = on;
@@ -340,6 +367,8 @@ void Updater::Finish() {
 std::string Updater::TakeResult(bool keep_part) {
     std::error_code ec;
     fs::remove(NewFile(), ec);
+    fs::remove(UploadFile(), ec);
+    fs::remove(UploadFile() + ".part", ec);
     if(!keep_part) fs::remove(NewFile() + ".part", ec);
     std::string what, from;
     {

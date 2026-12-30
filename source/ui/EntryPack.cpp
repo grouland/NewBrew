@@ -19,7 +19,7 @@ void Fields(E &e, Visitor &v) {
     v(e.name); v(e.url); v(e.icon_url); v(e.filename); v(e.format); v(e.version); v(e.sha256);
     v(e.storage_title); v(e.alternate_icon_url);
     v(e.description); v(e.notes); v(e.changes); v(e.publisher); v(e.region); v(e.genre); v(e.ported_from);
-    v(e.size); v(e.title_id); v(e.release_date);
+    v(e.size); v(e.title_id); v(e.release_date); v(e.score); v(e.score_platform);
     v(e.size_authoritative); v(e.is_installable); v(e.is_directory);
     v(e.name_from_filename); v(e.icon_is_fallback); v(e.genre_is_fallback);
     v(e.genres); v(e.key); v(e.hay); v(e.match_id); v(e.match_name); v(e.binary);

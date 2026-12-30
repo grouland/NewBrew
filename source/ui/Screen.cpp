@@ -9,6 +9,7 @@
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
+#include <ui/UpdateStore.hpp>
 #include <ui/TestInput.hpp>
 
 namespace pinx::ui {
@@ -35,7 +36,7 @@ void DrawPill(Canvas &c, const Box &b, const std::string &label, PillStyle style
     const bool on = style == PillStyle::On || focused;
     c.Glass(b.x, b.y, b.w, b.h, b.h / 2, on ? 1 : style == PillStyle::Action ? 0.35f : 0);
     if(focused) c.Focus(b.x, b.y, b.w, b.h, b.h / 2);
-    c.TextCenter(b.x + 20, b.y, b.w - 40, b.h, label, kSmall, on || style == PillStyle::Action ? kText : kText2);
+    c.TextCenter(b.x + 12, b.y, b.w - 24, b.h, label, kSmall, on || style == PillStyle::Action ? kText : kText2);
 }
 
 void DrawTile(Canvas &c, const Box &b, s32 radius, bool focused) {
@@ -101,6 +102,12 @@ void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 r
 void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text, bool light) {
     c.RoundRect(x + 8, y + 8, c.Width(text, kSmall) + 24, 40, 20, light ? kText : Color{13, 13, 15, 205});
     c.Text(x + 20, y + 9, text, kSmall, light ? kOnLight : kText);
+}
+
+void DrawScore(Canvas &c, const Box &cover, const Entry &e) {
+    if(e.score == 0) return;
+    const std::string text = "★ " + std::to_string(e.score);
+    DrawBadge(c, cover.x + cover.w - c.Width(text, kSmall) - 40, cover.y, text);
 }
 
 void Dialog::Ask(std::string title, std::string text, std::vector<std::string> options, std::function<void(s32)> answer) {
@@ -223,7 +230,9 @@ const char *SortKey(SortBy s) {
         case SortBy::Newest:   return "sort.newest";
         case SortBy::Oldest:   return "sort.oldest";
         case SortBy::Largest:  return "sort.largest";
-        default:               return "sort.smallest";
+        case SortBy::Smallest: return "sort.smallest";
+        case SortBy::BestRated: return "sort.best_rated";
+        default:               return "sort.worst_rated";
     }
 }
 
@@ -384,9 +393,10 @@ void FilterPanel::Draw(Canvas &c) {
     c.TextFit(1280, 1030, 592, hints, kSmall, kText2);
 }
 
-FilterPanel::Page OrderPage(SortBy now) {
+FilterPanel::Page OrderPage(SortBy now, bool rated) {
     FilterPanel::Page p{tr("list.order"), {}, true};
-    for(s32 i = 0; i < static_cast<s32>(SortBy::Count); ++i) p.options.push_back({tr(SortKey(static_cast<SortBy>(i))), -1, i == static_cast<s32>(now)});
+    const SortBy end = rated ? SortBy::Count : SortBy::BestRated;
+    for(s32 i = 0; i < static_cast<s32>(end); ++i) p.options.push_back({tr(SortKey(static_cast<SortBy>(i))), -1, i == static_cast<s32>(now)});
     return p;
 }
 
@@ -453,6 +463,97 @@ std::string NoticesText(const Transfer &t) {
         out += (out.empty() ? "" : "; ") + text;
     }
     return out;
+}
+
+Canvas::Color ToneColor(Said::Tone tone) {
+    using Tone = Said::Tone;
+    return tone == Tone::Good ? kOk : tone == Tone::Warn ? kWarn : tone == Tone::Bad ? kErr : kText2;
+}
+
+Said StatusOf(const Transfer &t) {
+    using Stage = Transfer::Stage;
+    const bool here = pinx::install::CanInstall(), stalled = t.stalled && t.Moving() && !t.cancel_requested;
+    const std::string status = t.cancel_requested ? tr("dl.canceling")
+        : t.stage == Stage::Verifying      ? tr("dl.verifying")
+        : t.stage == Stage::WaitingInstall ? tr("dl.waiting_install")
+        : t.stage == Stage::Unpacking      ? tr("dl.unpacking")
+        : t.stage == Stage::Cleaning       ? tr("dl.cleaning")
+        : t.install && !here && t.total > 0 && t.done >= t.total ? tr("dl.unpacking")
+        : stalled                          ? tr("dl.no_data")
+        : t.install || t.stage == Stage::Installing ? trf(here ? "dl.installing_to" : "dl.saving_to", {TargetName(t.to_nand)}) : t.live ? trf("dl.installing_to", {DestinationName(false)})
+        : tr("dl.downloading_to");
+    const std::string notices = NoticesText(t);
+    return {stalled || !notices.empty() ? Said::Tone::Warn : Said::Tone::Plain,
+            JoinDot({status, t.parts > 1 ? trf("dl.part", {std::to_string(t.part + 1), std::to_string(t.parts)}) : "", notices})};
+}
+
+Said DetailOf(const Transfer &t) {
+    const Entry &e = *t.entry;
+    if(t.state == Transfer::State::Canceled) return {Said::Tone::Plain, tr("dl.canceled")};
+    if(t.state == Transfer::State::Failed)
+        return {Said::Tone::Bad, JoinDot({ProblemText(t.problem), t.GoesOn() ? tr("problem.goes_on") : ProblemHelp(t.problem)})};
+    if(t.state != Transfer::State::Done) return {Said::Tone::Plain, JoinDot({KindName(e.source), e.size ? pinx::app::HumanSize(e.size) : ""})};
+    if(const std::string notices = NoticesText(t); !t.warning.empty() || !notices.empty())
+        return {Said::Tone::Warn, trf("dl.done_warning", {notices.empty() ? t.warning : notices})};
+    return {Said::Tone::Plain, JoinDot({KindName(e.source), t.Installed() ? trf("dl.installed_to", {t.where.empty() ? TargetName(t.to_nand) : "/" + t.where}) : tr("dl.saved_to")})};
+}
+
+std::vector<std::string> StepNames(const Transfer &t) {
+    using Step = Transfer::Step;
+    const auto name = [&](Step s) {
+        switch(s) {
+            case Step::Download: return tr("dl.step_download");
+            case Step::Extract:  return tr("dl.step_extract");
+            case Step::Install:  return tr("dl.step_install");
+            case Step::Clean:    return tr("dl.step_clean");
+            default: break;
+        }
+        if(t.live) return tr("dl.step_stream");
+        const std::string &f = t.entry->format;
+        return tr(!pinx::install::CanInstall() ? "dl.step_convert" : f == "nsz" || f == "xcz" ? "dl.step_stream_packed" : "dl.step_stream");
+    };
+    const auto steps = t.Steps();
+    std::vector<std::string> out;
+    for(const Step s : steps) out.push_back(name(s));
+    const bool saved = t.state == Transfer::State::Done ? !t.Installed() : steps.size() == 1 && !t.install && !t.live;  // a plain file
+    out.push_back(tr(saved ? "dl.step_saved" : "dl.step_installed"));
+    return out;
+}
+
+std::string PercentText(const Transfer &t) {
+    return trf(t.install || t.stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(t.Percent())});
+}
+
+std::string BusyText(const CatalogStore &catalog) {
+    const auto a = catalog.Now();
+    return JoinDot({a.stores > 1 ? trf("status.updating_n", {std::to_string(std::min(a.done + 1, a.total)), std::to_string(a.total)})
+                                 : trf(a.opening ? "status.opening" : "status.updating", {a.name}),
+                    a.bytes > 0 ? pinx::app::HumanSize(a.bytes) : ""});
+}
+
+Said TroubleText(const CatalogStore &catalog) {
+    using Error = CatalogStore::Error;
+    const auto troubles = catalog.Troubles();
+    if(troubles.empty()) return {};
+    const auto &[source, part] = troubles.front();
+    const bool kept = part->state == CatalogStore::State::Ready;
+    const Error error = kept ? part->stale : part->error;
+    const std::string why = tr(error == Error::NoHost ? "status.nohost" : error == Error::Login ? "status.login" : error == Error::Forbidden ? "status.forbidden"
+                             : error == Error::Invalid ? "status.invalid" : error == Error::Locked ? "status.locked" : error == Error::Page ? "status.page" : error == Error::Server ? "status.server" : "status.network");
+    const std::string name = catalog.CatalogName(source, part->catalog);
+    std::string text = kept ? trf("status.saved_list", {name, why, FormatDay(part->time)}) : trf("status.failed", {name, why});
+    if(troubles.size() > 1) text += " " + trf("status.more", {std::to_string(troubles.size() - 1)});
+    return {kept ? Said::Tone::Warn : Said::Tone::Bad, text};
+}
+
+std::string BadgeKey(const Services &sv, const Entry &e) {
+    if(e.is_directory) return "";
+    if(const TransferRef t = sv.queue->Find(e)) {
+        if(t->Pending()) return "queued";
+        if(t->state == Transfer::State::Done) return t->Installed() ? "installed" : "downloaded";
+    }
+    const auto here = sv.updates->Of(e);
+    return here == UpdateStore::Here::Outdated ? "update" : here == UpdateStore::Here::Installed ? "installed" : "";
 }
 
 std::string FormatDate(std::uint64_t d) {

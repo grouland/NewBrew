@@ -28,6 +28,29 @@ class DetailsTab : public Screen {
         EntryRef Ambient() const override { return entry_; }
         float AmbientLevel() const override { return 0.65f; }
 
+        // What is said of an item, and what can be done with it: also in a browser.
+        enum class Choice { Editions, Sources, Dlcs, Updates };
+        struct Row {
+            EntryRef owner, file;
+            std::vector<EntryRef> sources;
+        };
+        struct Action { std::string label; ButtonStyle style; enum { Queue, Update, SeeDownloads, None } what; };
+        static Action ActionFor(const Services &sv, const Entry &e);
+        static std::vector<Row> RowsOf(const EntryRef &entry, Choice kind, const Row *parent = nullptr);
+        static bool SameEditions(const Entry &e);  // its options are only the same file in several stores
+        // Label and value. |shown| is |e| with what is known about it from elsewhere.
+        static std::vector<std::pair<std::string, std::string>> Facts(const Services &sv, const Entry &e, const Entry &shown);
+        static Entry Present(const Entry &e, const DetailMetadataResult &found);
+        static std::vector<std::string> Shots(const DetailMetadataResult &found, bool &online);
+        static std::string ShotsFrom(const std::string &url, bool online);
+        static bool HasAddOns(const Entry &e);
+        static bool Loading(const Services &sv, Source s);
+        static bool ToNand(const Services &sv, const Entry &e);
+        static TransferRef TransferFor(const Services &sv, const Row &row);
+        // The two lines of a row: its name and state, and what sets it apart.
+        struct RowText { std::string name, right, info; bool locked; };
+        static RowText TextOf(const Services &sv, const Entry &e, const Row &row, Choice kind);
+
     private:
         static constexpr Box kBack{48, 112, 180, 56};
         static constexpr Box kGalleryButton{248, 112, 320, 56};
@@ -46,11 +69,6 @@ class DetailsTab : public Screen {
         static constexpr std::size_t kMaxScreenshots = 6;
 
         enum class Focus { Action, Dlcs, Updates };
-        enum class Choice { Editions, Sources, Dlcs, Updates };
-        struct Row {
-            EntryRef owner, file;
-            std::vector<EntryRef> sources;
-        };
         struct Picker {
             Choice kind;
             std::vector<Row> rows;
@@ -82,11 +100,10 @@ class DetailsTab : public Screen {
         bool      reading_ = false;
         s32       page_ = 0, pages_ = 1;
 
-        struct Action { std::string label; ButtonStyle style; enum { Queue, Update, SeeDownloads, None } what; };
-        Action GetAction() const;
+        Action GetAction() const { return ActionFor(sv_, *entry_); }
         void Act();
         void TurnPage(s32 d) { page_ = std::max(0, std::min(page_ + d, pages_ - 1)); }
-        bool ToNand() const;
+        bool ToNand() const { return ToNand(sv_, Target()); }
         const Entry &Target() const;
         const Entry &Presentation() const { return presentation_ ? *presentation_ : *entry_; }
         void RebuildPresentation();
@@ -96,24 +113,24 @@ class DetailsTab : public Screen {
         void MoveShot(s32 step);
         void DrawGallery(Canvas &c);
         void Queue(const EntryRef &e);
-        bool HasAddOns() const;
-        bool LoadingContent() const;
+        bool HasAddOns() const { return HasAddOns(*entry_); }
+        bool LoadingContent() const { return Loading(sv_, entry_->source); }
         std::string AddOnLabel(Focus button) const;
         void FixFocus();
         void ActivateFocus();
-        std::vector<Row> MakeRows(Choice kind, const Row *parent = nullptr) const;
+        std::vector<Row> MakeRows(Choice kind, const Row *parent = nullptr) const { return RowsOf(entry_, kind, parent); }
         void OpenPicker(Choice kind, const Row *parent = nullptr);
         void ClosePicker();
         void RefreshPickers();
         static void KeepInView(Picker &p);
-        TransferRef TransferFor(const Row &row) const;
+        TransferRef TransferFor(const Row &row) const { return TransferFor(sv_, row); }
         void MovePick(s32 d);
         void Choose();
         void DrawPicker(Canvas &c);
         std::string FullText() const;
         // What the store says is new or, without that, its notes; with the name of each.
         std::pair<const char *, const std::string &> Notes() const;
-        bool IsHere(const Entry &update) const;  // the console already has it, or a later one
+        static bool IsHere(const Services &sv, const Entry &e, const Entry &update);  // the console already has it, or a later one
 };
 
 }

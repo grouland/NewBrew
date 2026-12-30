@@ -63,7 +63,7 @@ net::StreamResult StreamRange(const std::string &url, std::uint64_t offset, std:
         nothing.success = true;
         return nothing;
     }
-    if(url.rfind("sdmc:/", 0) != 0) return net::HttpStreamRange(url, offset, size, write_fn, opts);
+    if(url.rfind("sdmc:/", 0) != 0) return net::HttpStreamParts(url, offset, size, write_fn, opts);
 
     net::StreamResult r;
     r.problem = Problem::Storage;

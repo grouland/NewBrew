@@ -240,29 +240,14 @@ void QueueTab::DrawLine(Canvas &c, s32 y, const Transfer &t, bool alive) {
     const float at = lines_[t.entry->url].To(static_cast<float>(t.Overall() * kW), done ? 4 : 10);
     c.Bar(kX, y, kW, 12, at / kW, alive && !done);
 
-    using Step = Transfer::Step;
-    const bool here = pinx::install::CanInstall();
-    const auto name = [&](Step s) {
-        switch(s) {
-            case Step::Download: return tr("dl.step_download");
-            case Step::Extract:  return tr("dl.step_extract");
-            case Step::Install:  return tr("dl.step_install");
-            case Step::Clean:    return tr("dl.step_clean");
-            default: break;
-        }
-        if(t.live) return tr("dl.step_stream");
-        const std::string &f = t.entry->format;
-        return tr(!here ? "dl.step_convert" : f == "nsz" || f == "xcz" ? "dl.step_stream_packed" : "dl.step_stream");
-    };
+    const auto names = StepNames(t);
+    const auto steps = t.Steps();
     s32 x = kX;
-    const std::string arrow = "\xE2\x86\x92";
-    for(const Step s : t.Steps()) {
-        const bool now = !done && s == t.Current();
-        x += c.Text(x, y + 20, name(s), kSmall, now ? kText : kText3) + 14;
-        x += c.Text(x, y + 20, arrow, kSmall, kText3) + 14;
+    for(std::size_t i = 0; i < names.size(); ++i) {
+        const bool last = i + 1 == names.size(), now = !last && !done && steps[i] == t.Current();
+        x += c.Text(x, y + 20, names[i], kSmall, last && done ? kOk : now ? kText : kText3) + 14;
+        if(!last) x += c.Text(x, y + 20, "\xE2\x86\x92", kSmall, kText3) + 14;
     }
-    const bool saved = done ? !t.Installed() : t.Steps().size() == 1 && !t.install && !t.live;  // a plain file
-    c.Text(x, y + 20, tr(saved ? "dl.step_saved" : "dl.step_installed"), kSmall, done ? kOk : kText3);
 }
 
 void QueueTab::DrawCard(Canvas &c, s32 i) {
@@ -288,20 +273,9 @@ void QueueTab::DrawCard(Canvas &c, s32 i) {
     if(on) c.TextSlide(288, b.y + 24, TextRight() - kTextX - 264, t.entry->name, kHead, kText);
     else c.TextFit(288, b.y + 24, TextRight() - kTextX - 264, t.entry->name, kHead, kText);
 
-    using Stage = Transfer::Stage;
     const bool stalled = t.stalled && t.Moving() && !t.cancel_requested;
-    const std::string status = t.cancel_requested ? tr("dl.canceling")
-        : t.stage == Stage::Verifying      ? tr("dl.verifying")
-        : t.stage == Stage::WaitingInstall ? tr("dl.waiting_install")
-        : t.stage == Stage::Unpacking      ? tr("dl.unpacking")
-        : t.stage == Stage::Cleaning       ? tr("dl.cleaning")
-        : t.install && !pinx::install::CanInstall() && t.total > 0 && t.done >= t.total ? tr("dl.unpacking")
-        : stalled                          ? tr("dl.no_data")
-        : t.install || t.stage == Stage::Installing ? trf(pinx::install::CanInstall() ? "dl.installing_to" : "dl.saving_to", {TargetName(t.to_nand)}) : t.live ? trf("dl.installing_to", {DestinationName(false)})
-        : tr("dl.downloading_to");
-    const std::string which = t.parts > 1 ? trf("dl.part", {std::to_string(t.part + 1), std::to_string(t.parts)}) : "";
-    const std::string notices = NoticesText(t);
-    c.TextFit(288, b.y + 74, TextRight() - kTextX - 264, JoinDot({status, which, notices}), kSmall, stalled || !notices.empty() ? kWarn : kText2);
+    const Said said = StatusOf(t);
+    c.TextFit(288, b.y + 74, TextRight() - kTextX - 264, said.text, kSmall, ToneColor(said.tone));
 
     const Box x = CancelBox(i);
     c.Glass(x.x, x.y, x.w, x.h, 14, on ? 1 : 0.35f);
@@ -322,25 +296,12 @@ void QueueTab::DrawRow(Canvas &c, const Transfer &t, const Box &b, s32 index) {
     DrawTile(c, b, 16, area_ == Area::Rows && index == row_);
     DrawCover(c, *sv_.covers, e, {60, b.y + 12, 64, 64}, 10);
 
-    std::string detail = JoinDot({KindName(e.source), e.size ? HumanSize(e.size) : ""}), right;
-    auto color = kText2;
-    if(t.state == TState::Waiting) right = trf("dl.position", {std::to_string(index + 1)});
-    else if(t.state == TState::Canceled) { detail = tr("dl.canceled"); right = tr("state.retry"); }
-    else if(t.state == TState::Failed) {
-        detail = JoinDot({ProblemText(t.problem), t.GoesOn() ? tr("problem.goes_on") : ProblemHelp(t.problem)});
-        color  = kErr;
-        right  = tr("state.retry");
-    } else {
-        right = e.size ? HumanSize(e.size) : "";
-        if(const std::string notices = NoticesText(t); !t.warning.empty() || !notices.empty()) {
-            detail = trf("dl.done_warning", {notices.empty() ? t.warning : notices});
-            color  = kWarn;
-        }
-        else detail = JoinDot({KindName(e.source), t.Installed() ? trf("dl.installed_to", {t.where.empty() ? TargetName(t.to_nand) : "/" + t.where}) : tr("dl.saved_to")});
-    }
+    const Said detail = DetailOf(t);
+    const std::string right = t.state == TState::Waiting ? trf("dl.position", {std::to_string(index + 1)})
+        : t.state == TState::Done ? (e.size ? HumanSize(e.size) : "") : tr("state.retry");
     const s32 text_w = TextRight() - c.Width(right, kSmall) - 32 - 148;
     c.TextFit(148, b.y + 4, text_w, e.name, kBody, kText);
-    c.TextFit(148, b.y + 46, text_w, detail, kSmall, color);
+    c.TextFit(148, b.y + 46, text_w, detail.text, kSmall, ToneColor(detail.tone));
     c.TextRight(TextRight(), b.y + 26, right, kSmall, kText2);
 }
 

@@ -83,6 +83,10 @@ std::string GameTdbCover(std::uint64_t id) {
 }
 
 std::string_view ReleaseRegion(const Entry &e);
+void SetScore(Entry &e, const pinx::catalog::CriticScore &score) {
+    e.score          = static_cast<std::uint8_t>(score.value);
+    e.score_platform = score.platform;
+}
 void FillFamily(Entry &e);
 
 EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const std::string &catalog) {
@@ -129,18 +133,21 @@ EntryRef MakeEntry(const pinx::catalog::CatalogItem &item, Source source, const 
             if(exact) e->icon_url = exact->icon;
             if(e->icon_url.empty() && base_meta) e->icon_url = base_meta->icon;
             if(e->icon_url.empty()) e->icon_url = pinx::catalog::GameCoverUrl(id);
-            e->icon_is_fallback = !e->icon_url.empty();
-            // The ID, which is not sent, lets CoverStore look elsewhere for a blocked icon.
-            if(e->icon_url.starts_with(pinx::catalog::kGameCoverCdn)) {
-                char tail[24];
-                std::snprintf(tail, sizeof(tail), "#%016llX", static_cast<unsigned long long>(base));
-                e->icon_url += tail;
-            }
+            e->icon_is_fallback = true;
             e->alternate_icon_url = GameTdbCover(base);
+        }
+        // The ID, which is not sent, lets CoverStore look elsewhere for an icon that does not
+        // come, also for one the store gave. Alone, there is only elsewhere.
+        if(e->icon_url.empty() || e->icon_url.starts_with("http")) {
+            char tail[24];
+            std::snprintf(tail, sizeof(tail), "#%016llX", static_cast<unsigned long long>(base));
+            e->icon_url = e->icon_url.substr(0, e->icon_url.find('#')) + tail;
         }
         if(e->name != original_name) e->storage_title = original_name;
         if(e->region.empty()) e->region = ReleaseRegion(*e);
+        FillScore(*e, base);
     }
+    if(source == Source::Ports) SetScore(*e, pinx::catalog::PortScoreOf(e->name));
     e->genres = SplitGenres(e->genre);
     e->key    = Fold(e->name);
     e->hay    = Fold(e->publisher + "\n" + e->genre + "\n" + e->ported_from);
@@ -185,6 +192,7 @@ EntryRef MergeGroup(const std::vector<EntryRef> &group) {
             if(((*m).*field).empty()) (*m).*field = (*o).*field;
         if(m->size == 0) m->size = o->size;
         if(m->release_date == 0) m->release_date = o->release_date;
+        if(m->score == 0) { m->score = o->score; m->score_platform = o->score_platform; }
     }
     if(changed) {
         m->genres = SplitGenres(m->genre);
@@ -453,6 +461,10 @@ bool SameItem(const Entry &a, const Entry &b) {
     }
     for(const auto &p : b.options) if(p->url == a.url) return true;
     return false;
+}
+
+void FillScore(Entry &e, std::uint64_t base_id) {
+    SetScore(e, pinx::catalog::CriticScoreOf(base_id));
 }
 
 EntryRef WithOption(const Entry &item, const Entry &option) {

@@ -5,7 +5,9 @@
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
 #include <install/NcmWrapper.hpp>
+#include <net/HttpClient.hpp>
 #include <ui/UpdateStore.hpp>
+#include <ui/WebPanel.hpp>
 
 namespace pinx::ui {
 
@@ -97,6 +99,11 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
         }
         out.push_back({Kind::Switch, tr("settings.delete_after"), tr("settings.delete_after_help"), "", cfg.delete_after_install,
                        [this] { sv_.config->delete_after_install = !sv_.config->delete_after_install; Save(); }});
+        out.push_back({Kind::Switch, tr("settings.several"), tr("settings.several_help"), "", cfg.several_connections, [this] {
+            sv_.config->several_connections = !sv_.config->several_connections;
+            pinx::net::SetSeveralConnections(sv_.config->several_connections);
+            Save();
+        }});
         // Only while there is something to undo.
         if(const std::size_t n = cfg.ignored_updates.size(); n > 0)
             out.push_back({Kind::Link, tr("settings.ignored"), tr("settings.ignored_help"), std::to_string(n), false, [this] {
@@ -113,6 +120,20 @@ std::vector<SettingsTab::Option> SettingsTab::Options() {
         // MainLayout sees the change and looks again.
         out.push_back({Kind::Switch, tr("update.beta"), tr("update.beta_help"), "", cfg.beta_updates,
                        [this] { sv_.config->beta_updates = !sv_.config->beta_updates; Save(); }});
+    } else if(section_ == Web) {
+        out.push_back({Kind::Switch, tr("webset.on"), tr("webset.on_help"), cfg.web && sv_.web->Used() ? tr("webset.used") : "", cfg.web, [this] {
+            sv_.config->web = !sv_.config->web;
+            sv_.web->Follow();
+            Save();
+        }});
+        if(cfg.web) out.push_back({Kind::Link, tr("webset.new_pin"), tr("webset.new_pin_help"), "", false, [this] {
+            sv_.web->NewPin();
+            sv_.web->Follow();
+            Save();
+            sv_.shell->Toast(tr("webset.new_pin_done"));
+        }});
+        // Without a network there is nothing to keep on, and it would light up again.
+        if(cfg.web && sv_.web->Reachable()) out.push_back({Kind::Button, tr("dl.screen_off"), "", "", false, [this] { sv_.shell->TurnScreenOff(); }});
     } else if(section_ == Language) {
         for(const auto &[lang, text] : {std::pair<std::string, std::string>{"pt-BR", "settings.lang_ptbr"}, {"en-US", "settings.lang_en"}, {"es", "settings.lang_es"}})
             out.push_back({Kind::Choice, tr(text), tr(text + "_help"), "", cfg.language == lang, [this, l = lang] { SetLanguage(l); }});
@@ -430,7 +451,7 @@ Hints SettingsTab::GetHints() const {
     } else if(OnUpdateButton()) {
         if(sv_.updater->Get().state != Updater::State::Checking) h.push_back({glyph::A, tr("hints.select_ok")});
     } else {
-        const bool toggle = section_ == Update || (section_ == Downloads && option_ == (CanChoose() ? 2 : 1));
+        const bool toggle = section_ == Update || (section_ == Web && option_ == 0) || (section_ == Downloads && option_ == (CanChoose() ? 2 : 1));
         if(section_ != Downloads || toggle || CanChoose())
             h.push_back({glyph::A, tr(toggle ? "hints.toggle" : section_ == Stores ? "hints.open" : "hints.select_ok")});
     }
@@ -469,7 +490,7 @@ void SettingsTab::Draw(Canvas &c) {
     if(list_) { DrawList(c); return; }
     static constexpr struct { const char *name; Icon icon; } kSections[SectionCount] = {
         {"settings.sec_stores", Icon::Library}, {"settings.sec_downloads", Icon::Downloads}, {"settings.sec_language", Icon::Settings},
-        {"settings.sec_themes", Icon::Themes}, {"settings.sec_update", Icon::Discover}, {"settings.sec_about", Icon::Logo}};
+        {"settings.sec_themes", Icon::Themes}, {"settings.sec_update", Icon::Discover}, {"settings.sec_web", Icon::Web}, {"settings.sec_about", Icon::Logo}};
     c.Text(48, 116, tr("nav.settings"), kTitle, kText);
     for(s32 i = 0; i < SectionCount; ++i) {
         const Box b = SectionBox(i);
@@ -488,19 +509,21 @@ void SettingsTab::Draw(Canvas &c) {
 void SettingsTab::DrawPanel(Canvas &c) {
     static constexpr const char *kTitles[SectionCount][2] = {
         {"settings.sec_stores", "settings.stores_text"}, {"settings.dest_title", "settings.dest_text"}, {"settings.sec_language", "settings.language_help"},
-        {"settings.sec_themes", "settings.themes_text"}, {"settings.sec_update", "update.text"}, {"settings.sec_about", "settings.about_text"}};
+        {"settings.sec_themes", "settings.themes_text"}, {"settings.sec_update", "update.text"}, {"settings.sec_web", "webset.text"}, {"settings.sec_about", "settings.about_text"}};
     const float t = motion::EaseOut(motion::Progress(panel_at_, 0.32));
     const Canvas::Layer slide(c, t, (1 - t) * 40, 0);
     c.TextFit(kPanelX, 196, PanelW(), tr(kTitles[section_][0]), kHead, kText);
     c.TextFit(kPanelX, 250, PanelW(), tr(kTitles[section_][1]), kSmall, kText2);
     if(section_ == Update) DrawUpdate(c, kUpdateY);
     if(section_ == About) { DrawAbout(c, 312); return; }
+    if(section_ == Web) DrawWeb(c, sv_.config->web ? kWebY : 460);
     if(section_ == Stores) c.TextWrap(kPanelX, 832, PanelW(), 4, tr("notice.short"), kSmall, kText2);
 
     const auto all = Options();
     for(s32 i = 0; i < static_cast<s32>(all.size()); ++i) {
         const Option &o = all[i];
         const Box b = OptionBox(i);
+        if(o.kind == Option::Kind::Button) { DrawButton(c, b, o.name, ButtonStyle::Secondary, inside_ && i == option_ && !ask_.Open()); continue; }
         DrawTile(c, b, 18, inside_ && i == option_ && !ask_.Open());
         s32 x = b.x + 32, right = b.x + b.w - 32;
         if(o.kind == Option::Kind::Choice) {
@@ -564,6 +587,32 @@ void SettingsTab::DrawUpdate(Canvas &c, s32 y) {
     c.TextWrap(kPanelX, y, PanelW(), static_cast<std::size_t>((Bottom() - y) / 37), Notes(u), kSmall, kText2);
 }
 
+// Where to go, and the code that takes a phone there already inside.
+void SettingsTab::DrawWeb(Canvas &c, s32 y) {
+    using State = WebPanel::View::State;
+    const auto &v = sv_.web->Get();
+    if(v.state == State::Off) { c.TextWrap(kPanelX, y, PanelW(), 4, tr("webset.off_text"), kSmall, kText2); return; }
+    if(v.state != State::On || !v.code) {
+        c.TextWrap(kPanelX, y, PanelW(), 3, tr(v.state == State::NoNetwork ? "webset.no_network" : "webset.starting"), kBody, v.state == State::NoNetwork ? kWarn : kText2);
+        return;
+    }
+    const Box b{kPanelX, y, PanelW(), 400};
+    DrawTile(c, b, 18, false);
+    // White all around: a camera needs it to find the corners.
+    constexpr s32 kDot = 10, kPaper = 376, kEdge = (kPaper - kDot * pinx::app::QrCode::kSide) / 2;
+    c.RoundRect(b.x + 12, b.y + 12, kPaper, kPaper, 12, {255, 255, 255, 255});
+    for(s32 row = 0; row < pinx::app::QrCode::kSide; ++row) for(s32 at = 0, end; at < pinx::app::QrCode::kSide; at = end + 1) {
+        for(end = at; end < pinx::app::QrCode::kSide && v.code->dark[row][end];) ++end;
+        if(end > at) c.Rect(b.x + 12 + kEdge + at * kDot, b.y + 12 + kEdge + row * kDot, (end - at) * kDot, kDot, {0, 0, 0, 255});
+    }
+    const s32 x = b.x + kPaper + 56, w = b.w - kPaper - 88;
+    c.TextFit(x, b.y + 24, w, tr("webset.address"), kSmall, kText2);
+    c.TextFit(x, b.y + 58, w, v.address, kTitle, kText);
+    c.TextFit(x, b.y + 136, w, tr("webset.pin"), kSmall, kText2);
+    c.TextFit(x, b.y + 168, DarkButton().x - x - 24, v.pin.substr(0, 3) + " " + v.pin.substr(3), kHuge, kText);
+    c.TextWrap(x, b.y + 262, w, 3, tr("webset.how"), kSmall, kText2);
+}
+
 void SettingsTab::DrawAbout(Canvas &c, s32 y) {
     const Box b{kPanelX, y, PanelW(), 400};
     DrawTile(c, b, 18, false);
@@ -574,6 +623,16 @@ void SettingsTab::DrawAbout(Canvas &c, s32 y) {
     c.TextFit(b.x + 40, b.y + 264, b.w - 80, tr("settings.about_license"), kSmall, kText2);
     c.TextFit(b.x + 40, b.y + 312, b.w - 80, "github.com/grouland/NewBrew", kSmall, kText2);
     c.TextWrap(kPanelX, b.y + b.h + 32, PanelW(), 4, tr("notice.text"), kSmall, kText2);
+}
+
+Said SettingsTab::StoreStatus(const Services &sv, Source s, const std::string &catalog) {
+    const auto *part = sv.catalog->Root(s, catalog);
+    if(!part) return {Said::Tone::Plain, tr("settings.disabled")};
+    if(part->state == CatalogStore::State::Loading) return {Said::Tone::Plain, tr("browse.loading")};
+    if(part->state == CatalogStore::State::Error) return {Said::Tone::Bad, ErrorText(part->error, part->error_text)};
+    const auto count = [](std::size_t n, const char *one, const char *many) { return n == 1 ? tr(one) : trf(many, {std::to_string(n)}); };
+    return {Said::Tone::Plain, JoinDot({count(part->files.size(), "list.count_one", "list.count"),
+                                        part->folders.empty() ? "" : count(part->folders.size(), "list.folder_one", "list.folders"), OneLine(part->message)})};
 }
 
 void SettingsTab::DrawList(Canvas &c) {
@@ -593,23 +652,8 @@ void SettingsTab::DrawList(Canvas &c) {
         c.TextFit(b.x + 504, b.y + 16, b.w - 784, id, kSmall, kText2);
         DrawPill(c, OptionsBox(r), std::string(glyph::Y) + "  " + tr("library.options"));
 
-        const auto *part = sv_.catalog->Root(s, id);
-        std::string status;
-        bool failed = false;
-        if(!part) status = tr("settings.disabled");
-        else if(part->state == CatalogStore::State::Loading) status = tr("browse.loading");
-        else if(part->state == CatalogStore::State::Error) {
-            status = ErrorText(part->error, part->error_text);
-            failed = true;
-        } else {
-            const auto count = [](std::size_t n, const char *one, const char *many) {
-                return n == 1 ? tr(one) : trf(many, {std::to_string(n)});
-            };
-            status = JoinDot({count(part->files.size(), "list.count_one", "list.count"),
-                              part->folders.empty() ? "" : count(part->folders.size(), "list.folder_one", "list.folders"),
-                              OneLine(part->message)});
-        }
-        c.TextFit(b.x + 32, b.y + 59, b.w - 312, status, kSmall, failed ? kErr : kText2);
+        const Said said = StoreStatus(sv_, s, id);
+        c.TextFit(b.x + 32, b.y + 59, b.w - 312, said.text, kSmall, ToneColor(said.tone));
     }
 }
 

@@ -21,6 +21,7 @@ enum class Tab : s32 { Discover = 0, Games, Ports, Homebrew, Library, Search, Do
 
 class LibraryStore;
 class UpdateStore;
+class WebPanel;
 
 // What a screen may ask from MainLayout. Screens do not know each other.
 class Shell {
@@ -49,6 +50,7 @@ struct Services {
     UpdateStore       *updates;
     pinx::app::Updater *updater;
     Shell             *shell;
+    WebPanel          *web = nullptr;
 };
 
 // Buttons already joined by MainLayout: the sticks arrive as the D-pad.
@@ -116,6 +118,7 @@ void DrawCover(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 
 void DrawCard(Canvas &c, CoverStore &covers, const Entry &e, const Box &b, s32 radius, bool focused);
 // A word on the corner of a cover at |x|, |y|. |light|: it asks for something to be done.
 void DrawBadge(Canvas &c, s32 x, s32 y, const std::string &text, bool light = false);
+void DrawScore(Canvas &c, const Box &cover, const Entry &e);  // of the critics, in the other corner; nothing without one
 // The blurred cover, asked only when the cover itself is already here.
 SDL_Texture *BlurOf(CoverStore &covers, const std::string &url);
 // Lifts and reveals the |i|-th block of something that opened at |start|.
@@ -166,8 +169,9 @@ struct Rail {
 // |q| at the start of a word: "acao" finds the genre "Ação", not "Simulação". Both folded.
 bool StartsWord(const std::string &hay, const std::string &q);
 
-// Order of a grid. Items without the sorted field always go last, in name order.
-enum class SortBy : s32 { NameAsc, NameDesc, Newest, Oldest, Largest, Smallest, Count };
+// Order of a grid. Items without the sorted field always go last. The same score, or none,
+// leaves the newest first; everything else that ties goes by name.
+enum class SortBy : s32 { NameAsc, NameDesc, Newest, Oldest, Largest, Smallest, BestRated, WorstRated, Count };
 const char *SortKey(SortBy s);
 
 // |entry| gives the Entry of an item of the list, and |date| a number that grows with time.
@@ -178,9 +182,11 @@ void SortGrid(std::vector<T> &list, SortBy by, EntryOf entry, DateOf date) {
         if(by == SortBy::NameAsc)  return x.key < y.key;
         if(by == SortBy::NameDesc) return x.key > y.key;
         const bool dates = by == SortBy::Newest || by == SortBy::Oldest;
-        const std::uint64_t m = dates ? date(a) : x.size, n = dates ? date(b) : y.size;
+        const bool rated = by == SortBy::BestRated || by == SortBy::WorstRated;
+        const std::uint64_t m = dates ? date(a) : rated ? x.score : x.size, n = dates ? date(b) : rated ? y.score : y.size;
         if((m == 0) != (n == 0)) return n == 0;
-        if(m != n) return by == SortBy::Newest || by == SortBy::Largest ? m > n : m < n;
+        if(m != n) return by == SortBy::Newest || by == SortBy::Largest || by == SortBy::BestRated ? m > n : m < n;
+        if(rated && date(a) != date(b)) return date(a) > date(b);
         return x.key < y.key;
     });
 }
@@ -262,7 +268,7 @@ class FilterPanel {
         void Reset();
 };
 
-FilterPanel::Page OrderPage(SortBy now);
+FilterPanel::Page OrderPage(SortBy now, bool rated = false);  // |rated|: also by the score of the critics
 
 std::string JoinDot(std::initializer_list<std::string> parts);  // skips empty ones
 std::string KindName(Source s);
@@ -272,6 +278,20 @@ std::string ErrorText(CatalogStore::Error error, const std::string &detail);
 std::string ProblemText(pinx::app::Problem problem);
 std::string ProblemHelp(pinx::app::Problem problem);
 std::string NoticesText(const Transfer &t);  // of an installation; "" when there are none
+// A line about something, and how it is to be read.
+struct Said {
+    enum class Tone { Plain, Good, Warn, Bad } tone = Tone::Plain;
+    std::string text;
+};
+Canvas::Color ToneColor(Said::Tone tone);
+Said StatusOf(const Transfer &t);            // of what is being done now, and where it goes
+Said DetailOf(const Transfer &t);            // of what waits or has ended
+std::vector<std::string> StepNames(const Transfer &t);  // what it goes through and, last, how it ends
+std::string PercentText(const Transfer &t);  // "Instalando 42%"
+std::string BusyText(const CatalogStore &catalog);     // what is being asked of the stores; only while Busy()
+Said        TroubleText(const CatalogStore &catalog);  // of the ones that did not answer; "" when all did
+// What an item of a store already is here: "queued", "installed", "downloaded", "update" or "".
+std::string BadgeKey(const Services &sv, const Entry &e);
 std::string Sentence(std::string text);      // with a capital at the start
 std::string FormatDate(std::uint64_t yyyymmdd);                 // "" when invalid
 std::string FormatDay(std::uint64_t seconds);                   // since 1970, in the time zone of the console

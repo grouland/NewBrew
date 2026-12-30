@@ -11,6 +11,7 @@
 
 #include <app/FolderLimit.hpp>
 #include <app/Nro.hpp>
+#include <catalog/IdTable.hpp>
 #include <catalog/IndexParser.hpp>
 #include <net/HttpClient.hpp>
 #include <ui/Motion.hpp>
@@ -23,7 +24,9 @@ constexpr std::uint64_t kMaxOnCard = 256ull * 1024 * 1024;
 constexpr std::size_t kMaxTextures = 72;           // about 24 MB of thumbnails
 constexpr std::size_t kMaxScreenshotTextures = 2;
 constexpr long        kMaxFile     = 16 * 1024 * 1024;
-constexpr std::uint32_t kRetryFrames = 60 * 30;
+constexpr std::uint32_t kRetryFrames = 60 * 5, kMaxRetryFrames = 60 * 60;  // twice as long each time
+// Where the icon of a game is, by its ID, and who fetches a public image for us.
+constexpr char kIconsById[] = "https://tinfoil.media/ti/", kImageProxy[] = "https://wsrv.nl/?url=", kNLib[] = "https://api.nlib.cc/nx/";
 constexpr s32 kBlurSide = 64, kScreenshotW = 1152, kScreenshotH = 648;
 
 pinx::app::FolderLimit g_limit(kDir, kMaxOnCard);
@@ -119,6 +122,13 @@ void Soften(std::vector<std::uint8_t> &rgba, s32 side) {
     }
 }
 
+// Without the user and the password.
+std::string HostOf(const std::string &url) {
+    const auto start = url.find("://");
+    const std::string host = start == std::string::npos ? url : url.substr(start + 3, url.find_first_of("/?#", start + 3) - start - 3);
+    return host.substr(host.rfind('@') + 1);
+}
+
 std::string KeyOf(const std::string &url, CoverStore::Size size) {
     return (size == CoverStore::Size::Screenshot ? "S" : size == CoverStore::Size::Large ? "L" : size == CoverStore::Size::Blur ? "B" : "T") + url;
 }
@@ -212,7 +222,10 @@ void CoverStore::EndFrame() {
                 SDL_SetTextureScaleMode(item.tex, SDL_ScaleModeLinear);
             }
         }
-        if(!item.tex) item.retry = frame_ + kRetryFrames;
+        if(!item.tex) {
+            item.retry = frame_ + std::min(kMaxRetryFrames, kRetryFrames << std::min<std::uint32_t>(item.tries, 4));
+            ++item.tries;
+        }
         if(item.used == 0) item.used = frame_;
     }
 
@@ -281,43 +294,69 @@ void CoverStore::Run() {
     }
 }
 
+std::string CoverStore::InstalledIcon(const std::string &url) {
+    if(url.starts_with("nro:")) return pinx::app::ReadNroIcon(url.substr(4));
+    if(!url.starts_with("title:")) return "";
+    // Of an installed game: the console already keeps it.
+    const auto data = std::make_unique<NsApplicationControlData>();
+    u64 size = 0;
+    const Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, std::strtoull(url.c_str() + 6, nullptr, 16), data.get(), sizeof(*data), &size);
+    if(R_FAILED(rc) || size <= sizeof(data->nacp)) return "";
+    return std::string(reinterpret_cast<const char *>(data->icon), std::min<std::size_t>(size - sizeof(data->nacp), sizeof(data->icon)));
+}
+
 bool CoverStore::Load(const Request &r, Decoded &out) {
-    if(r.url.rfind("title:", 0) == 0) {
-        // Icon of an installed game: the console already keeps it.
-        const auto data = std::make_unique<NsApplicationControlData>();
-        u64 size = 0;
-        const Result rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, std::strtoull(r.url.c_str() + 6, nullptr, 16), data.get(), sizeof(*data), &size);
-        if(R_FAILED(rc) || size <= sizeof(data->nacp)) return false;
-        const std::size_t n = std::min<std::size_t>(size - sizeof(data->nacp), sizeof(data->icon));
-        return Decode(std::string(reinterpret_cast<const char *>(data->icon), n), r.size, out.w, out.h, out.rgba);
-    }
+    if(r.url.starts_with("title:") || r.url.starts_with("nro:")) return Decode(InstalledIcon(r.url), r.size, out.w, out.h, out.rgba);
 
-    if(r.url.starts_with("nro:")) return Decode(pinx::app::ReadNroIcon(r.url.substr(4)), r.size, out.w, out.h, out.rgba);
-
-    // After "#" comes the title ID of an icon of the eShop. Many consoles block the servers
-    // of Nintendo on purpose: then the same icon comes from NLib.
-    const bool        cdn  = r.url.starts_with(pinx::catalog::kGameCoverCdn);
-    const std::size_t mark = cdn ? r.url.find('#') : std::string::npos;
+    // After "#" comes the title ID of a game. Many consoles block the servers of Nintendo on
+    // purpose, and any other may be away: then the same icon comes from elsewhere.
+    const std::size_t at   = r.url.rfind('#');
+    const std::size_t mark = at != std::string::npos && pinx::catalog::ReadId(std::string_view(r.url).substr(at + 1)) != 0 ? at : std::string::npos;
     const std::string url  = r.url.substr(0, mark), path = CachePath(url);
-    if(Decode(ReadFile(path), r.size, out.w, out.h, out.rgba)) return true;
-    if(mark == std::string::npos) return Fetch(url, path, r, out);
-    bool silent = false;
-    if(!cdn_down_.load() && Fetch(url, path, r, out, &silent)) return true;
-    if(stop_.load() || !Fetch("https://api.nlib.cc/nx/" + r.url.substr(mark + 1) + "/icon/512/512", path, r, out)) return false;
-    // The rest of the internet answers: it is that server, and not the network, that is away.
-    if(silent) cdn_down_.store(true);
-    return true;
+    // What comes from elsewhere is kept by the ID: a store may give many games one address.
+    const std::string by_id = mark == std::string::npos ? "" : CachePath(r.url.substr(mark));
+    if(!url.empty() && Decode(ReadFile(path), r.size, out.w, out.h, out.rgba)) return true;
+    if(!by_id.empty() && Decode(ReadFile(by_id), r.size, out.w, out.h, out.rgba)) return true;
+    std::vector<std::string> from;
+    if(!url.empty()) from.push_back(url);
+    if(mark != std::string::npos) {
+        const std::string id = r.url.substr(mark + 1), cdn = pinx::catalog::GameCoverUrl(std::strtoull(id.c_str(), nullptr, 16));
+        if(!cdn.empty() && cdn != url) from.push_back(cdn);
+        from.push_back(kIconsById + id + "/512/512/");
+        if(!cdn.empty()) from.push_back(kImageProxy + cdn + "&w=512&h=512&output=jpg");
+        from.push_back(kNLib + id + "/icon/512/512");
+    }
+    // Those that did not answer go last, in case it was the network.
+    std::stable_partition(from.begin(), from.end(), [this](const std::string &u) { return !Away(u); });
+    std::vector<std::string> silent;
+    for(const auto &u : from) {
+        if(stop_.load()) return false;
+        bool none = false;
+        if(Fetch(u, u == url ? path : by_id, r, out, &none)) {
+            // The rest of the internet answers: it is those servers, and not the network.
+            std::lock_guard<std::mutex> lk(log_mtx_);
+            away_.erase(HostOf(u));
+            for(const auto &s : silent) away_.insert(HostOf(s));
+            return true;
+        }
+        if(none) silent.push_back(u);
+    }
+    return false;
+}
+
+bool CoverStore::Away(const std::string &url) {
+    std::lock_guard<std::mutex> lk(log_mtx_);
+    return away_.count(HostOf(url)) > 0;
 }
 
 // Why covers are missing, once per server: on the console there is no other way to know.
 void CoverStore::Log(const std::string &url, const std::string &error) {
-    const auto start = url.find("://");
-    const auto host  = start == std::string::npos ? url : url.substr(start + 3, url.find('/', start + 3) - start - 3);
+    const std::string host = HostOf(url);
     std::lock_guard<std::mutex> lk(log_mtx_);
     const bool first = logged_.empty();
     if(!logged_.insert(host).second) return;
     if(FILE *f = std::fopen("sdmc:/switch/NewBrew/covers.log", first ? "wb" : "ab")) {
-        std::fprintf(f, "%s: %s\n", host.substr(host.rfind('@') + 1).c_str(), error.c_str());
+        std::fprintf(f, "%s: %s\n", host.c_str(), error.c_str());
         std::fclose(f);
     }
 }
@@ -325,7 +364,7 @@ void CoverStore::Log(const std::string &url, const std::string &error) {
 bool CoverStore::Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out, bool *silent) {
     pinx::net::HttpOptions opts;
     opts.verify_tls         = r.size == Size::Screenshot || url.starts_with(pinx::catalog::kGameCoverCdn) ||
-                              url.starts_with("https://api.nlib.cc/nx/") ||
+                              url.starts_with(kIconsById) || url.starts_with(kImageProxy) || url.starts_with(kNLib) ||
                               url.starts_with("https://art.gametdb.com/switch/") ||
                               url.starts_with("https://raw.githubusercontent.com/Langegen/switch-game-collection/");
     opts.body_limit         = kMaxFile;

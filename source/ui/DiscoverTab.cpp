@@ -18,6 +18,7 @@ namespace {
 bool ByDate(const EntryRef &a, const EntryRef &b) {
     return a->release_date != b->release_date ? a->release_date > b->release_date : a->key < b->key;
 }
+bool ByScore(const EntryRef &a, const EntryRef &b) { return a->score != b->score ? a->score > b->score : ByDate(a, b); }
 
 // Names with at least |min| items, the most frequent first.
 std::vector<std::string> Frequent(const std::map<std::string, std::size_t> &counts, std::size_t min, std::size_t max) {
@@ -29,6 +30,52 @@ std::vector<std::string> Frequent(const std::map<std::string, std::size_t> &coun
     return out;
 }
 
+}
+
+Showcase::Showcase(std::array<std::vector<EntryRef>, kSourceCount> pool) {
+    // Highlights: the best rated of each tab, alternating the tabs. Only without enough of them,
+    // the others: complete entries first, then the newest.
+    std::vector<EntryRef> all;
+    for(auto &v : pool) {
+        all.insert(all.end(), v.begin(), v.end());
+        std::stable_sort(v.begin(), v.end(), [](const EntryRef &a, const EntryRef &b) {
+            const bool x = !a->icon_url.empty() && !a->description.empty(), y = !b->icon_url.empty() && !b->description.empty();
+            return a->score != b->score ? a->score > b->score : x != y ? x : a->release_date > b->release_date;
+        });
+    }
+    for(const bool rated : {true, false})
+        for(std::size_t i = 0; highlights.size() < kHighlights && std::any_of(pool.begin(), pool.end(), [i](const auto &v) { return i < v.size(); }); ++i)
+            for(const auto &v : pool)
+                if(i < v.size() && (v[i]->score > 0) == rated && highlights.size() < kHighlights) highlights.push_back(v[i]);
+
+    const auto put = [&](std::string key, std::string arg, std::vector<EntryRef> items) {
+        const s32 total = static_cast<s32>(items.size());
+        if(items.size() > kRowItems) items.resize(kRowItems);
+        rows.push_back({std::move(key), std::move(arg), std::move(items), total});
+    };
+    const auto add = [&](std::string key, std::string arg, auto order, auto keep) {
+        std::vector<EntryRef> items;
+        std::copy_if(all.begin(), all.end(), std::back_inserter(items), keep);
+        if(items.size() < kMinItems || rows.size() >= kMaxRows) return;
+        std::stable_sort(items.begin(), items.end(), order);
+        put(std::move(key), std::move(arg), std::move(items));
+    };
+
+    add("discover.best", "", ByScore, [](const EntryRef &e) { return e->score != 0; });
+    add("discover.recent", "", ByDate, [](const EntryRef &e) { return e->release_date != 0; });
+    std::map<std::string, std::size_t> origins, genres;
+    for(const auto &e : all) {
+        if(e->source == Source::Ports) ++origins[e->ported_from];
+        for(const auto &g : e->genres) ++genres[g];
+    }
+    for(const auto &o : Frequent(origins, kMinItems, 2))
+        add("discover.from", o, ByScore, [&](const EntryRef &e) { return e->source == Source::Ports && e->ported_from == o; });
+    for(const auto &g : Frequent(genres, kMinItems, 3))
+        add("", g, ByScore, [&](const EntryRef &e) { return std::find(e->genres.begin(), e->genres.end(), g) != e->genres.end(); });
+    if(rows.empty() && !all.empty()) {
+        std::stable_sort(all.begin(), all.end(), [](const EntryRef &a, const EntryRef &b) { return a->key < b->key; });
+        put("discover.catalog", "", std::move(all));
+    }
 }
 
 void DiscoverTab::Tick() {
@@ -139,56 +186,15 @@ void DiscoverTab::Rebuild() {
     highlights_.clear();
     rails_.clear();
 
-    // Highlights: newest first, complete entries first, alternating the tabs.
-    std::array<std::vector<EntryRef>, kSourceCount> pool;
-    std::vector<EntryRef> all;
-    for(const Source s : kSources) {
-        if(!Shows(s)) continue;
-        auto &v = pool[static_cast<std::size_t>(s)];
-        v = sv_.catalog->AllFiles(s);
-        all.insert(all.end(), v.begin(), v.end());
-        std::stable_sort(v.begin(), v.end(), [](const EntryRef &a, const EntryRef &b) {
-            const bool x = !a->icon_url.empty() && !a->description.empty(), y = !b->icon_url.empty() && !b->description.empty();
-            return x != y ? x : a->release_date > b->release_date;
-        });
-    }
-    for(std::size_t i = 0; highlights_.size() < kHighlights && std::any_of(pool.begin(), pool.end(), [i](const auto &v) { return i < v.size(); }); ++i)
-        for(const auto &v : pool)
-            if(i < v.size() && highlights_.size() < kHighlights) highlights_.push_back(v[i]);
-
-    auto add = [&](std::string title, std::vector<EntryRef> items) {
-        if(items.size() < kMinItems || rails_.size() >= kMaxRails) return;
-        std::stable_sort(items.begin(), items.end(), ByDate);
+    std::array<std::vector<EntryRef>, kSourceCount> lists;
+    for(const Source s : kSources) if(Shows(s)) lists[static_cast<std::size_t>(s)] = sv_.catalog->AllFiles(s);
+    Showcase show(std::move(lists));
+    highlights_ = std::move(show.highlights);
+    for(auto &row : show.rows) {
         Rail r;
-        r.total = static_cast<s32>(items.size());
-        if(items.size() > kRailItems) items.resize(kRailItems);
-        r.title = std::move(title);
-        r.items = std::move(items);
-        rails_.push_back(std::move(r));
-    };
-    auto pick = [&](auto keep) {
-        std::vector<EntryRef> v;
-        std::copy_if(all.begin(), all.end(), std::back_inserter(v), keep);
-        return v;
-    };
-
-    add(tr("discover.recent"), pick([](const EntryRef &e) { return e->release_date != 0; }));
-    std::map<std::string, std::size_t> origins, genres;
-    for(const auto &e : all) {
-        if(e->source == Source::Ports) ++origins[e->ported_from];
-        for(const auto &g : e->genres) ++genres[g];
-    }
-    for(const auto &o : Frequent(origins, kMinItems, 2))
-        add(trf("discover.from", {o}), pick([&](const EntryRef &e) { return e->source == Source::Ports && e->ported_from == o; }));
-    for(const auto &g : Frequent(genres, kMinItems, 3))
-        add(g, pick([&](const EntryRef &e) { return std::find(e->genres.begin(), e->genres.end(), g) != e->genres.end(); }));
-    if(rails_.empty() && !all.empty()) {
-        std::stable_sort(all.begin(), all.end(), [](const EntryRef &a, const EntryRef &b) { return a->key < b->key; });
-        Rail r;
-        r.title = tr("discover.catalog");
-        r.items = all;
-        r.total = static_cast<s32>(all.size());
-        if(r.items.size() > kRailItems) r.items.resize(kRailItems);
+        r.title = row.key.empty() ? row.arg : trf(row.key, {row.arg});
+        r.items = std::move(row.items);
+        r.total = row.total;
         rails_.push_back(std::move(r));
     }
 

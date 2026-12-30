@@ -8,6 +8,20 @@
 
 namespace pinx::ui {
 
+// What Discover shows of the lists of items it gets, one for each tab.
+struct Showcase {
+    struct Row {
+        std::string key, arg;         // of the text of its title; without a key, |arg| is the title
+        std::vector<EntryRef> items;  // the first ones
+        s32 total = 0;
+    };
+    static constexpr std::size_t kHighlights = 5, kMaxRows = 7, kMinItems = 4, kRowItems = 24;
+    std::vector<EntryRef> highlights;
+    std::vector<Row>      rows;
+
+    explicit Showcase(std::array<std::vector<EntryRef>, kSourceCount> lists);
+};
+
 // Opening screen: a highlight, its short list, and rows built from what the
 // catalogs really contain. When something installed has a newer version, that is the
 // first highlight, with the button that updates everything.
@@ -28,7 +42,7 @@ class DiscoverTab : public Screen {
         float AmbientLevel() const override { return stay_top_ ? 0.65f : 0.5f; }
 
     private:
-        static constexpr std::size_t kHighlights = 5, kMaxRails = 6, kMinItems = 4, kRailItems = 24;
+        static constexpr std::size_t kHighlights = Showcase::kHighlights;
         // The highlight takes the height that the page has to spare.
         static s32 PanelH()    { return theme::Bottom() - 496; }
         static Box PanelBox()  { return {48, 120, theme::Right() - 488, PanelH()}; }

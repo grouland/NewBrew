@@ -100,13 +100,18 @@ void DetailsTab::Close() {
 
 void DetailsTab::RebuildPresentation() {
     if(!metadata_) return;
+    presentation_ = Present(*entry_, *metadata_);
+    if(!gallery_) UpdateScreenshots();
+}
+
+Entry DetailsTab::Present(const Entry &e, const DetailMetadataResult &found) {
     using pinx::catalog::GameMetadata;
-    Entry view = *entry_;
+    Entry view = e;
     const auto preferred = [&](std::string GameMetadata::*field) -> const std::string & {
-        const auto &online = metadata_->online.*field;
-        return online.empty() ? metadata_->offline.*field : online;
+        const auto &online = found.online.*field;
+        return online.empty() ? found.offline.*field : online;
     };
-    const auto &name = metadata_->online.name;
+    const auto &name = found.online.name;
     if(view.name_from_filename && (view.title_id & 0x1fff) == 0 && !name.empty()) view.name = name;
     const auto &genre = preferred(&GameMetadata::genre);
     if((view.genre.empty() || view.genre_is_fallback) && !genre.empty()) view.genre = genre;
@@ -117,22 +122,26 @@ void DetailsTab::RebuildPresentation() {
         if(!view.icon_url.empty()) view.alternate_icon_url = view.icon_url;
         view.icon_url = icon;
     }
-    presentation_ = std::move(view);
-    if(!gallery_) UpdateScreenshots();
+    return view;
+}
+
+std::vector<std::string> DetailsTab::Shots(const DetailMetadataResult &found, bool &online) {
+    online = !found.online.screenshots.empty();
+    const auto &images = online ? found.online.screenshots : found.offline.screenshots;
+    if(!images.empty()) return {images.begin(), images.begin() + std::min(images.size(), kMaxScreenshots)};
+    online = !found.online.banner.empty();
+    const auto &banner = online ? found.online.banner : found.offline.banner;
+    return banner.empty() ? std::vector<std::string>{} : std::vector<std::string>{banner};
+}
+
+std::string DetailsTab::ShotsFrom(const std::string &url, bool online) {
+    const char *source = online ? "NLib" : url.starts_with("https://img-eshop.cdn.nintendo.net/") ? "Nintendo eShop" : nullptr;
+    return source ? trf("details.screenshot_source", {source}) : "";
 }
 
 void DetailsTab::UpdateScreenshots() {
     screenshots_.clear();
-    if(!metadata_) return;
-    screenshots_online_ = !metadata_->online.screenshots.empty();
-    const auto &images = screenshots_online_ ? metadata_->online.screenshots : metadata_->offline.screenshots;
-    if(!images.empty()) {
-        screenshots_.assign(images.begin(), images.begin() + std::min(images.size(), kMaxScreenshots));
-        return;
-    }
-    screenshots_online_ = !metadata_->online.banner.empty();
-    const auto &banner = screenshots_online_ ? metadata_->online.banner : metadata_->offline.banner;
-    if(!banner.empty()) screenshots_.push_back(banner);
+    if(metadata_) screenshots_ = Shots(*metadata_, screenshots_online_);
 }
 
 void DetailsTab::OpenGallery() {
@@ -150,7 +159,7 @@ void DetailsTab::MoveShot(s32 step) {
     shot_ = std::clamp(shot_ + step, 0, static_cast<s32>(screenshots_.size()) - 1);
 }
 
-bool DetailsTab::ToNand() const { return Target().is_installable && sv_.config->install_to_nand && pinx::install::CanInstall(); }
+bool DetailsTab::ToNand(const Services &sv, const Entry &e) { return e.is_installable && sv.config->install_to_nand && pinx::install::CanInstall(); }
 
 const Entry &DetailsTab::Target() const {
     if(!pickers_.empty()) {
@@ -178,19 +187,18 @@ void DetailsTab::Tick() {
     space_ = ReadSpace(ToNand());
 }
 
-DetailsTab::Action DetailsTab::GetAction() const {
-    if(entry_->url.empty() && std::none_of(entry_->options.begin(), entry_->options.end(), [](const EntryRef &o) { return !o->url.empty(); }))
+DetailsTab::Action DetailsTab::ActionFor(const Services &sv, const Entry &e) {
+    if(e.url.empty() && std::none_of(e.options.begin(), e.options.end(), [](const EntryRef &o) { return !o->url.empty(); }))
         return {tr("details.game_unavailable"), ButtonStyle::Disabled, Action::None};
-    const TransferRef t = sv_.queue->Find(*entry_);
+    const TransferRef t = sv.queue->Find(e);
     if(t) switch(t->state) {
         case Transfer::State::Waiting:
             return {tr("details.see_queue"), ButtonStyle::Secondary, Action::SeeDownloads};
         case Transfer::State::Active:
-            return {trf(t->install || t->stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(t->Percent())}),
-                    ButtonStyle::Secondary, Action::SeeDownloads};
+            return {PercentText(*t), ButtonStyle::Secondary, Action::SeeDownloads};
         case Transfer::State::Done:
-            for(const auto &o : entry_->options) {
-                const TransferRef other = sv_.queue->Find(o->url);
+            for(const auto &o : e.options) {
+                const TransferRef other = sv.queue->Find(o->url);
                 if(!o->url.empty() && !Locked(other))
                     return {tr("details.other_catalog"), ButtonStyle::Secondary, Action::Queue};
             }
@@ -199,15 +207,14 @@ DetailsTab::Action DetailsTab::GetAction() const {
             return {tr("state.retry"), ButtonStyle::Primary, Action::Queue};
         default: break;
     }
-    if(const auto *u = sv_.updates->For(*entry_)) {
-        const TransferRef now = sv_.queue->Find(u->item->url);
+    if(const auto *u = sv.updates->For(e)) {
+        const TransferRef now = sv.queue->Find(u->item->url);
         if(!now || !now->Pending()) return {trf("details.update_to", {u->to}), ButtonStyle::Primary, Action::Update};
         if(now->state == Transfer::State::Waiting) return {tr("details.see_queue"), ButtonStyle::Secondary, Action::SeeDownloads};
-        return {trf(now->install || now->stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(now->Percent())}),
-                ButtonStyle::Secondary, Action::SeeDownloads};
+        return {PercentText(*now), ButtonStyle::Secondary, Action::SeeDownloads};
     }
-    if(sv_.updates->Installed(*entry_)) return {tr("details.again"), ButtonStyle::Secondary, Action::Queue};
-    return {tr(entry_->is_installable ? "details.install" : "details.download"), ButtonStyle::Primary, Action::Queue};
+    if(sv.updates->Installed(e)) return {tr("details.again"), ButtonStyle::Secondary, Action::Queue};
+    return {tr(e.is_installable ? "details.install" : "details.download"), ButtonStyle::Primary, Action::Queue};
 }
 
 void DetailsTab::Act() {
@@ -217,8 +224,7 @@ void DetailsTab::Act() {
             if(options.empty()) Queue(entry_);
             else if(options.size() == 1) Queue(WithOption(*entry_, *options.front()));
             else {
-                const bool same = std::all_of(options.begin() + 1, options.end(), [&](const EntryRef &o) { return SameEdition(*o, *options.front()); });
-                OpenPicker(same ? Choice::Sources : Choice::Editions);
+                OpenPicker(SameEditions(*entry_) ? Choice::Sources : Choice::Editions);
             }
             break;
         }
@@ -226,6 +232,10 @@ void DetailsTab::Act() {
         case Action::SeeDownloads: sv_.shell->GoTo(Tab::Downloads); break;
         default: break;
     }
+}
+
+bool DetailsTab::SameEditions(const Entry &e) {
+    return std::all_of(e.options.begin(), e.options.end(), [&](const EntryRef &o) { return SameEdition(*o, *e.options.front()); });
 }
 
 void DetailsTab::Queue(const EntryRef &e) {
@@ -238,20 +248,20 @@ std::pair<const char *, const std::string &> DetailsTab::Notes() const {
                                    : std::pair<const char *, const std::string &>{"details.changes", entry_->changes};
 }
 
-bool DetailsTab::IsHere(const Entry &update) const {
-    const Title *title = sv_.updates->Installed(*entry_);
+bool DetailsTab::IsHere(const Services &sv, const Entry &e, const Entry &update) {
+    const Title *title = sv.updates->Installed(e);
     const auto number = pinx::app::PackageNumber(Unescape(update.filename), update.version);
     return title && title->number && number && *number > 0 && *number <= *title->number;
 }
 
-bool DetailsTab::HasAddOns() const {
-    return entry_->is_installable || !entry_->dlcs.empty() || !entry_->updates.empty() ||
-           std::any_of(entry_->options.begin(), entry_->options.end(), [](const EntryRef &o) { return o->is_installable; });
+bool DetailsTab::HasAddOns(const Entry &e) {
+    return e.is_installable || !e.dlcs.empty() || !e.updates.empty() ||
+           std::any_of(e.options.begin(), e.options.end(), [](const EntryRef &o) { return o->is_installable; });
 }
 
-bool DetailsTab::LoadingContent() const {
-    const auto &listing = sv_.catalog->Current(entry_->source);
-    return listing.state == CatalogStore::State::Loading || listing.loading > 0 || sv_.catalog->ScanLeft() > 0;
+bool DetailsTab::Loading(const Services &sv, Source s) {
+    const auto &listing = sv.catalog->Current(s);
+    return listing.state == CatalogStore::State::Loading || listing.loading > 0 || sv.catalog->ScanLeft() > 0;
 }
 
 std::string DetailsTab::AddOnLabel(Focus button) const {
@@ -272,14 +282,14 @@ void DetailsTab::ActivateFocus() {
     else OpenPicker(focus_ == Focus::Dlcs ? Choice::Dlcs : Choice::Updates);
 }
 
-std::vector<DetailsTab::Row> DetailsTab::MakeRows(Choice kind, const Row *parent) const {
+std::vector<DetailsTab::Row> DetailsTab::RowsOf(const EntryRef &entry, Choice kind, const Row *parent) {
     std::vector<Row> rows;
     if(kind == Choice::Editions || kind == Choice::Sources) {
-        const auto &owner = parent ? parent->owner : entry_;
+        const auto &owner = parent ? parent->owner : entry;
         const auto &files = parent ? parent->sources : owner->options;
         for(const auto &file : files) if(!file->url.empty()) rows.push_back({owner, file, {}});
     } else if(kind == Choice::Dlcs) {
-        for(const auto &item : entry_->dlcs) {
+        for(const auto &item : entry->dlcs) {
             std::vector<EntryRef> sources;
             for(const auto &file : item->options) if(!file->url.empty()) sources.push_back(file);
             if(sources.empty() && item->url.empty()) continue;
@@ -288,7 +298,7 @@ std::vector<DetailsTab::Row> DetailsTab::MakeRows(Choice kind, const Row *parent
         }
         std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.owner->key < b.owner->key; });
     } else {
-        for(const auto &item : entry_->updates) {
+        for(const auto &item : entry->updates) {
             if(item->options.empty()) {
                 if(!item->url.empty()) rows.push_back({item, item, {}});
                 continue;
@@ -309,11 +319,11 @@ std::vector<DetailsTab::Row> DetailsTab::MakeRows(Choice kind, const Row *parent
     return rows;
 }
 
-TransferRef DetailsTab::TransferFor(const Row &row) const {
+TransferRef DetailsTab::TransferFor(const Services &sv, const Row &row) {
     const auto rank = [](const Transfer &t) { return t.Pending() ? 3 : t.state == Transfer::State::Done ? 2 : t.state == Transfer::State::Failed ? 1 : 0; };
-    TransferRef best = sv_.queue->Find(row.file->url);
+    TransferRef best = sv.queue->Find(row.file->url);
     for(const auto &file : row.sources) {
-        if(const auto t = sv_.queue->Find(file->url); t && (!best || rank(*t) > rank(*best))) best = t;
+        if(const auto t = sv.queue->Find(file->url); t && (!best || rank(*t) > rank(*best))) best = t;
     }
     return best;
 }
@@ -465,6 +475,44 @@ Hints DetailsTab::GetHints() const {
     return h;
 }
 
+std::vector<std::pair<std::string, std::string>> DetailsTab::Facts(const Services &sv, const Entry &e, const Entry &shown) {
+    std::string from;
+    for(const auto &o : shown.options) {
+        const std::string name = sv.catalog->CatalogName(o->source, o->catalog);
+        if((", " + from + ", ").find(", " + name + ", ") == std::string::npos) from += (from.empty() ? "" : ", ") + name;
+    }
+    std::string version = OfOptions(shown, [](const Entry &o) { return o.version; });
+    if(const Title *here = sv.updates->Installed(e); here && !here->entry->version.empty())
+        version = version.empty() ? here->entry->version : trf("details.version_here", {version, here->entry->version});
+    const std::pair<const char *, std::string> all[] = {
+        {"details.score", shown.score ? JoinDot({std::to_string(shown.score) + "/100", shown.score_platform}) : ""},
+        {"list.genre", shown.genre}, {"details.publisher", shown.publisher}, {"details.origin", shown.ported_from},
+        {"list.region", shown.region}, {"details.release", FormatDate(shown.release_date)}, {"details.version", version},
+        {"details.size", OfOptions(shown, SizeText)},
+        {"details.format", OfOptions(shown, [](const Entry &o) { return Upper(o.format); })}, {"details.catalogs", from}};
+    std::vector<std::pair<std::string, std::string>> out;
+    for(const auto &[label, value] : all) if(!value.empty()) out.push_back({tr(label), value});
+    return out;
+}
+
+DetailsTab::RowText DetailsTab::TextOf(const Services &sv, const Entry &e, const Row &row, Choice kind) {
+    const Entry &o = *row.file;
+    const TransferRef t = TransferFor(sv, row);
+    std::string state;
+    if(t) switch(t->state) {
+        case Transfer::State::Waiting: state = tr("badge.queued"); break;
+        case Transfer::State::Active:  state = PercentText(*t); break;
+        case Transfer::State::Done:    state = tr(t->Installed() ? "badge.installed" : "badge.downloaded"); break;
+        case Transfer::State::Failed:  state = tr("state.retry"); break;
+        default: break;
+    }
+    else if(kind == Choice::Updates && IsHere(sv, e, o)) state = tr("badge.installed");
+    const std::string store = sv.catalog->CatalogName(o.source, o.catalog);
+    return {kind == Choice::Sources ? store : o.name, JoinDot({state, o.size ? SizeText(o) : tr("list.unknown")}),
+            JoinDot({trf("pick.region", {o.region.empty() ? tr("list.unknown") : o.region}), trf("pick.version", {o.version.empty() ? tr("list.unknown") : o.version}),
+                     Upper(o.format), kind == Choice::Editions ? store : ""}), Locked(t)};
+}
+
 void DetailsTab::Draw(Canvas &c) {
     const Entry &e = Presentation();
     DrawPill(c, kBack, std::string(glyph::B) + "  " + tr("hints.back"));
@@ -505,25 +553,11 @@ void DetailsTab::Draw(Canvas &c) {
     const bool title_cut = c.Wrap(e.name, kHuge, TextW(), 2).cut;
     { const Canvas::Layer rise = Rise(c, opened_, 2); y += 76 * c.TextWrap(kTextX, y, TextW(), 2, e.name, kHuge, kText) + 16; }
 
-    std::string from;
-    for(const auto &o : e.options) {
-        const std::string name = sv_.catalog->CatalogName(o->source, o->catalog);
-        if((", " + from + ", ").find(", " + name + ", ") == std::string::npos) from += (from.empty() ? "" : ", ") + name;
-    }
-    std::string version = OfOptions(e, [](const Entry &o) { return o.version; });
-    if(const Title *here = sv_.updates->Installed(*entry_); here && !here->entry->version.empty())
-        version = version.empty() ? here->entry->version : trf("details.version_here", {version, here->entry->version});
-    const std::pair<const char *, std::string> facts[] = {
-        {"list.genre", e.genre}, {"details.publisher", e.publisher}, {"details.origin", e.ported_from},
-        {"list.region", e.region}, {"details.release", FormatDate(e.release_date)}, {"details.version", version},
-        {"details.size", OfOptions(e, SizeText)},
-        {"details.format", OfOptions(e, [](const Entry &o) { return Upper(o.format); })}, {"details.catalogs", from}};
     s32 n = 0;
-    for(const auto &[label, value] : facts) {
-        if(value.empty()) continue;
+    for(const auto &[label, value] : Facts(sv_, *entry_, e)) {
         const Canvas::Layer rise = Rise(c, opened_, 3 + n / 2);
         const s32 x = n % 2 ? kTextX + TextW() / 2 + 8 : kTextX, fy = y + n / 2 * 44;
-        c.TextFit(x, fy, 210, tr(label), kSmall, kText3);
+        c.TextFit(x, fy, 210, label, kSmall, kText3);
         c.TextFit(x + 220, fy, TextW() / 2 - 248, value, kSmall, kText);
         ++n;
     }
@@ -567,24 +601,10 @@ void DetailsTab::DrawPicker(Canvas &c) {
         const auto &row = picker.rows[at];
         const Entry &o = *row.file;
         const Box b = PickRow(i);
-        const TransferRef t = TransferFor(row);
-        const auto color = Locked(t) ? kText2 : kText;
-        std::string state;
-        if(t) switch(t->state) {
-            case Transfer::State::Waiting: state = tr("badge.queued"); break;
-            case Transfer::State::Active: state = trf(t->install || t->stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(t->Percent())}); break;
-            case Transfer::State::Done: state = tr(t->Installed() ? "badge.installed" : "badge.downloaded"); break;
-            case Transfer::State::Failed: state = tr("state.retry"); break;
-            default: break;
-        }
-        else if(picker.kind == Choice::Updates && IsHere(o)) state = tr("badge.installed");
-        const std::string bytes = o.size ? SizeText(o) : tr("list.unknown");
-        const auto name = sources ? sv_.catalog->CatalogName(o.source, o.catalog) : o.name;
-        const auto info = JoinDot({trf("pick.region", {o.region.empty() ? tr("list.unknown") : o.region}),
-                                   trf("pick.version", {o.version.empty() ? tr("list.unknown") : o.version}),
-                                   Upper(o.format), picker.kind == Choice::Editions ? sv_.catalog->CatalogName(o.source, o.catalog) : ""});
+        const auto [name, tail, info, locked] = TextOf(sv_, *entry_, row, picker.kind);
+        const auto color = locked ? kText2 : kText;
         DrawTile(c, b, 16, at == picker.selected);
-        const s32 right = c.TextRight(b.x + 1080, b.y + 8, c.Fit(JoinDot({state, bytes}), kSmall, 410), kSmall, color);
+        const s32 right = c.TextRight(b.x + 1080, b.y + 8, c.Fit(tail, kSmall, 410), kSmall, color);
         c.TextFit(b.x + 24, b.y + 8, std::min(648, 1032 - right), name, kBody, color);
         c.TextFit(b.x + 24, b.y + 50, sources ? 805 : 1056, info, kSmall, kText2);
         if(sources) c.TextRight(b.x + 1080, b.y + 50, c.Fit(Unescape(o.filename), kSmall, 240), kSmall, kText2);
@@ -633,8 +653,7 @@ void DetailsTab::DrawGallery(Canvas &c) {
         c.Text(288, 866, std::to_string(shot_ + 1) + "/" + std::to_string(screenshots_.size()), kSmall, kText2);
         c.TextRight(1424, 905, std::string(kLeftArrow) + kRightArrow + " " + tr("details.screenshot_change"), kSmall, kText2);
     }
-    const char *source = screenshots_online_ ? "NLib" : url.starts_with("https://img-eshop.cdn.nintendo.net/") ? "Nintendo eShop" : nullptr;
-    if(source) c.TextFit(384, 866, 980, trf("details.screenshot_source", {source}), kSmall, kText2);
+    c.TextFit(384, 866, 980, ShotsFrom(url, screenshots_online_), kSmall, kText2);
     DrawPill(c, kCloseGallery, std::string(glyph::B) + "  " + tr("hints.close"));
 }
 

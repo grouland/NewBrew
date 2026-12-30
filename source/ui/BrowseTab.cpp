@@ -1,12 +1,12 @@
 #include <ui/BrowseTab.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <map>
 
 #include <app/Format.hpp>
 #include <app/I18n.hpp>
-#include <ui/UpdateStore.hpp>
 
 namespace pinx::ui {
 
@@ -58,6 +58,7 @@ void BrowseTab::Rebuild(bool keep_item) {
             if(!hit) continue;
         }
         if(!regions_.empty() && !regions_.count(e->region)) continue;
+        if(!bands_.empty() && !bands_.count(BandOf(*e))) continue;
         files.push_back(e);
     }
     files_shown_ = static_cast<s32>(files.size());
@@ -95,6 +96,7 @@ void BrowseTab::MessageAction() {
 void BrowseTab::ClearFilters() {
     genres_.clear();
     regions_.clear();
+    bands_.clear();
     Rebuild(true);
 }
 
@@ -243,14 +245,8 @@ void BrowseTab::Draw(Canvas &c) {
         const Canvas::Layer scroll(c, 1, 0, static_cast<float>(-off));
         DrawCard(c, *sv_.covers, e, {cx, cy, Grid::Cell(), Grid::Cell()}, 14, on);
 
-        if(!e.is_directory) {
-            const TransferRef t = sv_.queue->Find(e);
-            const std::string badge = !t ? "" : t->Pending() ? tr("badge.queued")
-                : t->state == Transfer::State::Done ? tr(t->Installed() ? "badge.installed" : "badge.downloaded") : "";
-            const auto here = sv_.updates->Of(e);
-            if(!badge.empty()) DrawBadge(c, cx, cy, badge);
-            else if(here != UpdateStore::Here::No) DrawBadge(c, cx, cy, tr(here == UpdateStore::Here::Outdated ? "badge.update" : "badge.installed"), here == UpdateStore::Here::Outdated);
-        }
+        if(const std::string badge = BadgeKey(sv_, e); !badge.empty()) DrawBadge(c, cx, cy, tr("badge." + badge), badge == "update");
+        DrawScore(c, {cx, cy, Grid::Cell(), Grid::Cell()}, e);
         if(on) c.TextSlide(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
         else c.TextFit(cx, cy + Grid::Cell() + 8, Grid::Cell(), e.name, kSmall, kText);
         std::string first = e.is_directory ? tr("list.folder")
@@ -298,15 +294,30 @@ std::vector<FilterPanel::Page> BrowseTab::MakePages() {
         for(const auto &v : values) p.options.push_back({v.empty() ? tr("list.unknown") : v, v.empty() ? unknown : counts[v], marked.count(v) > 0});
         out.push_back(std::move(p));
     }
-    out.push_back(OrderPage(sort_));
+    if(Rated()) {
+        std::array<s32, kBands> counts{};
+        for(const auto &e : sv_.catalog->Current(source_).files) ++counts[static_cast<std::size_t>(BandOf(*e))];
+        FilterPanel::Page p{tr("list.score"), {}, false, tr("list.no_genres"), tr("list.clear")};
+        const bool any = std::any_of(counts.begin(), counts.end() - 1, [](s32 n) { return n > 0; });
+        const char *const names[kBands] = {"list.score_90", "list.score_75", "list.score_50", "list.score_low", "list.score_none"};
+        for(s32 i = 0; any && i < kBands; ++i) p.options.push_back({tr(names[i]), counts[static_cast<std::size_t>(i)], bands_.count(i) > 0});
+        out.push_back(std::move(p));
+    }
+    out.push_back(OrderPage(sort_, Rated()));
     return out;
 }
 
-void BrowseTab::Pick(s32 page, s32 i) {
+void BrowseTab::Pick(s32 index, s32 i) {
+    const Page page = PageAt(index);
     if(page == Order) {
         sort_ = static_cast<SortBy>(i);
         sel_ = top_ = 0;
         Rebuild(false);
+        return;
+    }
+    if(page == Scores) {
+        if(!bands_.erase(i)) bands_.insert(i);
+        Rebuild(true);
         return;
     }
     if(i >= static_cast<s32>(values_[page].size())) return;

@@ -25,6 +25,9 @@ namespace pinx::ui {
 // The original files stay in sdmc:/switch/NewBrew/icons, named after the URL.
 class CoverStore {
     public:
+        // The image itself, of a "title:" or of a "nro:"; "" without one. Reads the console: call from a worker.
+        static std::string InstalledIcon(const std::string &url);
+
         enum class Size : u8 { Thumb, Large, Blur, Screenshot };  // screenshots keep their proportions
 
         CoverStore();
@@ -51,6 +54,7 @@ class CoverStore {
             SDL_Texture  *tex   = nullptr;
             std::uint32_t used  = 0;
             double        born  = 0;
+            std::uint32_t tries = 0;
             std::uint32_t retry = 0;  // frame after which a failed cover is asked again
         };
         struct Request { std::string key, url; Size size; };
@@ -67,9 +71,9 @@ class CoverStore {
         std::vector<Decoded>            done_;
         std::atomic<bool>               stop_{false}, light_{false};
         std::atomic<int>                next_worker_{0};
-        std::atomic<bool>               cdn_down_{false};  // the console does not reach Nintendo's server
         std::mutex                      log_mtx_;
         std::unordered_set<std::string> logged_;           // servers already in the log of this session
+        std::unordered_set<std::string> away_;             // did not answer when others did
         std::array<Thread, 2>           threads_{};
         std::array<bool, 2>             started_{};
 
@@ -77,6 +81,7 @@ class CoverStore {
         void Run();
         bool Load(const Request &r, Decoded &out);
         bool Fetch(const std::string &url, const std::string &path, const Request &r, Decoded &out, bool *silent = nullptr);  // |silent|: no answer at all
+        bool Away(const std::string &url);
         void Log(const std::string &url, const std::string &error);
 };
 

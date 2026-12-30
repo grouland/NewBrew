@@ -55,24 +55,8 @@ void LibraryTab::Tick() {
 }
 
 void LibraryTab::ReadCatalogs() {
-    known_.clear();
-    for(const Source s : kSources) {
-        for(const auto &e : sv_.catalog->AllFiles(s)) {
-            if(e->match_id) known_.emplace(GameOf(e->match_id), s);
-            for(const auto &o : e->options) if(o->match_id) known_.emplace(GameOf(o->match_id), s);
-        }
-    }
-}
-
-// The console does not tell a game from a port. What this app installed is known; then
-// comes the tab whose catalog has it; last, the ID: those of the eShop begin with 01,
-// and the ones made up for ports usually do not.
-Source LibraryTab::KindOf(const Title &t) const {
-    const Entry &e = *t.entry;
-    if(const auto *o = sv_.library->OriginOf(e)) return o->source;
-    if(IsHomebrew(e)) return Source::Homebrew;
-    if(const auto it = known_.find(GameOf(e.title_id)); it != known_.end()) return it->second;
-    return e.title_id >> 56 == 1 ? Source::Games : Source::Ports;
+    known_.Clear();
+    for(const Source s : kSources) known_.Add(s, sv_.catalog->AllFiles(s));
 }
 
 std::uint64_t LibraryTab::When(const Title &t) const {
@@ -83,7 +67,7 @@ std::uint64_t LibraryTab::When(const Title &t) const {
 void LibraryTab::Rebuild() {
     revision_ = sv_.library->Revision();
     all_.clear();
-    for(const auto &t : sv_.library->Titles()) all_.push_back({t, KindOf(t)});
+    for(const auto &t : sv_.library->Titles()) all_.push_back({t, known_.Of(*sv_.library, *t.entry)});
     Filter();
     panel_.Refresh();
 }

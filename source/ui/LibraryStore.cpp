@@ -309,6 +309,7 @@ void LibraryStore::ReadTitles() {
         e->source    = Source::Games;
         e->key       = Fold(e->name);
         e->hay       = Fold(e->publisher);
+        FillScore(*e, id);
         read_.push_back({std::move(e), sd, nand, when, "", number});
     };
 
@@ -432,6 +433,22 @@ const LibraryStore::Origin *LibraryStore::OriginOf(const Entry &title) {
     auto it = origins_.find(KeyOf(title));
     if(it == origins_.end()) it = origins_.find(OriginKey(title));
     return it == origins_.end() ? nullptr : &it->second;
+}
+
+void TitleKinds::Add(Source s, const std::vector<EntryRef> &items) {
+    for(const auto &e : items) {
+        if(e->match_id) known_.emplace(GameOf(e->match_id), s);
+        for(const auto &o : e->options) if(o->match_id) known_.emplace(GameOf(o->match_id), s);
+    }
+}
+
+// What this app installed is known; then comes the tab whose catalog has it; last, the ID:
+// those of the eShop begin with 01, and the ones made up for ports usually do not.
+Source TitleKinds::Of(LibraryStore &library, const Entry &e) const {
+    if(const auto *o = library.OriginOf(e)) return o->source;
+    if(IsHomebrew(e)) return Source::Homebrew;
+    if(const auto it = known_.find(GameOf(e.title_id)); it != known_.end()) return it->second;
+    return e.title_id >> 56 == 1 ? Source::Games : Source::Ports;
 }
 
 std::string LibraryStore::KeyOf(const Entry &title) {

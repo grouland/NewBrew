@@ -13,6 +13,7 @@
 #include <ui/LibraryStore.hpp>
 #include <ui/Screen.hpp>
 #include <ui/UpdateStore.hpp>
+#include <ui/WebPanel.hpp>
 
 namespace pinx::ui {
 
@@ -38,6 +39,7 @@ private:
     LibraryStore     library_;
     UpdateStore      updates_;
     pinx::app::Updater updater_;
+    WebPanel         web_;
     pinx::app::Updater::State update_seen_ = pinx::app::Updater::State::Idle;
     std::array<std::unique_ptr<Screen>, kTabCount> tabs_;
     std::unique_ptr<DetailsTab> details_;
@@ -106,6 +108,9 @@ private:
     bool dark_ = false;      // the screen is off
     bool released_ = true;   // what turned it off or on is no longer held
     int  awake_ = 0;         // frames since something runs
+    bool fast_ = false;      // the processor is faster and the GPU slower
+    bool behind_ = false;    // it also runs behind the HOME menu and the lock screen
+    double used_at_ = 0;     // the last time something was pressed or touched
 
     // Shell
     void GoTo(Tab tab) override;
@@ -136,6 +141,7 @@ private:
     void SetDark(bool on);
     bool Darkness(bool pressed);
     void KeepAwake();
+    void Hurry(bool on);
     void AskExit();
     void Exit();
     void ExitOrLaunch();

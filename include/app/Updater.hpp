@@ -50,6 +50,13 @@ class Updater {
         static void SetPending(bool on, const Snapshot &ready);
         static bool ApplyPending();  // the first thing main() does; true: leave, the new one opens
         static void Finish();        // the last one
+
+        // A version that came by the web connection: it is received in UploadFile(), and
+        // takes the place of this one even if it is older. This one stays beside it, as ".bak".
+        static std::string UploadFile();   // only once it is known to be good; until then, with ".part"
+        static bool CheckUpload(const std::string &path, std::string &version);  // false: it is not a whole NewBrew
+        static bool AcceptUpload();                     // like Accept(); false: it is not there
+
         // What the last Finish() did: "" = nothing to tell, "ok", "elsewhere" (this is
         // still the old one) or "failed". Clears what a canceled update left behind.
         // |keep_part|: what was being downloaded goes on from there.

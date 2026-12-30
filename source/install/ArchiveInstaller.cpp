@@ -76,11 +76,11 @@ bool Unpack(File &in, const ZipEntry &e, const Sink &write, std::string &error) 
 
     std::vector<std::uint8_t> from(kChunk), to(e.method == 8 ? kChunk : 0);
     std::uint64_t left = e.packed, made = 0;
-    uLong crc = crc32(0, nullptr, 0);
+    u32 crc = 0;
     auto put = [&](const std::uint8_t *p, std::size_t n) {
         made += n;
         if(made > e.size) { error = "damaged zip: " + e.name; return false; }
-        crc = crc32(crc, p, static_cast<uInt>(n));
+        crc = crc32CalculateWithSeed(crc, p, n);  // of libnx: by the processor
         if(write(p, n)) return true;
         error = "could not write to the SD card";
         return false;

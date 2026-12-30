@@ -50,6 +50,18 @@ bool ReadNro(const std::string &path, NroInfo &out) {
     return true;
 }
 
+bool WholeNro(const std::string &path) {
+    u64 base = 0;
+    NroAssetHeader assets{};
+    const File f = Open(path, base, assets);
+    if(!f || fseeko(f.get(), 0, SEEK_END) != 0) return false;
+    const u64 size = static_cast<u64>(ftello(f.get()));
+    if(base > size) return false;
+    for(const auto &part : {assets.icon, assets.nacp, assets.romfs})
+        if(part.offset > size - base || part.size > size - base - part.offset) return false;
+    return true;
+}
+
 std::string ReadNroIcon(const std::string &path) {
     u64 base = 0;
     NroAssetHeader assets{};

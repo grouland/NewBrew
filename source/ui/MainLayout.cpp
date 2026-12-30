@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <utility>
 
 #include <app/Format.hpp>
@@ -41,6 +42,15 @@ u64 JoinSticks(u64 k) {
     return k;
 }
 
+// How long without a touch, in seconds, until the screen goes off while the page is on.
+double DarkAfter() {
+#ifdef PNX_TEST_INPUT
+    static const bool soon = std::ifstream("sdmc:/switch/NewBrew/teste_escuro.txt").good();
+    if(soon) return 6;
+#endif
+    return 300;
+}
+
 // The button of a glyph of the footer; 0 for what is not one.
 u64 KeyOf(const std::string &g) {
     static const std::pair<const char *, u64> kKeys[] = {
@@ -56,7 +66,7 @@ u64 KeyOf(const std::string &g) {
 MainLayout::MainLayout(MainApplication *app)
     : pu::ui::Layout(), app_(app), catalog_(app->GetConfig()),
       queue_(app->GetConfig(), app->GetInstaller(), app->GetDownloader()),
-      updates_(app->GetConfig(), &catalog_, &library_, &queue_)
+      updates_(app->GetConfig(), &catalog_, &library_, &queue_), web_(Shared())
 {
     this->SetBackgroundColor(kBg);
 
@@ -82,7 +92,7 @@ MainLayout::MainLayout(MainApplication *app)
 }
 
 Services MainLayout::Shared() {
-    return {app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, &updates_, &updater_, this};
+    return {app_->GetConfig(), &catalog_, &covers_, &queue_, &library_, &updates_, &updater_, this, &web_};
 }
 
 bool MainLayout::Side() const { return app_->GetConfig()->side_menu; }
@@ -165,6 +175,7 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
         if(update == "ok") notices_.push_back({trf("update.done", {APP_VERSION})});
         else if(!update.empty()) notices_.push_back({tr(update == "failed" ? "update.not_replaced" : "update.elsewhere")});
         update_stays_ = !update.empty() && update != "ok";
+        web_.Follow();  // after that: it clears what a version sent before had left
     }
     // The first frames are slow: a notice would be over before anyone saw it.
     if(frames_ <= kSettled && ++frames_ == kSettled) updater_.Check(app_->GetConfig()->beta_updates, true);
@@ -175,6 +186,7 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
 #ifdef PNX_TEST_INPUT
     TestInput::Get().Next(kd, kh, tp);
 #endif
+    if(kd || kh || !tp.IsEmpty() || used_at_ == 0) used_at_ = motion::Now();
     if(Darkness(kd || kh || !tp.IsEmpty())) { kd = kh = 0; tp = {}; }
     kd = JoinSticks(kd);
     kh = JoinSticks(kh);
@@ -231,6 +243,14 @@ void MainLayout::OnInput(u64 kd, u64 kh, pu::ui::TouchPoint tp) {
     queue_.SetHold(library_.Writing());
     WatchUpdate();
     Current().Tick();
+    web_.Tick();
+    if(web_.TakeRestart()) {
+        updater_.Stop();  // it writes in the same place
+        if(pinx::app::Updater::AcceptUpload()) Exit();
+        else Toast(tr("update.file"));
+    }
+    if(closing_) return;
+    if(const EntryRef title = web_.TakeLaunch()) Launch(title);
 }
 
 void MainLayout::SetDark(bool on) {
@@ -245,16 +265,34 @@ void MainLayout::SetDark(bool on) {
 bool MainLayout::Darkness(bool pressed) {
     if(!pressed) released_ = true;
     if(!dark_) return !released_;
-    if(queue_.PendingCount() == 0 || (pressed && released_)) SetDark(false);
+    if((queue_.PendingCount() == 0 && !web_.Reachable()) || (pressed && released_)) SetDark(false);
     return true;
 }
 
-// The console may not sleep in the middle of it. Whoever installs also asks for this, but
-// takes it back in the end, even with another item still running.
+// The console may not sleep in the middle of it, nor while a browser may look for it. Whoever
+// installs also asks for this, but takes it back in the end, even with another item still running.
 void MainLayout::KeepAwake() {
-    const bool on = !queue_.Active().empty();
+    const bool work = !queue_.Active().empty(), web = web_.Reachable(), on = work || web;
     if(on ? awake_++ % 60 == 0 : awake_ > 0) appletSetMediaPlaybackState(on);
     if(!on) awake_ = 0;
+    Hurry(work && dark_);
+    // The HOME menu and the lock screen would stop the app, and the page with it.
+    if(web != behind_) {
+        behind_ = web;
+        const auto type = appletGetAppletType();
+        if(type == AppletType_Application || type == AppletType_SystemApplication)
+            appletSetFocusHandlingMode(web ? AppletFocusHandlingMode_NoSuspend : AppletFocusHandlingMode_SuspendHomeSleep);
+    }
+    // Now that it does not sleep, the screen goes off instead.
+    if(web && !dark_ && motion::Now() - used_at_ > DarkAfter() && appletGetFocusState() == AppletFocusState_InFocus) SetDark(true);
+}
+
+// What the system does while a game loads: the processor goes faster and the GPU, to its
+// minimum. Only with the screen off, when there is nothing to draw.
+void MainLayout::Hurry(bool on) {
+    if(on == fast_) return;
+    fast_ = on;
+    appletSetCpuBoostMode(on ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal);
 }
 
 // Discover, where the app opens, already shows it. Who has gone elsewhere is told once.
@@ -431,9 +469,11 @@ void MainLayout::StartGame(const EntryRef &title) {
 void MainLayout::Exit() {
     closing_ = true;
     if(awake_ > 0) appletSetMediaPlaybackState(false);
+    Hurry(false);
     queue_.Keep();
     queue_.CancelAll();
     // The threads use the network, which main() closes right after the window.
+    web_.Stop();
     catalog_.Stop();
     details_->StopMetadata();
     covers_.Stop();
@@ -652,7 +692,6 @@ void MainLayout::DrawFooter(Canvas &c) {
 // app is used: this tells it, and stays when one could not be.
 void MainLayout::DrawStatus(Canvas &c, s32 x, s32 right) {
     using namespace motion;
-    using Error = CatalogStore::Error;
     const bool busy = catalog_.Busy();
     if(busy != was_busy_) {
         (busy ? busy_since_ : rested_at_) = Now();
@@ -664,14 +703,11 @@ void MainLayout::DrawStatus(Canvas &c, s32 x, s32 right) {
         refreshed_ = std::max(refreshed_, a.stores);
         const Canvas::Layer in(c, Progress(busy_since_, 0.3, 0.2));
         c.Bar(x, 1044, 160, 8, std::max(0.04, static_cast<double>(status_bar_.To(static_cast<float>(a.ratio * 160), 8)) / 160), true);
-        const std::string what = a.stores > 1 ? trf("status.updating_n", {std::to_string(std::min(a.done + 1, a.total)), std::to_string(a.total)})
-                                              : trf(a.opening ? "status.opening" : "status.updating", {a.name});
-        c.TextFit(x + 180, 1030, right - x - 180, JoinDot({what, a.bytes > 0 ? pinx::app::HumanSize(a.bytes) : ""}), kSmall, kText2);
+        c.TextFit(x + 180, 1030, right - x - 180, BusyText(catalog_), kSmall, kText2);
         return;
     }
 
-    const auto troubles = catalog_.Troubles();
-    if(troubles.empty()) {
+    if(catalog_.Troubles().empty()) {
         const double age = Now() - rested_at_;
         if(age > kUpdatedTime || refreshed_ == 0) return;
         const Canvas::Layer out(c, 1 - Progress(rested_at_, 0.4, kUpdatedTime - 0.4));
@@ -679,15 +715,8 @@ void MainLayout::DrawStatus(Canvas &c, s32 x, s32 right) {
         c.TextFit(x + 40, 1030, right - x - 40, tr(refreshed_ == 1 ? "status.updated_one" : "status.updated"), kSmall, kText2);
         return;
     }
-    const auto &[source, part] = troubles.front();
-    const bool kept = part->state == CatalogStore::State::Ready;
-    const Error error = kept ? part->stale : part->error;
-    const std::string why = tr(error == Error::NoHost ? "status.nohost" : error == Error::Login ? "status.login" : error == Error::Forbidden ? "status.forbidden"
-                             : error == Error::Invalid ? "status.invalid" : error == Error::Locked ? "status.locked" : error == Error::Page ? "status.page" : error == Error::Server ? "status.server" : "status.network");
-    const std::string name = catalog_.CatalogName(source, part->catalog);
-    std::string text = kept ? trf("status.saved_list", {name, why, FormatDay(part->time)}) : trf("status.failed", {name, why});
-    if(troubles.size() > 1) text += " " + trf("status.more", {std::to_string(troubles.size() - 1)});
-    c.TextFit(x, 1030, right - x, text, kSmall, kept ? kWarn : kErr);
+    const Said said = TroubleText(catalog_);
+    c.TextFit(x, 1030, right - x, said.text, kSmall, ToneColor(said.tone));
 }
 
 void MainLayout::DrawExit(Canvas &c) {

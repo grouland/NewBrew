@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <memory>
 #include <mutex>
 #include <array>
@@ -22,6 +23,8 @@ using json = nlohmann::json;
 using MetadataTable = std::unordered_map<std::uint64_t, GameMetadata>;
 
 constexpr char kSnapshot[] = "romfs:/game-metadata.tsv";
+constexpr char kScores[] = "romfs:/game-scores.tsv";
+constexpr char kPortScores[] = "romfs:/port-scores.tsv";
 constexpr char kPortugueseCatalog[] = "sdmc:/switch/NewBrew/PT_BR_catalog.json";
 constexpr std::streamoff kMaxLocalCatalog = 64 * 1024 * 1024;
 constexpr std::size_t kMaxLocalScreens = 6;
@@ -53,6 +56,8 @@ std::string_view LocalGenre(std::string_view genre, Language language) {
     return genre;
 }
 
+}
+
 std::string LocalGenres(std::string_view text, Language language) {
     std::vector<std::string_view> seen;
     std::string out;
@@ -69,6 +74,8 @@ std::string LocalGenres(std::string_view text, Language language) {
     }
     return out;
 }
+
+namespace {
 
 bool IsHex(unsigned char ch) {
     return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
@@ -239,6 +246,28 @@ std::shared_ptr<const MetadataTable> LocalCatalog(bool portuguese) {
     return table;
 }
 
+// The score and, of another version, its platform.
+CriticScore ReadScore(std::string_view row) {
+    const auto tab = std::min(row.find('\t'), row.size());
+    CriticScore score;
+    const auto read = std::from_chars(row.data(), row.data() + tab, score.value);
+    if(read.ec != std::errc{} || read.ptr != row.data() + tab || score.value < 1 || score.value > 100) return {};
+    if(tab < row.size()) score.platform = row.substr(tab + 1);
+    return score;
+}
+
+// The letters and digits of a name, up to what the store adds in brackets, as in "Blur (Port)".
+// |port-scores.tsv| has the names like this.
+std::string PlainName(std::string_view name) {
+    std::string out;
+    for(const char ch : name.substr(0, name.find_first_of("([", 1))) {
+        if(ch >= 'A' && ch <= 'Z') out += static_cast<char>(ch + ('a' - 'A'));
+        else if((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) out += ch;
+        else if(ch == '&') out += "and";
+    }
+    return out;
+}
+
 }
 
 Language LanguageOf(const std::string &code) { return code == "pt-BR" ? Language::Portuguese : code == "es" ? Language::Spanish : Language::English; }
@@ -247,6 +276,23 @@ const char *ShortCode(Language language) { return language == Language::Portugue
 void SetMetadataLanguage(Language language) { g_language.store(language); }
 Language MetadataLanguage() { return g_language.load(); }
 const char *UserMetadataPath() { return kPortugueseCatalog; }
+
+CriticScore CriticScoreOf(std::uint64_t base_id) {
+    static const IdTable table(kScores);  // the score and, of another version, its platform
+    return ReadScore(table.Find(base_id));
+}
+
+CriticScore PortScoreOf(std::string_view name) {
+    static const auto table = [] {
+        std::unordered_map<std::string, std::string> rows;
+        std::ifstream in(kPortScores, std::ios::binary);
+        for(std::string line; std::getline(in, line);)
+            if(const auto tab = line.find('\t'); tab != std::string::npos && tab > 0) rows.emplace(line.substr(0, tab), line.substr(tab + 1));
+        return rows;
+    }();
+    const auto it = table.find(PlainName(name));
+    return it == table.end() ? CriticScore{} : ReadScore(it->second);
+}
 
 std::shared_ptr<const GameMetadata> OfflineGameMetadata(std::uint64_t id, bool images) {
     if(id == 0) return nullptr;

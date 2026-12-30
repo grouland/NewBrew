@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <switch.h>
@@ -28,6 +29,19 @@ struct Title {
 };
 inline bool IsHomebrew(const Entry &e) { return !e.url.empty(); }
 inline bool SameTitle(const Entry &a, const Entry &b) { return a.title_id == b.title_id && a.url == b.url; }
+
+class LibraryStore;
+
+// The tab each installed title belongs to. The console does not tell a game from a port.
+class TitleKinds {
+    public:
+        void   Clear() { known_.clear(); }
+        void   Add(Source s, const std::vector<EntryRef> &items);  // of the catalogs of that tab
+        Source Of(LibraryStore &library, const Entry &title) const;
+
+    private:
+        std::unordered_map<std::uint64_t, Source> known_;
+};
 
 // What is installed on the console and on the card. Reading and removing run on a
 // thread; everything here is called from the UI thread only.

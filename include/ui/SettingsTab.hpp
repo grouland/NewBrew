@@ -23,21 +23,25 @@ class SettingsTab : public Screen {
         void OnTap(s32 x, s32 y) override;
         void OnDrag(s32 dx, s32 dy) override;
         Hints GetHints() const override;
+        static Said StoreStatus(const Services &sv, Source s, const std::string &catalog);  // what came of it
 
     private:
         using Updater = pinx::app::Updater;
-        enum Section : s32 { Stores, Downloads, Language, Themes, Update, About, SectionCount };
+        enum Section : s32 { Stores, Downloads, Language, Themes, Update, Web, About, SectionCount };
         static constexpr Box SectionBox(s32 i) { return {48, 200 + 100 * i, 420, 88}; }
         static constexpr s32 kPanelX = 516;
         static s32 PanelW() { return theme::Right() - kPanelX; }
-        static Box OptionBox(s32 i) { return {kPanelX, 312 + 124 * i, PanelW(), 112}; }
+        static constexpr s32 kWebY = 560;
+        // Beside the PIN. It comes after the two lines of the section.
+        static Box DarkButton() { return {theme::Right() - 392, kWebY + 152, 360, 72}; }
+        Box OptionBox(s32 i) const { return section_ == Web && i == 2 ? DarkButton() : Box{kPanelX, 312 + 124 * i, PanelW(), 112}; }
         static constexpr s32 kUpdateOption = 2;  // its button, after the switches
         static constexpr s32 kUpdateY = 324 + 124 * kUpdateOption;
         static constexpr Box kUpdateButton{kPanelX, kUpdateY + 104, 560, 72};
 
         // A line of the panel: something to choose, to turn on or to open.
         struct Option {
-            enum class Kind { Choice, Switch, Link } kind = Kind::Link;
+            enum class Kind { Choice, Switch, Link, Button } kind = Kind::Link;  // Button: at kDarkButton
             std::string name, help, value;
             bool on = false;
             std::function<void()> act;  // empty: nothing to do here
@@ -95,6 +99,7 @@ class SettingsTab : public Screen {
         void DrawPanel(Canvas &c);
         void DrawUpdate(Canvas &c, s32 y);
         void DrawAbout(Canvas &c, s32 y);
+        void DrawWeb(Canvas &c, s32 y);
         void Save();
         void OpenList(Source s);
         void SelectItem(s32 i);

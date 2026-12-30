@@ -2,7 +2,6 @@
 
 #include <array>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include <ui/LibraryStore.hpp>
@@ -38,7 +37,7 @@ class LibraryTab : public Screen {
         std::vector<Item> all_, view_;     // everything, and what the filters leave
         std::uint32_t revision_ = 0;
         std::array<std::uint32_t, kSourceCount>    catalogs_{};  // revisions already seen
-        std::unordered_map<std::uint64_t, Source>  known_;       // tab of each title of the catalogs
+        TitleKinds    known_;
         std::uint64_t shown_size_ = 0;
         std::array<bool, kSourceCount> kinds_;  // what to show
         SortBy sort_ = SortBy::Newest;
@@ -55,7 +54,6 @@ class LibraryTab : public Screen {
         Box           updates_box_;  // as last drawn; empty while it is not there
 
         void   ReadCatalogs();
-        Source KindOf(const Title &t) const;
         std::uint64_t When(const Title &t) const;
         void   Rebuild();  // reads the library again
         void   Filter();   // what is shown, keeping the focus on the same item

@@ -25,10 +25,19 @@ class BrowseTab : public Screen {
         Hints GetHints() const override;
         EntryRef Ambient() const override { return sel_ < static_cast<s32>(view_.size()) ? view_[sel_] : nullptr; }
 
+        static constexpr s32 kBands = 5;  // of the score; the last one is of what has none
+        static s32 BandOf(const Entry &e) { return e.score >= 90 ? 0 : e.score >= 75 ? 1 : e.score >= 50 ? 2 : e.score > 0 ? 3 : 4; }
+
+        // How the list of a tab opens.
+        static SortBy FirstOrder(Source s) { return s == Source::Homebrew ? SortBy::Newest : SortBy::BestRated; }
+
     private:
         static constexpr s32 kCols = Grid::kCols, kRows = Grid::kRows, kGridY = Grid::kY;
 
-        enum Page : s32 { Genres, Regions, Order };  // of the panel
+        enum Page : s32 { Genres, Regions, Scores, Order };  // of the panel
+        // No homebrew is reviewed: without the page of the scores, the order takes its place.
+        bool Rated() const { return source_ != Source::Homebrew; }
+        Page PageAt(s32 i) const { return i == Scores && !Rated() ? Order : static_cast<Page>(i); }
 
         Source        source_;
         std::uint32_t revision_ = 0;
@@ -43,8 +52,9 @@ class BrowseTab : public Screen {
         struct Position { std::string url; s32 sel, top; std::string text; };
         std::vector<Position> parents_;  // where to land when leaving a folder
 
-        SortBy                sort_ = SortBy::Newest;
+        SortBy                sort_ = FirstOrder(source_);
         std::set<std::string> genres_, regions_;  // "" = not specified
+        std::set<s32>         bands_;             // see BandOf()
 
         GridBar                  bar_;
         FilterPanel              panel_;
@@ -62,7 +72,7 @@ class BrowseTab : public Screen {
         void Back();
         void MessageAction();
         bool ShowsMessage() const;
-        s32  FilterCount() const { return static_cast<s32>(genres_.size() + regions_.size()); }
+        s32  FilterCount() const { return static_cast<s32>(genres_.size() + regions_.size() + bands_.size()); }
         bool Narrowed() const { return FilterCount() > 0 || !bar_.Text().empty(); }
         bool HasBar() const { return !view_.empty() || (sv_.catalog->Current(source_).state == CatalogStore::State::Ready && Narrowed()); }
 };

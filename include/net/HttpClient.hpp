@@ -27,6 +27,12 @@ struct HttpResponse {
 // when asked for much; the console is faster with it.
 void SetLargeReads(bool on);
 
+// How many connections a large file may use at once, and how much each brings at a time.
+// Asked for once, before the threads; until then, one.
+void SetConnections(int most, std::size_t piece);
+// The choice of the user, at any time: off, each file comes on a single one.
+void SetSeveralConnections(bool on);
+
 // User and password of a store.
 struct Login {
     std::string url, username, password;
@@ -97,6 +103,20 @@ struct StreamResult {
 // each received chunk. If size==0 fetches the full resource (no Range header).
 // Returns false from write_fn to abort early. Blocks for the whole transfer.
 StreamResult HttpStreamRange(
+    const std::string &url,
+    std::uint64_t offset,
+    std::uint64_t size,
+    std::function<bool(const void *, std::size_t)> write_fn,
+    const HttpOptions &opts = {},
+    std::function<void(std::uint64_t, std::uint64_t)> on_progress = {});
+
+// The same, on several connections when that is faster: one is timed first, and then all of
+// them. |write_fn| still gets everything in order and on this thread, so whoever stops
+// halfway goes on from what it got. A server that refuses some of them is left with fewer,
+// down to one, for some weeks.
+// size==0: to the end, also from a server that only sends the whole file, if from its start.
+// |on_progress| counts what arrived, which may be ahead of what was handed over.
+StreamResult HttpStreamParts(
     const std::string &url,
     std::uint64_t offset,
     std::uint64_t size,

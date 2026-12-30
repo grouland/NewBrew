@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>NewBrew</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="light" aria-hidden="true"></div>
+<header id="top" hidden>
+  <a id="brand" href="#/discover"><i class="icon i8"></i><b>NewBrew</b></a>
+  <button id="expand" type="button"><i class="icon i12"></i></button>
+  <nav id="tabs"></nav>
+  <nav id="tools"></nav>
+</header>
+<main id="view"></main>
+<p id="lost" role="status" hidden></p>
+<p id="status" role="status"></p>
+<form id="login" hidden>
+  <i class="icon i8"></i>
+  <h1>NewBrew</h1>
+  <label for="pin" data-t="web.pin_label"></label>
+  <input id="pin" inputmode="numeric" pattern="[0-9 ]*" autocomplete="off" maxlength="7" placeholder="000000" required>
+  <button class="button main" data-t="web.enter"></button>
+  <p id="pin-error" role="alert"></p>
+</form>
+<div id="toasts" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>

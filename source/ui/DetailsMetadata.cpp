@@ -168,6 +168,7 @@ void DetailsMetadata::Run() {
             continue;
         }
         if(res.success) data.online = Parse(res.body, id);
+        data.online.genre = pinx::catalog::LocalGenres(data.online.genre, request.language);  // always comes in English
         if(cache.size() == 32) cache.pop_front();
         cache.push_back({base, request.language, data.online});
         publish(data);

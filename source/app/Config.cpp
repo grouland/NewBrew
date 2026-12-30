@@ -158,7 +158,11 @@ bool Config::Exists() {
 Config Config::Load() {
     MoveOldData();
     Config c;
-    if(!Exists()) return c;
+    if(!Exists()) {
+        c.games = {{"Sakura Shop", "https://sakurashop.st/shop.json"}};
+        c.ports = {{"PortNX", "https://portnx.costelabr.com.br/index.json"}};
+        return c;
+    }
     json j = ReadObject(Path());
     if(!j.is_object()) {
         // Cut short or edited by hand. The one before it has the stores; this one is kept
@@ -190,6 +194,12 @@ Config Config::Load() {
             c.auto_update = j["auto_update"].get<bool>();
         if(j.contains("beta_updates") && j["beta_updates"].is_boolean())
             c.beta_updates = j["beta_updates"].get<bool>();
+        if(j.contains("several_connections") && j["several_connections"].is_boolean())
+            c.several_connections = j["several_connections"].get<bool>();
+        if(j.contains("web") && j["web"].is_boolean())
+            c.web = j["web"].get<bool>();
+        c.web_pin = TextField(j, "web_pin");
+        c.web_key = TextField(j, "web_key");
         if(j.contains("side_menu") && j["side_menu"].is_boolean())
             c.side_menu = j["side_menu"].get<bool>();
         if(j.contains("ignored_updates") && j["ignored_updates"].is_object())
@@ -218,6 +228,10 @@ bool Config::Save() const {
     j["delete_after_install"] = delete_after_install;
     j["auto_update"]     = auto_update;
     j["beta_updates"]    = beta_updates;
+    j["several_connections"] = several_connections;
+    j["web"]             = web;
+    if(!web_pin.empty()) j["web_pin"] = web_pin;
+    if(!web_key.empty()) j["web_key"] = web_key;
     j["side_menu"]       = side_menu;
     j["language"]        = language;
     if(!discover.empty()) j["discover"] = discover;

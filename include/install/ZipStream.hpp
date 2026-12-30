@@ -80,6 +80,7 @@ class ZipStream {
         const ZipEntry &Cur() const { return files_[wanted_[cur_]]; }
         std::string Partial(std::size_t file) const { return PathOf(file) + ".part"; }
         Answer Run();
+        std::uint64_t RunEnd() const;
         void Weigh() const;  // how much is on the card, for who stops halfway
         Answer Fail(pinx::app::Problem why, const std::string &text);
         bool Feed(const std::uint8_t *p, std::size_t n);  // false: stop, see |jump_| and |problem_|

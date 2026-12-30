@@ -24,6 +24,7 @@
     },
     "discover": {
         "view": "View details",
+        "best": "Best rated",
         "recent": "Latest releases",
         "from": "Ported from {0}",
         "catalog": "In the catalog",
@@ -39,6 +40,12 @@
         "filters_n": "Filters ({0})",
         "genre": "Genre",
         "region": "Region",
+        "score": "Score",
+        "score_90": "90 or more",
+        "score_75": "75 to 89",
+        "score_50": "50 to 74",
+        "score_low": "Below 50",
+        "score_none": "Not rated",
         "unknown": "Not specified",
         "no_genres": "The catalog does not provide this.",
         "clear": "Clear",
@@ -56,7 +63,9 @@
         "newest": "Newest first",
         "oldest": "Oldest first",
         "largest": "Largest first",
-        "smallest": "Smallest first"
+        "smallest": "Smallest first",
+        "best_rated": "Best rated",
+        "worst_rated": "Worst rated"
     },
     "badge": {
         "queued": "Queued",
@@ -97,6 +106,7 @@
         "by_name": "Search this tab"
     },
     "details": {
+        "score": "Metacritic",
         "install": "Install",
         "download": "Download",
         "publisher": "Publisher",
@@ -229,6 +239,8 @@
         "remove_text": "Items from \"{0}\" will no longer show in the app.",
         "delete_after": "Delete the download after installing",
         "delete_after_help": "Erases the file from the card when the install succeeds",
+        "several": "Smart multiple connections",
+        "several_help": "Speeds up some stores. Experimental: turn it off if downloads stall",
         "name_help": "Without it, the domain of the address is shown",
         "user": "User",
         "user_help": "Only if the store asks for a login",
@@ -267,6 +279,7 @@
         "menu_side": "Side menu",
         "menu_side_help": "The tabs stay on the left as icons, and the menu expands to show their names",
         "sec_update": "Update",
+        "sec_web": "Web connection",
         "sec_about": "About",
         "stores_text": "Where the items shown in the app come from. Each tab has its own stores.",
         "add_help": "You will need the address of the store",
@@ -289,8 +302,8 @@
         "lang_es_help": "Textos en español"
     },
     "notice": {
-        "text": "NewBrew does not support piracy and hosts no games: it is only a launcher. The only store it brings is the Homebrew App Store, with free programs from the community, and it can be disabled. Those you add belong to third parties, and using them is your decision and responsibility.",
-        "short": "The app only brings the Homebrew App Store, with free programs from the community. The stores belong to third parties, and NewBrew does not check what they offer: adding and using each one is your decision. The app hosts no games and does not support piracy."
+        "text": "The preconfigured stores and any you add are run by third parties. You can disable or remove them in Settings. NewBrew does not host games or support piracy. Use only content you have the right to use.",
+        "short": "Stores are run by third parties and can be disabled or removed. NewBrew does not host games or support piracy."
     },
     "exit": {
         "title": "Exit NewBrew?",
@@ -494,5 +507,61 @@
         "space_text": "The updates add up to {0}, and there is {1} free on: {2}.",
         "anyway": "Update anyway",
         "title_one": "Update available"
+    },
+    "webset": {
+        "text": "Use NewBrew in a browser. While on, the console does not sleep by itself and its screen turns off in 5 minutes.",
+        "on": "Web connection",
+        "on_help": "Opens a NewBrew page on your network, protected by a PIN",
+        "used": "In use",
+        "new_pin": "Create a new PIN",
+        "new_pin_help": "Whoever is already in has to type the new one",
+        "new_pin_done": "New PIN created.",
+        "off_text": "When on, the address, the PIN and a QR code show up here. In the browser you search the stores, add items to the queue, follow the downloads and send a new version of NewBrew. It only works on the same network, with NewBrew open.",
+        "no_network": "No network. Connect the console to the internet to use the web connection.",
+        "starting": "Starting...",
+        "address": "Address",
+        "pin": "PIN",
+        "how": "Point the camera of your phone at the code and the store opens right away. On another device of the same network, type the address and the PIN."
+    },
+    "web": {
+        "pin_label": "Type the PIN shown in Settings → Web connection",
+        "enter": "Enter",
+        "update_title": "Send a version of NewBrew",
+        "applet": "applet mode",
+        "drop": "Choose or drop the .nro file",
+        "drop_help": "NewBrew checks the file, closes and opens in the version you sent. The current one is kept as .bak.",
+        "send": "Send and reopen",
+        "sending": "Sending: {0}% · {1}",
+        "reopening": "Version {0} received. NewBrew is reopening...",
+        "open_by_hand": "Version {0} received. Open NewBrew again on the console.",
+        "installed": "Done: NewBrew is back in version {0}.",
+        "not_back": "NewBrew did not answer again. Open it on the console to check version {0}.",
+        "pending": "Pending downloads: {0}. They go on afterwards. Reopen now?",
+        "kept": "File received, but not installed.",
+        "logs_title": "Logs",
+        "log_network": "Network",
+        "log_covers": "Covers",
+        "refresh": "Refresh",
+        "log_empty": "Nothing logged since it opened.",
+        "lost": "No answer. NewBrew may be closed, or the console asleep. Trying again...",
+        "error_network": "No answer from the console.",
+        "error_busy": "NewBrew did not answer. Go back to it on the console and try again.",
+        "error_pin": "Wrong PIN.",
+        "error_locked": "Too many tries. Wait {0} seconds.",
+        "error_login": "Type the PIN again.",
+        "error_there": "This file is already in the queue or done.",
+        "error_item": "The item changed. Refresh the list.",
+        "error_file": "It could not be written to the card.",
+        "error_space": "There is no room on the card.",
+        "error_size": "The file is too large.",
+        "error_cut": "The upload was interrupted.",
+        "error_nro": "This file is not a complete NewBrew.",
+        "error_receiving": "Another upload is going on.",
+        "error_none": "Send the file first.",
+        "dark": "The screen of the console is off.",
+        "asleep": "With NewBrew open, this page works with the console docked, on the HOME Menu or with its screen off. The console does not sleep by itself while the web connection is on. The power button puts it in sleep mode, without network, and the page is back only when it wakes up.",
+        "stores_note": "To add or change a store, use Settings on the console.",
+        "play_text": "NewBrew closes on the console, and this page is back only when it is opened again.",
+        "reopen_now": "Reopen now"
     }
 }

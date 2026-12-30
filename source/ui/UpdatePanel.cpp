@@ -26,7 +26,7 @@ std::string UpdatePanel::Situation(const Services &sv, const UpdateStore::Update
     if(!t) return "";
     if(t->state == Transfer::State::Waiting) return tr("badge.queued");
     if(t->state == Transfer::State::Active)
-        return trf(t->install || t->stage >= Transfer::Stage::Unpacking ? "details.installing" : "details.downloading", {std::to_string(t->Percent())});
+        return PercentText(*t);
     return t->state == Transfer::State::Failed ? ProblemText(t->problem) : "";
 }
 

@@ -51,6 +51,8 @@ struct Entry {
     std::string alternate_icon_url;   // verified optional GameTDB cover
     std::string description, notes, changes, publisher, region, genre, ported_from;
     std::uint64_t size = 0, title_id = 0, release_date = 0;
+    std::uint8_t score = 0;           // of the critics, 1 to 100; 0 = not reviewed
+    std::string  score_platform;      // of the version reviewed; "" = the one of the Switch
     bool   size_authoritative = false;
     bool   is_installable     = false;
     bool   is_directory       = false;
@@ -87,6 +89,9 @@ bool SameItem(const Entry &a, const Entry &b);
 EntryRef WithOption(const Entry &item, const Entry &option);
 
 using pinx::catalog::Unescape;
+
+// Of a base game. Reads a bundled table: call from a worker.
+void FillScore(Entry &e, std::uint64_t base_id);
 
 // Lower case without Latin accents, so "Ação" matches "acao".
 std::string Fold(const std::string &s);

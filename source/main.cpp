@@ -15,12 +15,18 @@ static void StartSockets() {
         big.tcp_rx_buf_size     = 128 * 1024;
         big.tcp_rx_buf_max_size = 4 * 1024 * 1024;
         big.sb_efficiency       = 8;
-        big.num_bsd_sessions    = 6;  // stores, covers, a download and an installation at once
-        if(R_SUCCEEDED(socketInitialize(&big))) return;
-        big.num_bsd_sessions = 3;
-        if(R_SUCCEEDED(socketInitialize(&big))) return;
+        // A session each for who waits for the network: stores, covers, and every connection
+        // of a download and of an installation.
+        for(const int sessions : {12, 6, 3}) {
+            big.num_bsd_sessions = sessions;
+            if(R_FAILED(socketInitialize(&big))) continue;
+            pinx::net::SetConnections(4, 4 * 1024 * 1024);
+            return;
+        }
     }
     socketInitializeDefault();
+    // Each holds little on its way here, so more than one also helps; the memory is short.
+    pinx::net::SetConnections(3, 2 * 1024 * 1024);
 }
 
 int main(int argc, char *argv[]) {
@@ -35,7 +41,13 @@ int main(int argc, char *argv[]) {
     nsextInitialize();
 
     // Asked once, before the threads. What cannot install is an emulator.
-    pinx::net::SetLargeReads(pinx::install::CanInstall());
+    const bool console = pinx::install::CanInstall();
+    pinx::net::SetLargeReads(console);
+#ifndef PNX_TEST_INPUT
+    // The emulator serves the network one call at a time: several connections only wait for
+    // each other. The test version keeps them, to try what they do.
+    if(!console) pinx::net::SetConnections(1, 0);
+#endif
     pinx::install::CleanupStalePlaceholders();
 
     auto renderer_opts = pu::ui::render::RendererInitOptions(SDL_INIT_EVERYTHING,

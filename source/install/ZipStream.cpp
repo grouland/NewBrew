@@ -18,6 +18,7 @@
 #include <app/Files.hpp>
 #include <install/ArchiveInstaller.hpp>
 #include <install/NcmWrapper.hpp>
+#include <install/Pipeline.hpp>
 
 namespace pinx::install {
 namespace {
@@ -66,7 +67,7 @@ bool ReadZip(const ZipRead &read, std::uint64_t size, std::vector<ZipEntry> &out
     std::vector<std::uint8_t> dir(static_cast<std::size_t>(bytes));
     if(start >= tail_at) std::copy_n(tail.begin() + static_cast<std::ptrdiff_t>(start - tail_at), dir.size(), dir.begin());
     else if(!read(start, dir.data(), dir.size())) { error = "cannot read the archive"; return false; }
-    if(mark) *mark = static_cast<std::uint32_t>(crc32(crc32(0, nullptr, 0), dir.data(), static_cast<uInt>(dir.size())));
+    if(mark) *mark = crc32Calculate(dir.data(), dir.size());
     std::size_t at = 0;
     for(std::uint64_t i = 0; i < count; ++i) {
         if(dir.size() - at < 46 || Field<std::uint32_t>(&dir[at]) != 0x02014b50) { error = "damaged zip directory"; return false; }
@@ -112,7 +113,7 @@ struct ZipStream::Unpacking {
     std::size_t   got = 0;         // of |head|
     std::uint64_t skip = 0;        // the rest of it: name and extra field
     std::uint64_t packed = 0, made = 0;  // so far
-    uLong         crc = crc32(0, nullptr, 0);
+    std::uint32_t crc = 0;         // by the processor, with libnx
     std::uint8_t  last = 0;        // byte of the zip
     std::vector<std::uint8_t> to;
 
@@ -220,7 +221,7 @@ void ZipStream::Save(std::uint64_t packed, unsigned bits, unsigned last) {
             window.resize(n);
         }
         o.update({{"file", wanted_[cur_]}, {"packed", packed}, {"head", 30 + Field<std::uint16_t>(now_->head + 26) + Field<std::uint16_t>(now_->head + 28)},
-                  {"made", now_->made}, {"crc", static_cast<std::uint32_t>(now_->crc)}, {"bits", bits}, {"last", last}});
+                  {"made", now_->made}, {"crc", now_->crc}, {"bits", bits}, {"last", last}});
     }
     pinx::app::WriteWhole(req_.state, o.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n" + window);
 }
@@ -253,10 +254,10 @@ void ZipStream::Resume() {
         if(req_.http.cancel && req_.http.cancel()) return;
         const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(left, buf.size()));
         if(std::fread(buf.data(), 1, n, u->out) != n) return;
-        u->crc = crc32(u->crc, buf.data(), static_cast<uInt>(n));
+        u->crc = crc32CalculateWithSeed(u->crc, buf.data(), n);
         left -= n;
     }
-    if(static_cast<std::uint32_t>(u->crc) != o.value("crc", std::uint32_t{0})) return;
+    if(u->crc != o.value("crc", std::uint32_t{0})) return;
     if(std::fseek(u->out, static_cast<long>(made), SEEK_SET) != 0) return;
     if(e.method == 8) {
         if(inflateInit2(&u->z, -MAX_WBITS) != Z_OK) return;
@@ -305,7 +306,7 @@ bool ZipStream::Start() {
 bool ZipStream::Put(const std::uint8_t *p, std::size_t n) {
     now_->made += n;
     if(now_->made > Cur().size) { problem_ = Problem::Damaged; return false; }
-    now_->crc = crc32(now_->crc, p, static_cast<uInt>(n));
+    now_->crc = crc32CalculateWithSeed(now_->crc, p, n);
     if(std::fwrite(p, 1, n, now_->out) == n) return true;
     problem_ = Problem::Storage;
     error_   = kNotWritten;
@@ -315,7 +316,7 @@ bool ZipStream::Put(const std::uint8_t *p, std::size_t n) {
 bool ZipStream::Finish() {
     const ZipEntry &e = Cur();
     const std::size_t i = wanted_[cur_];
-    if(now_->made != e.size || static_cast<std::uint32_t>(now_->crc) != e.crc) { problem_ = Problem::Damaged; return false; }
+    if(now_->made != e.size || now_->crc != e.crc) { problem_ = Problem::Damaged; return false; }
     bool ok = now_->Close();
     std::remove(PathOf(i).c_str());
     ok = ok && std::rename(Partial(i).c_str(), PathOf(i).c_str()) == 0;
@@ -395,6 +396,15 @@ bool ZipStream::Feed(const std::uint8_t *p, std::size_t n) {
     return true;
 }
 
+// Where the wanted files that follow each other end.
+std::uint64_t ZipStream::RunEnd() const {
+    for(std::size_t i = cur_; i < wanted_.size(); ++i) {
+        const std::uint64_t end = wanted_[i] + 1 < files_.size() ? files_[wanted_[i] + 1].offset : end_;
+        if(i + 1 == wanted_.size() || files_[wanted_[i + 1]].offset - end > kGap) return end;
+    }
+    return end_;
+}
+
 ZipStream::Answer ZipStream::Run() {
     std::error_code ec;
     std::filesystem::create_directories(req_.folder.substr(0, req_.folder.size() - 1), ec);
@@ -409,8 +419,15 @@ ZipStream::Answer ZipStream::Run() {
         jump_    = false;
         problem_ = Problem::None;
         const std::uint64_t before = pos_;
-        const auto r = pinx::net::HttpStreamRange(req_.url, pos_, end_ - pos_,
-            [this](const void *p, std::size_t n) { return Feed(static_cast<const std::uint8_t *>(p), n); }, req_.http);
+        // Only up to the next gap: what is asked for ahead would be thrown away there.
+        const std::uint64_t stop = RunEnd();
+        // The network on a thread of its own: it goes on while this one unpacks and writes.
+        pinx::net::StreamResult r;
+        const RangeReader from = ReadAhead([&](std::uint64_t at, std::uint64_t n, std::function<bool(const void *, std::size_t)> fn) {
+            r = pinx::net::HttpStreamParts(req_.url, at, n, std::move(fn), req_.http);
+            return r.success;
+        });
+        from(pos_, stop - pos_, [this](const void *p, std::size_t n) { return Feed(static_cast<const std::uint8_t *>(p), n); });
         if(req_.http.cancel && req_.http.cancel()) return Answer::Canceled;
         if(jump_) { attempt = 0; continue; }
         if(problem_ == Problem::Damaged) {
@@ -423,6 +440,7 @@ ZipStream::Answer ZipStream::Run() {
         }
         if(problem_ != Problem::None) return Fail(problem_, error_);
         if(cur_ >= wanted_.size()) break;
+        if(r.success && !now_ && pos_ > before && stop < end_) { attempt = 0; continue; }
         if(r.success) return Fail(Problem::Damaged, "the zip ended too soon");
         if(!pinx::net::MayPass(r.problem, r.status_code)) return Fail(r.problem == Problem::None ? Problem::Other : r.problem, r.error);
         if(pos_ > before) attempt = 0;

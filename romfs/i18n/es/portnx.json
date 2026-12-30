@@ -24,6 +24,7 @@
     },
     "discover": {
         "view": "Ver detalles",
+        "best": "Mejor valorados",
         "recent": "Lanzamientos más recientes",
         "from": "Ports de {0}",
         "catalog": "En el catálogo",
@@ -39,6 +40,12 @@
         "filters_n": "Filtros ({0})",
         "genre": "Género",
         "region": "Región",
+        "score": "Nota",
+        "score_90": "90 o más",
+        "score_75": "75 a 89",
+        "score_50": "50 a 74",
+        "score_low": "Menos de 50",
+        "score_none": "Sin valoración",
         "unknown": "Sin especificar",
         "no_genres": "El catálogo no informa este dato.",
         "clear": "Limpiar",
@@ -56,7 +63,9 @@
         "newest": "Más recientes",
         "oldest": "Más antiguos",
         "largest": "Mayor tamaño",
-        "smallest": "Menor tamaño"
+        "smallest": "Menor tamaño",
+        "best_rated": "Mejor valorados",
+        "worst_rated": "Peor valorados"
     },
     "badge": {
         "queued": "En la cola",
@@ -97,6 +106,7 @@
         "by_name": "Buscar en esta pestaña"
     },
     "details": {
+        "score": "Metacritic",
         "install": "Instalar",
         "download": "Descargar",
         "publisher": "Editora",
@@ -230,6 +240,8 @@
         "remove_text": "Los elementos de \"{0}\" dejarán de aparecer en la app.",
         "delete_after": "Eliminar la descarga al instalar",
         "delete_after_help": "Borra el archivo de la tarjeta cuando la instalación sale bien",
+        "several": "Conexiones múltiples inteligentes",
+        "several_help": "Acelera algunas tiendas. En pruebas: desactívalo si se detiene",
         "name_help": "Sin él, aparece el dominio de la dirección",
         "user": "Usuario",
         "user_help": "Solo si la tienda pide iniciar sesión",
@@ -268,6 +280,7 @@
         "menu_side": "Menú lateral",
         "menu_side_help": "Las pestañas quedan a la izquierda, en un menú que se expande",
         "sec_update": "Actualización",
+        "sec_web": "Conexión web",
         "sec_about": "Acerca de",
         "stores_text": "De dónde vienen los elementos que aparecen en la app. Cada pestaña tiene sus tiendas.",
         "add_help": "Necesitarás la dirección de la tienda",
@@ -289,8 +302,8 @@
         "ignored_back": "Volverás a recibir avisos de todas."
     },
     "notice": {
-        "text": "NewBrew no apoya la piratería ni aloja juegos: es solo un launcher. La única tienda que trae es Homebrew App Store, de programas gratuitos de la comunidad, y se puede desactivar. Las que agregues son de terceros, y usarlas es decisión y responsabilidad tuya.",
-        "short": "La app solo trae Homebrew App Store, de programas gratuitos de la comunidad. Las tiendas son de terceros, y NewBrew no comprueba lo que ofrecen: agregar y usar cada una es decisión tuya. La app no aloja juegos ni apoya la piratería."
+        "text": "Las tiendas preconfiguradas y las que añadas son de terceros. Puedes desactivarlas o eliminarlas en Ajustes. NewBrew no aloja juegos ni apoya la piratería. Usa solo contenido que tengas derecho a usar.",
+        "short": "Las tiendas son de terceros y puedes desactivarlas o eliminarlas. NewBrew no aloja juegos ni apoya la piratería."
     },
     "exit": {
         "title": "¿Salir de NewBrew?",
@@ -494,5 +507,61 @@
         "space_text": "Las actualizaciones suman {0}, y hay {1} libres en: {2}.",
         "anyway": "Actualizar de todos modos",
         "title_one": "Actualización disponible"
+    },
+    "webset": {
+        "text": "Usa NewBrew en el navegador. Activada, la consola no se suspende sola y la pantalla se apaga en 5 minutos.",
+        "on": "Conexión web",
+        "on_help": "Abre una página de NewBrew en tu red, protegida por PIN",
+        "used": "En uso",
+        "new_pin": "Generar otro PIN",
+        "new_pin_help": "Quien ya entró tendrá que escribir el nuevo",
+        "new_pin_done": "PIN nuevo generado.",
+        "off_text": "Activada, muestra aquí la dirección, el PIN y un código QR. En el navegador buscas en las tiendas, pones elementos en la cola, sigues las descargas y envías una versión nueva de NewBrew. Solo funciona en la misma red, con NewBrew abierto.",
+        "no_network": "Sin red. Conecta la consola a internet para usar la conexión web.",
+        "starting": "Iniciando...",
+        "address": "Dirección",
+        "pin": "PIN",
+        "how": "Apunta la cámara del móvil al código y la tienda se abre directamente. En otro aparato de la misma red, escribe la dirección y el PIN."
+    },
+    "web": {
+        "pin_label": "Escribe el PIN que aparece en Ajustes → Conexión web",
+        "enter": "Entrar",
+        "update_title": "Enviar una versión de NewBrew",
+        "applet": "modo applet",
+        "drop": "Elige o arrastra el archivo .nro",
+        "drop_help": "NewBrew comprueba el archivo, se cierra y se abre en la versión enviada. La actual se guarda como .bak.",
+        "send": "Enviar y reabrir",
+        "sending": "Enviando: {0}% · {1}",
+        "reopening": "Versión {0} recibida. NewBrew se está reabriendo...",
+        "open_by_hand": "Versión {0} recibida. Abre NewBrew de nuevo en la consola.",
+        "installed": "Listo: NewBrew volvió en la versión {0}.",
+        "not_back": "NewBrew no volvió a responder. Ábrelo en la consola para comprobar la versión {0}.",
+        "pending": "Descargas pendientes: {0}. Continúan después. ¿Reabrir ahora?",
+        "kept": "Archivo recibido, pero no instalado.",
+        "logs_title": "Registros",
+        "log_network": "Red",
+        "log_covers": "Carátulas",
+        "refresh": "Actualizar",
+        "log_empty": "Nada registrado desde que se abrió.",
+        "lost": "Sin respuesta. NewBrew puede estar cerrado o la consola, en reposo. Intentando de nuevo...",
+        "error_network": "La consola no responde.",
+        "error_busy": "NewBrew no respondió. Vuelve a él en la consola e inténtalo de nuevo.",
+        "error_pin": "PIN incorrecto.",
+        "error_locked": "Demasiados intentos. Espera {0} segundos.",
+        "error_login": "Escribe el PIN de nuevo.",
+        "error_there": "Este archivo ya está en la cola o se completó.",
+        "error_item": "El elemento cambió. Actualiza la lista.",
+        "error_file": "No se pudo escribir en la tarjeta.",
+        "error_space": "No hay espacio en la tarjeta.",
+        "error_size": "El archivo es demasiado grande.",
+        "error_cut": "El envío se interrumpió.",
+        "error_nro": "Este archivo no es un NewBrew completo.",
+        "error_receiving": "Hay otro envío en marcha.",
+        "error_none": "Envía el archivo primero.",
+        "dark": "La pantalla de la consola se apagó.",
+        "asleep": "Con NewBrew abierto, esta página funciona con la consola en el dock, en el menú HOME o con la pantalla apagada. La consola no se suspende sola mientras la conexión web está activada. El botón de encendido la suspende, sin red, y la página solo vuelve cuando se reactive.",
+        "stores_note": "Para añadir o cambiar una tienda, usa Ajustes en la consola.",
+        "play_text": "NewBrew se cierra en la consola, y esta página solo vuelve cuando se abra de nuevo.",
+        "reopen_now": "Reabrir ahora"
     }
 }

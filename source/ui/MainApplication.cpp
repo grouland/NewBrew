@@ -2,6 +2,7 @@
 #include <ui/MainLayout.hpp>
 #include <app/I18n.hpp>
 #include <catalog/GameMetadata.hpp>
+#include <net/HttpClient.hpp>
 
 #include <cstring>
 
@@ -30,6 +31,7 @@ MainApplication::MainApplication(pu::ui::render::Renderer::Ref renderer)
 
 void MainApplication::OnLoad() {
     config_ = pinx::app::Config::Load();
+    pinx::net::SetSeveralConnections(config_.several_connections);
     if(config_.language.empty()) config_.language = SystemLanguage();
     if(!pinx::app::Config::Exists()) config_.Save();  // the data of PortNX is not looked for again
     pinx::i18n::Init(config_.language);
