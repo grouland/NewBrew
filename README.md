@@ -50,7 +50,41 @@
 
 ## 📦 Instalação
 
-**Você precisa de:** Switch com **Atmosphère** e o **hbmenu**, internet no console e um jeito de copiar arquivos para o cartão SD.
+**Você precisa de:** Switch com **Atmosphère** e o **hbmenu**, e internet no console.
+
+### 🔴 Pelo CNX Updater (recomendado)
+
+O NewBrew está no **CNX Toolbox**, a lista de apps do [CNX Updater](https://github.com/CostelaCNX/CNX-Updater), que já vem no pacote [CNX](https://github.com/CostelaCNX/CNX). Não precisa de computador nem tirar o cartão SD.
+
+1. **Abra o hbmenu:** ligue o console no Atmosphère, segure <img src=".github/readme/botoes/r.svg" height="24" align="absmiddle" alt="R"> e abra qualquer jogo instalado, até o menu aparecer.
+2. **Abra o CNX Updater,** feche os avisos com <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> e vá até a aba **CNX Toolbox**, no menu da esquerda. Na primeira vez ele também oferece um atalho dele na tela inicial: é opcional, e <img src=".github/readme/botoes/b.svg" height="24" align="absmiddle" alt="B"> recusa.
+
+   <p align="center">
+     <img src=".github/readme/cnx-1-toolbox.jpg" alt="CNX Updater com a aba CNX Toolbox selecionada no menu da esquerda e a lista de componentes" width="70%">
+   </p>
+
+3. **Escolha NewBrew** na lista e aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A">. Ele fica pouco depois dos nomes que começam com "NX". <img src=".github/readme/botoes/r.svg" height="24" align="absmiddle" alt="R"> desce mais rápido, e **Pesquisar componente**, no topo, procura pelo nome.
+
+   <p align="center">
+     <img src=".github/readme/cnx-2-newbrew.jpg" alt="NewBrew selecionado na lista do CNX Toolbox, com a caneca de cerveja" width="70%">
+   </p>
+
+4. **Aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> em Continuar** e espere o download terminar.
+
+   <p align="center">
+     <img src=".github/readme/cnx-3-confirmar.jpg" alt="Tela Baixando componente, com o NewBrew e o botão Continuar" width="70%">
+   </p>
+
+5. **Volte ao hbmenu** e abra o NewBrew, a caneca de cerveja.
+6. **Atualize:** no NewBrew, vá em **Ajustes → Atualização** e aperte <img src=".github/readme/botoes/a.svg" height="24" align="absmiddle" alt="A"> em **Baixar a versão**. O CNX pode instalar uma versão anterior à mais nova.
+
+> ⚠️ Já atualizou o NewBrew? Não o instale de novo pelo CNX: a versão da lista entra no lugar da sua. Daí em diante, [atualize pelo próprio app](#-atualizar).
+
+> 💡 Não achou a aba ou o NewBrew? Atualize o CNX Updater e abra-o de novo.
+
+### 💾 Pelo cartão SD
+
+Para quem não usa o CNX. Você precisa de um jeito de copiar arquivos para o cartão.
 
 1. **Baixe** o `NewBrew.zip` da [última versão](https://github.com/grouland/NewBrew/releases/latest), em **Assets**.
 2. **Descompacte** o zip na pasta `switch` do cartão SD, com o console desligado. Precisa ficar assim:
